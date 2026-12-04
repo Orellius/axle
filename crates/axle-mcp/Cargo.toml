@@ -1,0 +1,21 @@
+[package]
+name = "axle-mcp"
+version.workspace = true
+edition = "2021"
+publish = false
+description = "axle's MCP server: the observation ladder, act-then-diff, zoom, over the agent socket."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "axle-mcp"
+path = "src/main.rs"
+
+[dependencies]
+axle-core = { workspace = true }
+axle-proto = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+libc = { workspace = true }
+rquickjs = "0.14"

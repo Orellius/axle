@@ -1,0 +1,5 @@
+~ [2] TextArea value "hello" -> "hello world" -focused
+~ [4] ValueIndicator frame @658,28,15,0 -> @658,28,15,120
++ [11] Sheet @100,28,400,200
+    [12] Button "Save" @380,180,80,24 act=Press
+    [13] Button "Cancel" @290,180,80,24 act=Press

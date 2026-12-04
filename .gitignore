@@ -1,0 +1,16 @@
+# OS
+.DS_Store
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.key
+*.keystore
+
+# Rust
+target/
+
+# Python
+__pycache__/
+*.py[cod]

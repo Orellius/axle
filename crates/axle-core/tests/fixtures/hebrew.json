@@ -1,0 +1,5 @@
+{"role":"AXWindow","title":"הגדרות","frame":{"x":0,"y":0,"w":400,"h":300},"children":[
+ {"role":"AXButton","title":"שמור \"עכשיו\"","frame":{"x":10,"y":250,"w":80,"h":24},"actions":["AXPress"]},
+ {"role":"AXTextField","description":"שם","value":"line one\nline two","frame":{"x":10,"y":40,"w":200,"h":22},"settable":true,"enabled":false},
+ {"role":"AXCheckBox","title":"Remember","value":"1","selected":true,"frame":{"x":10,"y":80,"w":120,"h":18},"actions":["AXPress"]}
+]}

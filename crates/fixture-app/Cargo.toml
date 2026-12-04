@@ -1,0 +1,10 @@
+[package]
+name = "fixture-app"
+description = "A tiny Cocoa app with a known AX tree, the target of axle's integration tests."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+objc2.workspace = true
+block2 = "0.6.2"

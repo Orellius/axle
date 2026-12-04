@@ -1,0 +1,315 @@
+{
+ "role": "AXWindow",
+ "subrole": "AXStandardWindow",
+ "title": "axtrial",
+ "frame": {
+  "x": 0,
+  "y": 0,
+  "w": 680,
+  "h": 460
+ },
+ "actions": [
+  "AXRaise"
+ ],
+ "children": [
+  {
+   "role": "AXSplitGroup",
+   "frame": {
+    "x": 0,
+    "y": 28,
+    "w": 680,
+    "h": 400
+   },
+   "children": [
+    {
+     "role": "AXScrollArea",
+     "description": "sidebar",
+     "frame": {
+      "x": 0,
+      "y": 28,
+      "w": 180,
+      "h": 400
+     },
+     "children": [
+      {
+       "role": "AXOutline",
+       "description": "sidebar",
+       "frame": {
+        "x": 0,
+        "y": 28,
+        "w": 180,
+        "h": 400
+       },
+       "children": [
+        {
+         "role": "AXRow",
+         "frame": {
+          "x": 0,
+          "y": 40,
+          "w": 180,
+          "h": 24
+         },
+         "children": [
+          {
+           "role": "AXCell",
+           "children": [
+            {
+             "role": "AXImage",
+             "description": "Recents icon",
+             "frame": {
+              "x": 12,
+              "y": 43,
+              "w": 16,
+              "h": 16
+             }
+            },
+            {
+             "role": "AXStaticText",
+             "value": "Recents",
+             "frame": {
+              "x": 34,
+              "y": 40,
+              "w": 120,
+              "h": 20
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "role": "AXRow",
+         "frame": {
+          "x": 0,
+          "y": 64,
+          "w": 180,
+          "h": 24
+         },
+         "children": [
+          {
+           "role": "AXCell",
+           "children": [
+            {
+             "role": "AXImage",
+             "description": "Applications icon",
+             "frame": {
+              "x": 12,
+              "y": 67,
+              "w": 16,
+              "h": 16
+             }
+            },
+            {
+             "role": "AXStaticText",
+             "value": "Applications",
+             "frame": {
+              "x": 34,
+              "y": 64,
+              "w": 120,
+              "h": 20
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "role": "AXRow",
+         "frame": {
+          "x": 0,
+          "y": 88,
+          "w": 180,
+          "h": 24
+         },
+         "children": [
+          {
+           "role": "AXCell",
+           "children": [
+            {
+             "role": "AXImage",
+             "description": "Desktop icon",
+             "frame": {
+              "x": 12,
+              "y": 91,
+              "w": 16,
+              "h": 16
+             }
+            },
+            {
+             "role": "AXStaticText",
+             "value": "Desktop",
+             "frame": {
+              "x": 34,
+              "y": 88,
+              "w": 120,
+              "h": 20
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "role": "AXRow",
+         "frame": {
+          "x": 0,
+          "y": 112,
+          "w": 180,
+          "h": 24
+         },
+         "children": [
+          {
+           "role": "AXCell",
+           "children": [
+            {
+             "role": "AXImage",
+             "description": "Documents icon",
+             "frame": {
+              "x": 12,
+              "y": 115,
+              "w": 16,
+              "h": 16
+             }
+            },
+            {
+             "role": "AXStaticText",
+             "value": "Documents",
+             "frame": {
+              "x": 34,
+              "y": 112,
+              "w": 120,
+              "h": 20
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "role": "AXRow",
+         "frame": {
+          "x": 0,
+          "y": 136,
+          "w": 180,
+          "h": 24
+         },
+         "children": [
+          {
+           "role": "AXCell",
+           "children": [
+            {
+             "role": "AXImage",
+             "description": "Downloads icon",
+             "frame": {
+              "x": 12,
+              "y": 139,
+              "w": 16,
+              "h": 16
+             }
+            },
+            {
+             "role": "AXStaticText",
+             "value": "Downloads",
+             "frame": {
+              "x": 34,
+              "y": 136,
+              "w": 120,
+              "h": 20
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "AXScrollArea",
+     "frame": {
+      "x": 180,
+      "y": 28,
+      "w": 500,
+      "h": 400
+     },
+     "children": [
+      {
+       "role": "AXGroup",
+       "frame": {
+        "x": 180,
+        "y": 28,
+        "w": 500,
+        "h": 400
+       },
+       "children": [
+        {
+         "role": "AXImage",
+         "title": "a.txt",
+         "frame": {
+          "x": 200,
+          "y": 60,
+          "w": 64,
+          "h": 64
+         },
+         "actions": [
+          "AXOpen"
+         ]
+        },
+        {
+         "role": "AXImage",
+         "title": "trial-note.rtf",
+         "frame": {
+          "x": 290,
+          "y": 60,
+          "w": 64,
+          "h": 64
+         },
+         "selected": true,
+         "actions": [
+          "AXOpen"
+         ]
+        },
+        {
+         "role": "AXImage",
+         "title": "zeta",
+         "frame": {
+          "x": 380,
+          "y": 60,
+          "w": 64,
+          "h": 64
+         },
+         "actions": [
+          "AXOpen"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "AXStaticText",
+   "value": "03:26:31.002 Loaded plugin manager; 03:26:32.118 Opened place AxleSpikeBaseplate; 03:26:33.226 ContentId: rbxasset://textures/ui/1234",
+   "identifier": "log",
+   "frame": {
+    "x": 0,
+    "y": 430,
+    "w": 680,
+    "h": 14
+   }
+  },
+  {
+   "role": "AXStaticText",
+   "value": "Status: syncing 1,204 of 3,377 files from the remote folder to the local cache, about 4 minutes left at the current speed",
+   "identifier": "status",
+   "frame": {
+    "x": 0,
+    "y": 444,
+    "w": 680,
+    "h": 14
+   }
+  }
+ ]
+}

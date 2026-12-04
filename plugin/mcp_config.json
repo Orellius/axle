@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "axle": {
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "exec \"${AXLE_MCP:-$HOME/Library/Application Support/axle/bin/axle-mcp}\" \"$@\"",
+        "--"
+      ]
+    }
+  }
+}

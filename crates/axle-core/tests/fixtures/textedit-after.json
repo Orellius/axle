@@ -1,0 +1,166 @@
+{
+ "role": "AXWindow",
+ "subrole": "AXStandardWindow",
+ "title": "scratch.txt",
+ "frame": {
+  "x": 0,
+  "y": 0,
+  "w": 673,
+  "h": 439
+ },
+ "actions": [
+  "AXRaise"
+ ],
+ "children": [
+  {
+   "role": "AXScrollArea",
+   "frame": {
+    "x": 0,
+    "y": 28,
+    "w": 673,
+    "h": 411
+   },
+   "children": [
+    {
+     "role": "AXTextArea",
+     "value": "hello world",
+     "frame": {
+      "x": 0,
+      "y": 28,
+      "w": 658,
+      "h": 411
+     },
+     "focused": false,
+     "settable": true,
+     "actions": [
+      "AXShowMenu",
+      "AXScrollToVisible"
+     ]
+    },
+    {
+     "role": "AXScrollBar",
+     "frame": {
+      "x": 658,
+      "y": 28,
+      "w": 15,
+      "h": 411
+     },
+     "value": "0",
+     "children": [
+      {
+       "role": "AXValueIndicator",
+       "frame": {
+        "x": 658,
+        "y": 28,
+        "w": 15,
+        "h": 120
+       },
+       "value": "0"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "AXButton",
+   "subrole": "AXCloseButton",
+   "frame": {
+    "x": 8,
+    "y": 6,
+    "w": 14,
+    "h": 16
+   },
+   "actions": [
+    "AXPress"
+   ]
+  },
+  {
+   "role": "AXButton",
+   "subrole": "AXFullScreenButton",
+   "frame": {
+    "x": 48,
+    "y": 6,
+    "w": 14,
+    "h": 16
+   },
+   "actions": [
+    "AXPress",
+    "AXZoomWindow"
+   ]
+  },
+  {
+   "role": "AXButton",
+   "subrole": "AXMinimizeButton",
+   "frame": {
+    "x": 28,
+    "y": 6,
+    "w": 14,
+    "h": 16
+   },
+   "actions": [
+    "AXPress"
+   ]
+  },
+  {
+   "role": "AXGroup",
+   "children": [
+    {
+     "role": "AXGroup",
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0
+     }
+    }
+   ]
+  },
+  {
+   "role": "AXStaticText",
+   "value": "scratch.txt — Edited",
+   "frame": {
+    "x": 280,
+    "y": 6,
+    "w": 120,
+    "h": 16
+   }
+  },
+  {
+   "role": "AXSheet",
+   "frame": {
+    "x": 100,
+    "y": 28,
+    "w": 400,
+    "h": 200
+   },
+   "children": [
+    {
+     "role": "AXButton",
+     "title": "Save",
+     "frame": {
+      "x": 380,
+      "y": 180,
+      "w": 80,
+      "h": 24
+     },
+     "actions": [
+      "AXPress"
+     ]
+    },
+    {
+     "role": "AXButton",
+     "title": "Cancel",
+     "frame": {
+      "x": 290,
+      "y": 180,
+      "w": 80,
+      "h": 24
+     },
+     "actions": [
+      "AXPress"
+     ]
+    }
+   ]
+  }
+ ]
+}

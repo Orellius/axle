@@ -1,0 +1,9 @@
+#!/bin/sh
+# Launches the installed axle MCP server (stdio). tools/build-app.sh installs it to
+# ~/Library/Application Support/axle/bin; AXLE_MCP overrides the path.
+bin="${AXLE_MCP:-$HOME/Library/Application Support/axle/bin/axle-mcp}"
+if [ ! -x "$bin" ]; then
+    echo "axle-mcp: not installed at $bin; build it with tools/build-app.sh in the axle repo, then run \`axle doctor\`" >&2
+    exit 1
+fi
+exec "$bin" "$@"

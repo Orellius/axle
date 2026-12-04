@@ -1,0 +1,27 @@
+[0] Window:StandardWindow "Axle Fixture" @0,0,640,512 act=Raise focused
+  [1] StaticText "count" ="Count: 0" @21,51,198,22
+  [2] Button "Press Me" @19,81,122,34 act=Press
+  [3] CheckBox "Remember" ="0" @159,87,122,22 act=Press
+  [4] PopUpButton "size" ="Small" @299,83,142,28 act=ShowMenu,Press
+  [5] TextField "name" @19,131,242,26 act=ShowMenu,Confirm settable
+  [6] TextField:SecureTextField "secret" @279,131,162,26 act=ShowMenu,Confirm settable
+  [7] ScrollArea "notes-scroll" @20,172,280,80 act=ScrollLeftByPage,ScrollRightByPage,ScrollUpByPage,ScrollDownByPage
+    [8] TextArea "notes" @20,172,263,80 act=ShowMenu settable
+    [9] ScrollBar ="0" @282,171,19,82 disabled settable
+  [10] ScrollArea "people-scroll" @320,172,300,110 act=ScrollLeftByPage,ScrollRightByPage,ScrollUpByPage,ScrollDownByPage
+    [11] Table "people" @319,171,302,118
+      [12] Row:TableRow @320,182,300,24
+        [13] TextField ="alice" @336,182,265,24 act=ShowMenu,Confirm settable
+      [14] Row:TableRow @320,206,300,24
+        [15] TextField ="bob" @336,206,265,24 act=ShowMenu,Confirm settable
+      [16] Row:TableRow @320,230,300,24
+        [17] TextField ="carol" @336,230,265,24 act=ShowMenu,Confirm settable
+      [18] Row:TableRow @320,254,300,24
+        [19] TextField ="dave" @336,254,265,24 act=ShowMenu,Confirm settable
+      [20] Column "name" @330,172,277,116
+  [21] Group "Canvas" @20,302,600,150 act=ShowMenu
+  [22] StaticText "canvas-log" ="#0 ready" @21,461,598,22
+  [23] Button:CloseButton @8,8,16,16 act=Press
+  [24] Button:ZoomButton @54,8,16,16 act=Press,ShowMenu disabled
+  [27] Button:MinimizeButton @31,8,16,16 act=Press
+  [28] StaticText ="Axle Fixture" @82,8,81,16

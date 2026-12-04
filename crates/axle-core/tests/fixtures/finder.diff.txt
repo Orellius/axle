@@ -1,0 +1,6 @@
+~ 4 elements moved or resized by at most 2 pt (layout jitter; not listed)
++ [26] Image "axle-trial-2" @200,60,64,64 act=Open selected
+~ [27] Image "trial-note.rtf" -selected
+~ [29] StaticText "log" value +43 chars at the end: "…ontentId: rbxasset://textures/ui/1234; 03:26:34.010 Script 'Main' printed: ready"
+~ [30] StaticText "status" value at char 86: "… local cache, about 4 minutes left at the…" -> "… local cache, about 9 minutes left at the…"
+- (was [26]) Image "a.txt" @200,60,64,64 act=Open

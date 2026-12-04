@@ -1,0 +1,4 @@
+[0] Window "הגדרות" @0,0,400,300
+  [1] Button "שמור \"עכשיו\"" @10,250,80,24 act=Press
+  [2] TextField "שם" ="line one⏎line two" @10,40,200,22 disabled settable
+  [3] CheckBox "Remember" ="1" @10,80,120,18 act=Press selected

@@ -1,0 +1,14 @@
+{
+  "name": "axle",
+  "displayName": "Axle",
+  "version": "0.2.0",
+  "description": "Accessibility-first macOS computer-use MCP server in Rust: indexed AX trees with diffs, batched actions, native Apple Vision OCR for custom-drawn UI, tool-enforced safety, Ghost Display isolation, and QuickJS scripted replay.",
+  "logo": "assets/logo.svg",
+  "author": "Orellius",
+  "repository": "https://github.com/Orellius/axle",
+  "suggestedPrompts": [
+    "Inspect running macOS apps and Axle policy permissions",
+    "Read the current Roblox Studio window state and Output tail via Axle",
+    "Run a batched UI workflow in Finder or TextEdit with zero screenshots"
+  ]
+}

@@ -1,0 +1,11 @@
+[0] Window:StandardWindow "scratch.txt" @0,0,673,439 act=Raise
+  [1] ScrollArea @0,28,673,411
+    [2] TextArea ="hello" @0,28,658,411 act=ShowMenu focused settable
+    [3] ScrollBar ="0" @658,28,15,411
+      [4] ValueIndicator ="0" @658,28,15,0
+  [5] Button:CloseButton @8,6,14,16 act=Press
+  [6] Button:FullScreenButton @48,6,14,16 act=Press,ZoomWindow
+  [7] Button:MinimizeButton @28,6,14,16 act=Press
+  [8] Group
+    [9] Group @0,0,0,0
+  [10] StaticText ="scratch.txt — Edited" @280,6,120,16
