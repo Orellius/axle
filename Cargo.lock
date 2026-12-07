@@ -10,7 +10,7 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
 name = "axle-agent"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axle-core",
  "axle-proto",
@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "axle-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axle-core",
  "axle-mcp",
@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "axle-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "axle-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axle-core",
  "axle-proto",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "axle-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axle-core",
  "serde",
@@ -144,7 +144,7 @@ checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
 name = "fixture-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "block2",
  "objc2",

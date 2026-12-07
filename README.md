@@ -6,15 +6,15 @@
 
 **Axle** drives native macOS applications through their **Accessibility tree** before touching pixels. It reads a window as compact indexed lines, executes batched steps with deterministic post-step verification, and returns a small **diff** of what changed. Custom-drawn UI (game engines, canvases, Qt panels) is handled through an on-demand `SCStream` dirty-rect watcher, incremental Vision OCR, and optional off-screen **Ghost Display** (`CGVirtualDisplay`) isolation.
 
-It ships as a native Rust macOS agent (`Axle.app`, `v0.2.0`), an MCP server with **7 focused tools** (`apps`, `open`, `state`, `find`, `act`, `zoom`, `run`), a CLI (`axle`), a native macOS Menu Bar controller, a Virtual Cursor overlay, and a native **Antigravity** plugin ([`plugin/`](plugin/)). macOS only, zero private framework links (`otool -L`).
+It ships as a native Rust macOS agent (`Axle.app`, `v0.3.0`), an MCP server with **7 focused tools** (`apps`, `open`, `state`, `find`, `act`, `zoom`, `run`), a CLI (`axle`), a native macOS Menu Bar controller, a Screen Edge Glow + Virtual Cursor overlay, and a native **Antigravity** plugin ([`plugin/`](plugin/)). macOS only, zero private framework links (`otool -L`).
 
-## Highlights (`v0.2.0`)
+## Highlights (`v0.3.0`)
 
 - **Compact MCP schema footprint:** 12,795 chars (~3.2k tokens across 7 tools), keeping context usage tiny before the first action.
 - **Background-first input with real-user protection:** Accessibility actions and background keyboard delivery run with **0 focus steals**. Unrequested foreground fallback is guarded by a real-user HID `UserIdleGuard` that ignores Axle's own tagged synthetic events, with an opt-in signed background pointer mode (`Smart Background Pointer`).
-- **On-demand `SCStream` + Incremental Vision OCR:** 0 active capture streams while idle, automatic 15 s teardown, and box-union dirty-rect cropping so partial updates never slice text lines.
+- **On-demand `SCStream` + Fast-First Incremental Vision OCR:** 0 active capture streams while idle, automatic 15 s teardown, box-union dirty-rect cropping so partial updates never slice text lines, fast-first Vision OCR with automatic accurate fallback, and relative `next_column` / `right_of` anchors for property grids.
 - **Ghost Display (`CGVirtualDisplay`) + Live PiP Peek:** Move custom-UI windows onto an off-screen 2x HiDPI virtual display with full Metal GPU acceleration, inspect them live from a Picture-in-Picture window in the Menu Bar, and restore exact window frames automatically on detach, stop, or exit.
-- **Native macOS Menu Bar + Virtual Cursor Overlay:** Click the top Menu Bar `AX` icon to switch persistently between **Background Use** and **Front Use**, toggle live step narration and the click-through `NSWindowSharingNone` Virtual Cursor, **Pause / Resume** active batches, adjust per-app trust (`Apps & Trust`), inspect or cancel zero-token watchers, record workflows with **Watch Me**, or **Quit Axle** cleanly.
+- **Native macOS Menu Bar, Screen Edge Glow & Virtual Cursor Overlay:** Click the top Menu Bar `AX` icon to switch persistently between **Background Use** and **Front Use**, toggle the soft inner **Screen Edge Glow** (plus Front-only Target Window Halo), live step narration, and the click-through `NSWindowSharingNone` Virtual Cursor, **Pause / Resume** active batches, adjust per-app trust (`Apps & Trust`), inspect or cancel zero-token watchers, record workflows with **Watch Me** (discoverable via `run {list: true}`), or **Quit Axle** cleanly.
 - **Deterministic Step Verification:** Every step in `act` reports `confirmed`, `unverified`, or `suspected_noop`, with actionable `hint` and structured `next_call` suggestions when a mutation needs follow-up.
 
 ## The Loop
@@ -120,6 +120,14 @@ Workspace crates in `crates/`:
 
 macOS 14+ (tested on macOS 26 Apple Silicon). Requires a Rust toolchain and a local code-signing certificate named `"Axle Local Signing"` in your login keychain (or set `AXLE_SIGN_IDENTITY`). Pinning the designated requirement to bundle ID + certificate preserves Accessibility and Screen Recording grants across rebuilds.
 
+Quick one-command install (creates the `"Axle Local Signing"` certificate if missing, builds, signs, installs LaunchAgent + Antigravity plugin, and runs `axle doctor`):
+
+```bash
+tools/install.sh
+```
+
+Or step by step:
+
 1. Build, sign, and install `~/Applications/Axle.app`, `axle`, and `axle-mcp`:
    ```bash
    tools/build-app.sh
@@ -134,16 +142,16 @@ macOS 14+ (tested on macOS 26 Apple Silicon). Requires a Rust toolchain and a lo
    ```bash
    target/release/axle doctor
    ```
-   Healthy output (`v0.2.0`):
+   Healthy output (`v0.3.0`):
    ```text
    ok   signing identity: Axle Local Signing
    ok   app signature: /Users/<you>/Applications/Axle.app
    ok   designated requirement: pinned to bundle id + certificate (grants survive rebuilds)
    ok   LaunchAgent: com.orellius.axle.agent running, pid 9052
-   ok   agent: protocol 4 version 0.2.0 pid 9052
+   ok   agent: protocol 4 version 0.3.0 pid 9052
    ok   Accessibility grant: granted
    ok   Screen Recording grant: granted
-   ok   MCP server: /Users/<you>/Library/Application Support/axle/bin/axle-mcp answers: version 0.2.0, 7 tools
+   ok   MCP server: /Users/<you>/Library/Application Support/axle/bin/axle-mcp answers: version 0.3.0, 7 tools
    ok   Antigravity plugin: axle is installed (~/.gemini/config/plugins/axle)
    ok   preferences: use_mode=background (Background Use), cursor_overlay=on, live_narration=on, smart_bg_pointer=off [/Users/<you>/Library/Application Support/axle/prefs.json]
    ok   logs: /Users/<you>/Library/Logs/axle
@@ -158,7 +166,7 @@ cargo test --workspace
 tools/swiftbar/axle.5s.sh --self-test
 ```
 
-**282 / 282 Rust tests** (`axle-agent`: 126, `axle-core`: 112 unit + 6 golden, `axle-mcp`: 27, `axle-proto`: 6, `axle-cli`: 5) and **4 / 4 SwiftBar self-tests**.
+**285 / 285 Rust tests** (`axle-agent`: 128, `axle-core`: 112 unit + 6 golden, `axle-mcp`: 28, `axle-proto`: 6, `axle-cli`: 5) and **4 / 4 SwiftBar self-tests**.
 
 ## Reference
 

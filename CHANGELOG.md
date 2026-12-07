@@ -5,6 +5,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## 0.3.0 (2026-12-07)
+
+### Added
+- **Screen Edge Glow & Visual Takeover Overlay (`overlay.rs`, `prefs.rs`, `menubar.rs`)**: Click-through `NSWindowSharingNone` soft inner edge-glow vignette over `visibleFrame` with Flash-In and smooth breathing pulse, upgraded `520x38` top-center Activity Strip, Front-only Target Window Halo, `screen_glow` preference (`prefs.json` + `AXLE_SCREEN_GLOW`), and a `"Screen Edge Glow"` Menu Bar toggle.
+- **Relative OCR Anchors (`drawn.rs`, `axle-proto`, `axle-mcp`)**: Added `next_column` (targets the nearest OCR cell to the right on the same row) and `right_of` (filters OCR matches to the same row right of an anchor label) for property grids and custom-drawn panels.
+- **Watch Me Recording Discovery (`record.rs`, `axle-mcp`)**: Added `run {list: true, app?}` to discover saved replays and Watch Me recordings with app filtering and parameter metadata.
+- **Cross-Window / Cross-App Drag & Drop (`act.rs`, `axle-proto`, `axle-mcp`)**: Added optional `to_app` and `to_window` fields on `drag` steps so the drop target resolves directly on a destination window with policy enforcement.
+- **One-Command Installer (`tools/install.sh`)**: Automates local `"Axle Local Signing"` certificate setup, release build and signing, LaunchAgent install, Antigravity plugin install, and `axle doctor` verification.
+
+### Changed
+- **Faster Batched Execution & Idempotent Verification (`act.rs`, `verify.rs`)**: Tightened inter-step settle timing for synchronous AX steps, skipped redundant intermediate full-tree AX walks when `AXObserver` already confirmed events, and treated already-active `AXRadioButton` / `AXSegment` presses as intentional no-ops (`confirmed`).
+- **Fast-First Vision OCR (`drawn.rs`)**: Custom-UI text targeting now runs `VNRequestTextRecognitionLevelFast` first and falls back automatically to `accurate` only when no exact match is found.
+
 ## 0.2.0 (2026-12-04)
 
 Native Rust macOS accessibility-first automation agent (`Axle.app`), MCP server (`axle-mcp`, 7 tools), CLI (`axle`), native Antigravity plugin (`plugin/`), Menu Bar controller, and Virtual Cursor overlay.
