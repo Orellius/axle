@@ -12,7 +12,8 @@ use std::time::SystemTime;
 
 pub use axle_core::prefs::{Prefs, UseMode};
 use axle_core::prefs::{
-    load_from_path, resolve_cursor_overlay, resolve_live_narration, resolve_smart_bg_pointer, save_to_path,
+    load_from_path, resolve_cursor_overlay, resolve_live_narration, resolve_screen_glow,
+    resolve_smart_bg_pointer, save_to_path,
 };
 
 use crate::logf;
@@ -115,6 +116,14 @@ pub fn smart_bg_pointer() -> bool {
     resolve_smart_bg_pointer(get().smart_bg_pointer, env_val.as_deref())
 }
 
+/// Effective Screen Edge Glow visibility (`prefs.screen_glow`, overridden by `AXLE_SCREEN_GLOW`
+/// or `AXLE_OVERLAY=0`).
+pub fn screen_glow() -> bool {
+    let env_val = std::env::var("AXLE_SCREEN_GLOW").ok();
+    let overlay_val = std::env::var("AXLE_OVERLAY").ok();
+    resolve_screen_glow(get().screen_glow, env_val.as_deref(), overlay_val.as_deref())
+}
+
 /// Persist `use_mode` (called ONLY from user Menu Bar clicks).
 pub fn set_use_mode(mode: UseMode) -> Result<Prefs, String> {
     let p = path();
@@ -158,6 +167,14 @@ pub fn set_cursor_and_narration(enabled: bool) -> Result<Prefs, String> {
     Ok(updated)
 }
 
+/// Persist `screen_glow` (called ONLY from user Menu Bar clicks).
+pub fn set_screen_glow(enabled: bool) -> Result<Prefs, String> {
+    let p = path();
+    let updated = STORE.update(&p, |prefs| prefs.screen_glow = enabled)?;
+    logf!("prefs: screen_glow={} ({})", updated.screen_glow, p.display());
+    Ok(updated)
+}
+
 /// Persist `smart_bg_pointer` (called ONLY from user Menu Bar clicks).
 pub fn set_smart_bg_pointer(enabled: bool) -> Result<Prefs, String> {
     let p = path();
@@ -194,6 +211,7 @@ mod tests {
             cursor_overlay: false,
             live_narration: false,
             smart_bg_pointer: true,
+            screen_glow: false,
         };
         save_to_path(&path, &ext).unwrap();
         assert_eq!(store.load(&path), ext);
@@ -219,6 +237,7 @@ mod tests {
                 cursor_overlay: true,
                 live_narration: true,
                 smart_bg_pointer: true,
+                screen_glow: true,
             }
         );
         assert_eq!(load_from_path(&path).prefs, saved);

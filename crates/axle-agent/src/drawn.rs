@@ -29,8 +29,14 @@ pub fn upscale_for(r: &Rect) -> f64 {
 /// Uses the lazy `SCStream` incremental OCR cache when available, falling back cleanly to
 /// one-shot `SCScreenshotManager` capture + Vision OCR.
 pub fn read_window(id: u32, origin: (f64, f64), rect: Option<Rect>, up: f64, words: bool) -> Result<Vec<Read>, String> {
+    read_window_level(id, origin, rect, up, words, false)
+}
+
+/// OCR of `rect` with explicit Vision recognition level (`fast = true` uses
+/// `VNRequestTextRecognitionLevelFast` for low-latency targeting).
+pub fn read_window_level(id: u32, origin: (f64, f64), rect: Option<Rect>, up: f64, words: bool, fast: bool) -> Result<Vec<Read>, String> {
     let opts = crate::incremental_ocr::IncrementalOcrOptions {
-        fast: false,
+        fast,
         words,
         upscale: Some(up),
         max_dim: 8000,
@@ -48,18 +54,22 @@ pub fn read_window(id: u32, origin: (f64, f64), rect: Option<Rect>, up: f64, wor
         Ok(res) => Ok(res.reads),
         Err(_) => {
             let shot = capture::capture(id, origin, rect, Some(up), Some(8000))?;
-            capture::ocr_words(&shot, origin, false, words)
+            capture::ocr_words(&shot, origin, fast, words)
         }
     }
 }
 
 /// OCR of each of the app's pop-ups; boxes in window points of the window at `origin`.
 pub fn read_popups(pid: i32, origin: (f64, f64), words: bool) -> Vec<Read> {
+    read_popups_level(pid, origin, words, false)
+}
+
+pub fn read_popups_level(pid: i32, origin: (f64, f64), words: bool, fast: bool) -> Vec<Read> {
     let mut out = Vec::new();
     for p in crate::apps::popups(pid) {
         let up = upscale_for(&p.frame);
         if let Ok(shot) = capture::capture(p.id, (p.frame.x, p.frame.y), None, Some(up), Some(8000)) {
-            if let Ok(rs) = capture::ocr_words(&shot, origin, false, words) {
+            if let Ok(rs) = capture::ocr_words(&shot, origin, fast, words) {
                 out.extend(rs.into_iter().map(|mut r| {
                     r.line.popup = Some(p.id);
                     r
@@ -72,8 +82,15 @@ pub fn read_popups(pid: i32, origin: (f64, f64), words: bool) -> Vec<Read> {
 
 /// OCR of the regions, in parallel; results in region order (reading order kept per region).
 pub fn read_regions(id: u32, origin: (f64, f64), regions: &[Rect], words: bool) -> Vec<Read> {
+    read_regions_level(id, origin, regions, words, false)
+}
+
+pub fn read_regions_level(id: u32, origin: (f64, f64), regions: &[Rect], words: bool, fast: bool) -> Vec<Read> {
     let parts: Vec<Vec<Read>> = std::thread::scope(|sc| {
-        let hs: Vec<_> = regions.iter().map(|r| sc.spawn(move || read_window(id, origin, Some(*r), upscale_for(r), words).unwrap_or_default())).collect();
+        let hs: Vec<_> = regions
+            .iter()
+            .map(|r| sc.spawn(move || read_window_level(id, origin, Some(*r), upscale_for(r), words, fast).unwrap_or_default()))
+            .collect();
         hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     });
     parts.into_iter().flatten().collect()
@@ -131,31 +148,43 @@ fn intersects(a: &Rect, b: &Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-/// Resolve a text target now: settle the pixels, OCR the pop-ups and then `within` (or the
-/// custom-drawn regions, then the whole window), match, and refuse unless exactly one match
-/// (or `nth`). Never falls back to a different text.
+/// Find the center of the nearest OCR cell to the right of `anchor` on the same row.
+pub(crate) fn find_next_column_center(anchor: &Rect, seen: &[OcrLine]) -> Option<(f64, f64)> {
+    let (_, ay) = anchor.center();
+    let row_tol = anchor.h.max(16.0) * 0.85;
+    let right_edge = anchor.x + anchor.w - 4.0;
+    seen.iter()
+        .filter(|l| l.frame.x >= right_edge && (l.frame.center().1 - ay).abs() <= row_tol)
+        .min_by(|a, b| a.frame.x.total_cmp(&b.frame.x))
+        .map(|l| l.frame.center())
+}
+
+/// Return true if `candidate` lies on the same row to the right of at least one `anchor_text` line.
+pub(crate) fn is_right_of_anchor(candidate: &Rect, seen: &[OcrLine], anchor_text: &str) -> bool {
+    let needle = anchor_text.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    let (_, cy) = candidate.center();
+    seen.iter().any(|l| {
+        if !l.text.to_ascii_lowercase().contains(&needle) {
+            return false;
+        }
+        let row_tol = l.frame.h.max(16.0) * 0.85;
+        let right_edge = l.frame.x + l.frame.w - 4.0;
+        candidate.x >= right_edge && (cy - l.frame.center().1).abs() <= row_tol
+    })
+}
+
+/// Resolve a text target now: settle the pixels, try fast Vision OCR first (`VNRequestTextRecognitionLevelFast`)
+/// and automatically fall back to accurate OCR if no exact match was found; match, and refuse unless
+/// exactly one match (or `nth`). Never falls back to a different text.
 pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), regions: &[Rect], t: &TextTarget) -> Result<Hit, String> {
     if t.text.split_whitespace().next().is_none() {
         return Err("the text target is empty".into());
     }
     let t0 = Instant::now();
     let settle = settle_pixels(win_id, origin, regions, Duration::from_millis(600));
-    let popups = read_popups(pid, origin, true);
-    let t_pop = t0.elapsed().as_millis();
-    let mut sources: Vec<Vec<Read>> = Vec::new();
-    match t.within {
-        Some(w) => {
-            sources.push(popups.into_iter().filter(|r| intersects(&r.line.frame, &w)).collect());
-            sources.push(read_window(win_id, origin, Some(w), upscale_for(&w), true)?);
-        }
-        None => {
-            sources.push(popups);
-            if !regions.is_empty() {
-                sources.push(read_regions(win_id, origin, regions, true));
-            }
-        }
-    }
-    let t_src = t0.elapsed().as_millis();
     let exact = |hits: &[Found]| hits.iter().any(|h| !h.1.fuzzy);
     type Found = (TextLine, custom::TextHit, OcrLine);
     fn search(reads: &[Read], query: &str, seen: &mut Vec<OcrLine>, hits: &mut Vec<Found>) -> bool {
@@ -168,19 +197,51 @@ pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), 
         }
         any
     }
+
     let mut seen: Vec<OcrLine> = Vec::new();
     let mut hits: Vec<Found> = Vec::new();
-    // Pop-ups sit on top: a match there wins over the window under it.
-    for (k, src) in sources.iter().enumerate() {
-        if search(src, &t.text, &mut seen, &mut hits) && exact(&hits) && (k == 0 || t.within.is_some()) {
+    let mut last_sources: Vec<Vec<Read>> = Vec::new();
+    let mut t_pop = 0u128;
+    let mut t_src = 0u128;
+
+    for fast in [true, false] {
+        seen.clear();
+        hits.clear();
+        let popups = read_popups_level(pid, origin, true, fast);
+        t_pop = t0.elapsed().as_millis();
+        let mut sources: Vec<Vec<Read>> = Vec::new();
+        match t.within {
+            Some(w) => {
+                sources.push(popups.into_iter().filter(|r| intersects(&r.line.frame, &w)).collect());
+                sources.push(read_window_level(win_id, origin, Some(w), upscale_for(&w), true, fast)?);
+            }
+            None => {
+                sources.push(popups);
+                if !regions.is_empty() {
+                    sources.push(read_regions_level(win_id, origin, regions, true, fast));
+                }
+            }
+        }
+        t_src = t0.elapsed().as_millis();
+        for (k, src) in sources.iter().enumerate() {
+            if search(src, &t.text, &mut seen, &mut hits) && exact(&hits) && (k == 0 || t.within.is_some()) {
+                break;
+            }
+        }
+        last_sources = sources;
+        if exact(&hits) {
             break;
         }
     }
+
     // Nothing exact in the pop-ups or the custom-drawn regions: read the rest of the window.
     if !exact(&hits) && t.within.is_none() {
-        let already: Vec<Read> = sources.iter().skip(1).flatten().cloned().collect();
+        let already: Vec<Read> = last_sources.iter().skip(1).flatten().cloned().collect();
         let rest = read_outside(win_id, origin, win_size, regions, true, &already);
         search(&rest, &t.text, &mut seen, &mut hits);
+    }
+    if let Some(anchor) = t.right_of.as_deref() {
+        hits.retain(|h| is_right_of_anchor(&h.1.frame, &seen, anchor));
     }
     crate::log::log(&format!("text target: settle {settle} ms, pop-ups by {t_pop} ms, regions by {t_src} ms, done {} ms, {} hits", t0.elapsed().as_millis(), hits.len()));
     // The find_text order across sources too: exact whole, exact partial, fuzzy whole, fuzzy
@@ -225,8 +286,15 @@ pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), 
         }
     };
     let (_, h, line) = &hits[pick];
-    let (cx, cy) = h.frame.center();
-    let (x, y) = (cx + t.dx, cy + t.dy);
+    let (base_x, base_y) = if t.next_column {
+        find_next_column_center(&h.frame, &seen).unwrap_or_else(|| {
+            let (_, cy) = h.frame.center();
+            (h.frame.x + h.frame.w + 80.0, cy)
+        })
+    } else {
+        h.frame.center()
+    };
+    let (x, y) = (base_x + t.dx, base_y + t.dy);
     match line.popup {
         Some(p) => {
             let inside = crate::apps::popups(pid).iter().any(|w| w.id == p && {
@@ -582,5 +650,20 @@ mod tests {
         assert!(h1_h2_ms > 100, "h1->h2 wait must exceed 100ms interval: {h1_h2_ms}");
 
         assert_eq!(stream_cadence_delays_ms(false), (150, 0, 100));
+    }
+
+    #[test]
+    fn relative_ocr_next_column_and_right_of() {
+        let seen = vec![
+            OcrLine { text: "Transparency".into(), frame: Rect::new(20.0, 100.0, 90.0, 18.0), confidence: 1.0, popup: None },
+            OcrLine { text: "0.5".into(), frame: Rect::new(150.0, 101.0, 30.0, 16.0), confidence: 1.0, popup: None },
+            OcrLine { text: "Reflectance".into(), frame: Rect::new(20.0, 130.0, 85.0, 18.0), confidence: 1.0, popup: None },
+            OcrLine { text: "0.5".into(), frame: Rect::new(150.0, 131.0, 30.0, 16.0), confidence: 1.0, popup: None },
+        ];
+        let next = find_next_column_center(&seen[0].frame, &seen).unwrap();
+        assert!((next.0 - 165.0).abs() < 1e-6 && (next.1 - 109.0).abs() < 1e-6);
+        assert!(is_right_of_anchor(&seen[1].frame, &seen, "transparency"));
+        assert!(!is_right_of_anchor(&seen[3].frame, &seen, "transparency"));
+        assert!(is_right_of_anchor(&seen[3].frame, &seen, "Reflectance"));
     }
 }

@@ -424,7 +424,7 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
     if reasons.is_empty() && ev.ax_edits > 0 && matches!(action, ActionKind::Type | ActionKind::Paste | ActionKind::SetValue | ActionKind::SelectText | ActionKind::Key) {
         reasons.push(format!("{} AX edit notification(s)", ev.ax_edits));
     }
-    if reasons.is_empty() && ev.ax_events > 0 && matches!(action, ActionKind::Scroll | ActionKind::SelectText | ActionKind::Focus) {
+    if reasons.is_empty() && ev.ax_events > 0 && (matches!(action, ActionKind::Scroll | ActionKind::SelectText | ActionKind::Focus) || (!ev.ax_tree_observed && matches!(action, ActionKind::Press | ActionKind::Menu))) {
         reasons.push(format!("{} AX event(s)", ev.ax_events));
     }
 

@@ -2,6 +2,8 @@
 //! saved as a replay script plus an agent skill (`SKILL.md`). Typed, pasted and set_value text
 //! never reaches the recording: each becomes a parameter `args.textN`.
 
+use std::path::Path;
+
 use axle_core::query::{self, norm_role, Spec};
 use axle_core::Flat;
 use serde::{Deserialize, Serialize};
@@ -20,6 +22,66 @@ pub struct Param {
     pub op: String,
     /// Its length in characters when recorded (the text itself is not kept).
     pub len: usize,
+}
+
+/// Summary of a saved recording (`replay.js` + optional `recording.json`) under `recordings/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordingSummary {
+    pub name: String,
+    pub app: String,
+    pub description: String,
+    pub params: Vec<String>,
+}
+
+/// Scan `dir` for valid saved recordings (each subdir with `replay.js`), optionally filtered
+/// by `app_filter` (case-insensitive substring match against recorded app name or id).
+pub fn list_recordings(dir: &Path, app_filter: Option<&str>) -> Vec<RecordingSummary> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let needle = app_filter.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|s| s.to_str()).map(str::to_string) else {
+            continue;
+        };
+        if !valid_name(&name) || !path.join("replay.js").is_file() {
+            continue;
+        }
+        let mut app = String::new();
+        let mut description = String::new();
+        let mut params = Vec::new();
+        if let Ok(raw) = std::fs::read_to_string(path.join("recording.json")) {
+            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                if let Some(d) = v.get("description").and_then(Value::as_str) {
+                    description = d.to_string();
+                }
+                if let Some(a) = v.get("app_name").and_then(Value::as_str).or_else(|| v.get("app").and_then(Value::as_str)) {
+                    app = a.to_string();
+                }
+                if let Some(ps) = v.get("params").and_then(Value::as_array) {
+                    for p in ps {
+                        if let Some(n) = p.get("name").and_then(Value::as_str).or_else(|| p.as_str()) {
+                            params.push(n.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ref f) = needle {
+            let hay = format!("{} {}", app.to_ascii_lowercase(), name.to_ascii_lowercase());
+            if !hay.contains(f.as_str()) {
+                continue;
+            }
+        }
+        out.push(RecordingSummary { name, app, description, params });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }
 
 /// One successful act batch.
@@ -494,5 +556,39 @@ mod tests {
             }
             assert!(!l.starts_with("SYSTEM"), "{l}");
         }
+    }
+
+    #[test]
+    fn list_recordings_scans_and_filters_by_app() {
+        let dir = std::env::temp_dir().join(format!("axle-rec-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r1 = dir.join("export-note");
+        let r2 = dir.join("studio-prop");
+        std::fs::create_dir_all(&r1).unwrap();
+        std::fs::create_dir_all(&r2).unwrap();
+        std::fs::write(r1.join("replay.js"), "return 1;").unwrap();
+        std::fs::write(
+            r1.join("recording.json"),
+            r#"{"app_name":"TextEdit","description":"Format and save","params":[{"name":"text1"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(r2.join("replay.js"), "return 2;").unwrap();
+        std::fs::write(
+            r2.join("recording.json"),
+            r#"{"app_name":"RobloxStudio","description":"Set Transparency","params":["val"]}"#,
+        )
+        .unwrap();
+
+        let all = list_recordings(&dir, None);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].name, "export-note");
+        assert_eq!(all[0].app, "TextEdit");
+        assert_eq!(all[0].params, vec!["text1"]);
+        assert_eq!(all[1].name, "studio-prop");
+
+        let only_studio = list_recordings(&dir, Some("roblox"));
+        assert_eq!(only_studio.len(), 1);
+        assert_eq!(only_studio[0].name, "studio-prop");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

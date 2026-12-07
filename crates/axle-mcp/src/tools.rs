@@ -74,6 +74,8 @@ fn target_props() -> Value {
         "within": {"type": "object", "description": "ocr: only inside this window-point rect {x,y,w,h}"},
         "dx": {"type": "number", "description": "ocr: offset from the text's center, points (e.g. a property's value cell)"},
         "dy": {"type": "number"},
+        "next_column": {"type": "boolean", "description": "ocr: target the nearest OCR cell to the right on the same row"},
+        "right_of": {"type": "string", "description": "ocr: restrict match to text on the same row to the right of this label"},
         "mark": {"type": "integer", "description": "a number from the last state mode=image marks=true of this window (resolved again at act time)"}
     })
 }
@@ -110,6 +112,8 @@ pub fn list() -> Value {
         "modifiers": {"type": "array", "items": {"type": "string"}, "description": "cmd, shift, opt, ctrl held during click/drag"},
         "hold_ms": {"type": "integer"},
         "duration_ms": {"type": "integer"},
+        "to_app": {"type": "string", "description": "drag: optional destination app for cross-app drop"},
+        "to_window": {"type": ["integer", "string"], "description": "drag: optional destination window id or title substring"},
         "occurrence": {"type": "integer"},
         "caret": {"type": "string", "enum": ["select", "before", "after"]},
         "gone": {"type": "boolean", "description": "wait_for: wait until it disappears"},
@@ -207,6 +211,7 @@ pub fn list() -> Value {
                 "script": {"type": "string", "description": "a saved replay's name"},
                 "args": {"type": "object", "description": "the global `args` (a replay's parameters)"},
                 "save": {"type": "string", "description": "save this session's recording under this name ([a-z0-9][a-z0-9_-]*, at most 40)"},
+                "list": {"type": "boolean", "description": "list saved replays and Watch Me recordings (optionally filtered by app)"},
                 "description": {"type": "string", "description": "with save: one line saying what the replay does"},
                 "from": {"type": "integer", "description": "with save: the first act number to keep (default 1)"},
                 "max_steps": {"type": "integer"},

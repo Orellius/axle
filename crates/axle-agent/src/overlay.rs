@@ -42,10 +42,15 @@ use crate::{bg_input, prefs};
 // ---------- geometry & visual palette (original Axle steel/ice + warm amber) ----------
 
 /// Activity pill dimensions (points).
-const PILL_W: f64 = 480.0;
-const PILL_H: f64 = 30.0;
-const PILL_PX_W: usize = 960; // @2x Retina
-const PILL_PX_H: usize = 60;
+const PILL_W: f64 = 520.0;
+const PILL_H: f64 = 38.0;
+const PILL_PX_W: usize = 1040; // @2x Retina
+const PILL_PX_H: usize = 76;
+
+/// Low-res backing buffer for the soft inner screen-edge glow (GPU bilinearly upscaled to screen).
+const GLOW_PX_W: usize = 640;
+const GLOW_PX_H: usize = 360;
+const TAG_GLOW_IMG: isize = 301;
 
 /// TTL for caching `apps::displays()` bounds inside `overlay.rs` so 12 ms glide frames do not
 /// re-enumerate screens on every tick.
@@ -170,6 +175,76 @@ pub(crate) fn should_apply_live_frame(gen: u64, live_gen: u64) -> bool {
 /// stale `FadeOut` alpha/hide closures dimming or hiding a newly started batch).
 pub(crate) fn should_apply_fade_frame(gen: u64, live_gen: u64, fade_gen: u64) -> bool {
     gen != 0 && live_gen == 0 && fade_gen == gen
+}
+
+/// Resolve RGBA color `(r, g, b, a)` for the Screen Edge Glow border based on mode & pause state.
+pub fn glow_border_rgba(mode: UseMode, paused: bool) -> (f64, f64, f64, f64) {
+    if paused {
+        (0.98, 0.45, 0.09, 0.92) // warm orange while paused
+    } else {
+        match mode {
+            UseMode::Background => (0.22, 0.74, 0.97, 0.90), // gentle sky-blue in background mode
+            UseMode::Front => (0.96, 0.62, 0.04, 0.92),      // crisp amber in front mode
+        }
+    }
+}
+
+/// Smooth flash-in (`0..220 ms`) followed by a breathing pulse in `[0.48, 0.92]` over a 1200 ms cycle.
+pub fn glow_pulse_alpha(elapsed_ms: u64) -> f64 {
+    const FLASH_MS: u64 = 220;
+    const PERIOD_MS: f64 = 1200.0;
+    const MIN_ALPHA: f64 = 0.48;
+    const MAX_ALPHA: f64 = 0.92;
+    if elapsed_ms < FLASH_MS {
+        let t = elapsed_ms as f64 / FLASH_MS as f64;
+        return 1.0 - 0.12 * t;
+    }
+    let phase = (((elapsed_ms - FLASH_MS) as f64) % PERIOD_MS) / PERIOD_MS * std::f64::consts::TAU;
+    let wave = 0.5 + 0.5 * phase.cos(); // starts high right after flash-in, breathes smoothly
+    MIN_ALPHA + (MAX_ALPHA - MIN_ALPHA) * wave
+}
+
+/// Render a soft inner edge-glow vignette (`GLOW_PX_W × GLOW_PX_H` RGBA) with a crisp outer rim
+/// and quadratic inner falloff so the user immediately notices Axle is in control.
+pub(crate) fn render_screen_glow_rgba(mode: UseMode, paused: bool) -> Vec<u8> {
+    let (r, g, b, _) = glow_border_rgba(mode, paused);
+    let mut buf = vec![0u8; GLOW_PX_W * GLOW_PX_H * 4];
+    let rim_x = 2.0f64;
+    let rim_y = 2.0f64;
+    let glow_x = 22.0f64; // ~88pt on 2560px width -> ~35pt visible glow band
+    let glow_y = 14.0f64;
+    for y in 0..GLOW_PX_H {
+        let dy = y.min(GLOW_PX_H - 1 - y) as f64;
+        let fy = if dy < rim_y {
+            1.0
+        } else if dy < glow_y {
+            let t = 1.0 - (dy - rim_y) / (glow_y - rim_y);
+            t * t * 0.46
+        } else {
+            0.0
+        };
+        for x in 0..GLOW_PX_W {
+            let dx = x.min(GLOW_PX_W - 1 - x) as f64;
+            let fx = if dx < rim_x {
+                1.0
+            } else if dx < glow_x {
+                let t = 1.0 - (dx - rim_x) / (glow_x - rim_x);
+                t * t * 0.46
+            } else {
+                0.0
+            };
+            let a = fx.max(fy);
+            if a > 0.002 {
+                let idx = (y * GLOW_PX_W + x) * 4;
+                // Premultiplied RGBA for CoreGraphics / NSImage compositing.
+                buf[idx] = (r * a * 255.0).round().clamp(0.0, 255.0) as u8;
+                buf[idx + 1] = (g * a * 255.0).round().clamp(0.0, 255.0) as u8;
+                buf[idx + 2] = (b * a * 255.0).round().clamp(0.0, 255.0) as u8;
+                buf[idx + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    buf
 }
 
 /// Format the unified Activity Pill label.
@@ -741,23 +816,23 @@ pub(crate) fn render_pill_bg_rgba_styled(mode: UseMode, paused: bool) -> Vec<u8>
                 add_rounded_rect(ctx, dx + 1.8, dy - 7.5, 4.2, 15.0, 1.5);
                 CGContextFillPath(ctx);
             } else {
-                // Deep steel-charcoal body (#0f1724 @ 0.90)
-                CGContextSetRGBFillColor(ctx, 0.059, 0.090, 0.141, 0.90);
+                // Deep tinted charcoal body so the top-center strip stands out cleanly in Dark/Light mode
+                let (ar, ag, ab) = mode_accent_rgb(mode);
+                CGContextSetRGBFillColor(ctx, 0.055 + ar * 0.07, 0.075 + ag * 0.07, 0.115 + ab * 0.07, 0.94);
                 add_rounded_rect(ctx, pad, pad, w - pad * 2.0, h - pad * 2.0, r);
                 CGContextFillPath(ctx);
 
-                // Crisp steel-ice hairline border
-                let (ar, ag, ab) = mode_accent_rgb(mode);
-                CGContextSetRGBStrokeColor(ctx, ar, ag, ab, 0.55);
-                CGContextSetLineWidth(ctx, 2.0);
-                add_rounded_rect(ctx, pad + 1.0, pad + 1.0, w - (pad + 1.0) * 2.0, h - (pad + 1.0) * 2.0, r - 1.0);
+                // Vivid mode-colored border rim
+                CGContextSetRGBStrokeColor(ctx, ar, ag, ab, 0.95);
+                CGContextSetLineWidth(ctx, 4.0);
+                add_rounded_rect(ctx, pad + 2.0, pad + 2.0, w - (pad + 2.0) * 2.0, h - (pad + 2.0) * 2.0, r - 2.0);
                 CGContextStrokePath(ctx);
 
                 // Mode indicator dot on the left (soft outer glow + solid core)
-                let (dx, dy) = (30.0, h * 0.5);
-                CGContextSetRGBFillColor(ctx, ar, ag, ab, 0.30);
+                let (dx, dy) = (36.0, h * 0.5);
+                CGContextSetRGBFillColor(ctx, ar, ag, ab, 0.38);
                 CGContextBeginPath(ctx);
-                CGContextAddArc(ctx, dx, dy, 12.0, 0.0, std::f64::consts::TAU, 0);
+                CGContextAddArc(ctx, dx, dy, 15.0, 0.0, std::f64::consts::TAU, 0);
                 CGContextFillPath(ctx);
 
                 CGContextSetRGBFillColor(ctx, ar, ag, ab, 1.0);
@@ -965,16 +1040,24 @@ unsafe fn configure_overlay_panel(rect: R) -> *mut AnyObject {
 
 static PILL_PANEL: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static CURSOR_PANEL: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+static GLOW_PANEL: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+static HALO_PANEL: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 /// Cached static `@2x` `NSImage` sprites (main thread only; released in `teardown_on_main`).
 static PILL_IMG_BG: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static PILL_IMG_FRONT: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static PILL_IMG_PAUSED: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+static GLOW_IMG_BG: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+static GLOW_IMG_FRONT: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+static GLOW_IMG_PAUSED: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static CURSOR_IMG_BG: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static CURSOR_IMG_FRONT: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static LAST_CURSOR_IMG: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static PILL_WINDOW_ID: AtomicU32 = AtomicU32::new(0);
 static CURSOR_WINDOW_ID: AtomicU32 = AtomicU32::new(0);
+static GLOW_WINDOW_ID: AtomicU32 = AtomicU32::new(0);
+static HALO_WINDOW_ID: AtomicU32 = AtomicU32::new(0);
 static OVERLAY_ENABLED_MAIN: AtomicBool = AtomicBool::new(true);
+static GLOW_ENABLED_MAIN: AtomicBool = AtomicBool::new(true);
 /// Generation currently permitted to show/update live overlay panels (0 when inactive/stopped).
 static LIVE_GEN: AtomicU64 = AtomicU64::new(0);
 /// Generation currently permitted to animate fade-out / final hide (0 when live or stopped).
@@ -1021,12 +1104,238 @@ unsafe fn cached_cursor_image_on_main(mode: UseMode) -> *mut AnyObject {
     img
 }
 
-/// All currently allocated Axle click-through overlay window IDs (Activity Pill + Virtual Cursor).
+/// All currently allocated Axle click-through overlay window IDs
+/// (Activity Pill + Virtual Cursor + Screen Edge Glow + Target Window Halo).
 ///
 /// Passed to `apps::window_owner_at` so Axle's hit tests and occlusion checks look straight
-/// through both overlay panels while NEVER skipping Axle's level-8 Grant Prompt (`prompt.rs`).
-pub fn overlay_window_ids() -> [u32; 2] {
-    [PILL_WINDOW_ID.load(Ordering::SeqCst), CURSOR_WINDOW_ID.load(Ordering::SeqCst)]
+/// through all overlay panels while NEVER skipping Axle's level-8 Grant Prompt (`prompt.rs`).
+pub fn overlay_window_ids() -> [u32; 4] {
+    [
+        PILL_WINDOW_ID.load(Ordering::SeqCst),
+        CURSOR_WINDOW_ID.load(Ordering::SeqCst),
+        GLOW_WINDOW_ID.load(Ordering::SeqCst),
+        HALO_WINDOW_ID.load(Ordering::SeqCst),
+    ]
+}
+
+unsafe fn cached_glow_image_on_main(mode: UseMode, paused: bool) -> *mut AnyObject {
+    let slot = if paused {
+        &GLOW_IMG_PAUSED
+    } else {
+        match mode {
+            UseMode::Background => &GLOW_IMG_BG,
+            UseMode::Front => &GLOW_IMG_FRONT,
+        }
+    };
+    let existing = slot.load(Ordering::Relaxed);
+    if !existing.is_null() {
+        return existing;
+    }
+    let rgba = render_screen_glow_rgba(mode, paused);
+    let img = rgba_to_nsimage(rgba, GLOW_PX_W, GLOW_PX_H, GLOW_PX_W as f64, GLOW_PX_H as f64);
+    if !img.is_null() {
+        slot.store(img, Ordering::Relaxed);
+    }
+    img
+}
+
+unsafe fn ensure_glow_panel_on_main() -> *mut AnyObject {
+    let existing = GLOW_PANEL.load(Ordering::SeqCst);
+    if !existing.is_null() {
+        return existing;
+    }
+    let screen: *mut AnyObject = msg_send![class(c"NSScreen"), mainScreen];
+    let frame = if !screen.is_null() {
+        let f: R = msg_send![screen, visibleFrame];
+        f
+    } else {
+        R { o: P { x: 0.0, y: 0.0 }, s: S { w: 1440.0, h: 900.0 } }
+    };
+    let panel = configure_overlay_panel(frame);
+    let content: *mut AnyObject = msg_send![panel, contentView];
+    let iv: *mut AnyObject = msg_send![class(c"NSImageView"), alloc];
+    let iv: *mut AnyObject = msg_send![iv, initWithFrame: R { o: P { x: 0.0, y: 0.0 }, s: frame.s }];
+    let _: () = msg_send![iv, setImageScaling: 1isize]; // NSImageScaleAxesIndependently (fills visibleFrame)
+    let _: () = msg_send![iv, setAutoresizingMask: 18usize]; // width + height sizable
+    let _: () = msg_send![iv, setTag: TAG_GLOW_IMG];
+    let _: () = msg_send![content, addSubview: iv];
+    let _: () = msg_send![iv, release];
+
+    let wid: isize = msg_send![panel, windowNumber];
+    if wid > 0 {
+        GLOW_WINDOW_ID.store(wid as u32, Ordering::SeqCst);
+    }
+    GLOW_PANEL.store(panel, Ordering::SeqCst);
+    panel
+}
+
+unsafe fn show_glow_on_main(gen: u64, mode: UseMode, paused: bool, alpha: f64) {
+    if !GLOW_ENABLED_MAIN.load(Ordering::Relaxed)
+        || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst))
+    {
+        return;
+    }
+    let panel = ensure_glow_panel_on_main();
+    let screen: *mut AnyObject = msg_send![class(c"NSScreen"), mainScreen];
+    if !screen.is_null() {
+        let f: R = msg_send![screen, visibleFrame];
+        let _: () = msg_send![panel, setFrame: f, display: false];
+        let content: *mut AnyObject = msg_send![panel, contentView];
+        let iv: *mut AnyObject = msg_send![content, viewWithTag: TAG_GLOW_IMG];
+        if !iv.is_null() {
+            let _: () = msg_send![iv, setFrame: R { o: P { x: 0.0, y: 0.0 }, s: f.s }];
+            let img = cached_glow_image_on_main(mode, paused);
+            if !img.is_null() {
+                let _: () = msg_send![iv, setImage: img];
+            }
+        }
+    }
+    let _: () = msg_send![panel, setAlphaValue: alpha.clamp(0.0, 1.0)];
+    let _: () = msg_send![panel, orderFrontRegardless];
+    let wid: isize = msg_send![panel, windowNumber];
+    if wid > 0 {
+        GLOW_WINDOW_ID.store(wid as u32, Ordering::SeqCst);
+    }
+}
+
+unsafe fn ensure_halo_panel_on_main() -> *mut AnyObject {
+    let existing = HALO_PANEL.load(Ordering::SeqCst);
+    if !existing.is_null() {
+        return existing;
+    }
+    let panel = configure_overlay_panel(R { o: P { x: 0.0, y: 0.0 }, s: S { w: 100.0, h: 100.0 } });
+    let content: *mut AnyObject = msg_send![panel, contentView];
+    let _: () = msg_send![content, setWantsLayer: true];
+    let layer: *mut AnyObject = msg_send![content, layer];
+    if !layer.is_null() {
+        let _: () = msg_send![layer, setBorderWidth: 4.0f64];
+        let _: () = msg_send![layer, setCornerRadius: 12.0f64];
+    }
+    let wid: isize = msg_send![panel, windowNumber];
+    if wid > 0 {
+        HALO_WINDOW_ID.store(wid as u32, Ordering::SeqCst);
+    }
+    HALO_PANEL.store(panel, Ordering::SeqCst);
+    panel
+}
+
+unsafe fn show_halo_on_main(gen: u64, rect: Rect, mode: UseMode, paused: bool) {
+    if !GLOW_ENABLED_MAIN.load(Ordering::Relaxed)
+        || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst))
+        || rect.is_empty()
+    {
+        return;
+    }
+    let panel = ensure_halo_panel_on_main();
+    let displays = cached_display_bounds_on_main();
+    let main_h = main_display_height_on_main(&displays);
+    let pad = 3.0;
+    let cocoa_y = main_h - (rect.y + rect.h) - pad;
+    let f = R {
+        o: P { x: rect.x - pad, y: cocoa_y },
+        s: S { w: rect.w + pad * 2.0, h: rect.h + pad * 2.0 },
+    };
+    let _: () = msg_send![panel, setFrame: f, display: false];
+    let content: *mut AnyObject = msg_send![panel, contentView];
+    let layer: *mut AnyObject = msg_send![content, layer];
+    if !layer.is_null() {
+        let (r, g, b, a) = glow_border_rgba(mode, paused);
+        let color: *mut AnyObject = msg_send![
+            class(c"NSColor"),
+            colorWithSRGBRed: r,
+            green: g,
+            blue: b,
+            alpha: a
+        ];
+        if !color.is_null() {
+            let cg: *mut c_void = msg_send![color, CGColor];
+            if !cg.is_null() {
+                let _: () = msg_send![layer, setBorderColor: cg];
+            }
+        }
+    }
+    let _: () = msg_send![panel, setAlphaValue: 0.90f64];
+    let _: () = msg_send![panel, orderFrontRegardless];
+    let wid: isize = msg_send![panel, windowNumber];
+    if wid > 0 {
+        HALO_WINDOW_ID.store(wid as u32, Ordering::SeqCst);
+    }
+}
+
+/// Target Window Halo is only shown in `Front` mode; in `Background` mode it would float above
+/// the user's active frontmost window and cause visual overlap.
+pub(crate) fn should_show_target_halo(mode: UseMode, glow_enabled: bool) -> bool {
+    glow_enabled && mode == UseMode::Front
+}
+
+/// Highlight the specific target window Axle is acting on (Front mode only).
+pub fn set_target_window_frame(frame: Option<Rect>) {
+    let Some(rect) = frame.filter(|r| !r.is_empty()) else {
+        return;
+    };
+    let glow_enabled = GLOW_ENABLED_MAIN.load(Ordering::Relaxed);
+    let (gen, mode, paused) = {
+        let st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if !st.active {
+            return;
+        }
+        (st.generation, st.mode, st.paused)
+    };
+    if !should_show_target_halo(mode, glow_enabled) {
+        on_main(Box::new(|| unsafe {
+            let halo = HALO_PANEL.load(Ordering::SeqCst);
+            if !halo.is_null() {
+                let _: () = msg_send![halo, orderOut: std::ptr::null_mut::<AnyObject>()];
+            }
+        }));
+        return;
+    }
+    if !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
+        return;
+    }
+    on_main(Box::new(move || unsafe {
+        show_halo_on_main(gen, rect, mode, paused);
+    }));
+}
+
+/// Immediately hide the Screen Edge Glow & Target Window Halo panels on the main thread.
+pub fn hide_glow_on_main() {
+    GLOW_ENABLED_MAIN.store(false, Ordering::Relaxed);
+    let panel = GLOW_PANEL.load(Ordering::SeqCst);
+    if !panel.is_null() {
+        unsafe {
+            let _: () = msg_send![panel, orderOut: std::ptr::null_mut::<AnyObject>()];
+        }
+    }
+    let halo = HALO_PANEL.load(Ordering::SeqCst);
+    if !halo.is_null() {
+        unsafe {
+            let _: () = msg_send![halo, orderOut: std::ptr::null_mut::<AnyObject>()];
+        }
+    }
+}
+
+fn spawn_glow_pulse(gen: u64) {
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while GLOW_ENABLED_MAIN.load(Ordering::Relaxed)
+            && should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst))
+        {
+            let alpha = glow_pulse_alpha(start.elapsed().as_millis() as u64);
+            on_main(Box::new(move || unsafe {
+                if !GLOW_ENABLED_MAIN.load(Ordering::Relaxed)
+                    || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst))
+                {
+                    return;
+                }
+                let panel = GLOW_PANEL.load(Ordering::SeqCst);
+                if !panel.is_null() {
+                    let _: () = msg_send![panel, setAlphaValue: alpha];
+                }
+            }));
+            std::thread::sleep(Duration::from_millis(33));
+        }
+    });
 }
 
 unsafe fn ensure_pill_panel_on_main() -> *mut AnyObject {
@@ -1046,11 +1355,11 @@ unsafe fn ensure_pill_panel_on_main() -> *mut AnyObject {
     let label: *mut AnyObject = msg_send![class(c"NSTextField"), labelWithString: ns("")];
     let white: *mut AnyObject = msg_send![class(c"NSColor"), whiteColor];
     let _: () = msg_send![label, setTextColor: white];
-    let font: *mut AnyObject = msg_send![class(c"NSFont"), systemFontOfSize: 12.5f64, weight: 0.23f64];
+    let font: *mut AnyObject = msg_send![class(c"NSFont"), systemFontOfSize: 13.5f64, weight: 0.30f64];
     let _: () = msg_send![label, setFont: font];
     let _: () = msg_send![label, setAlignment: 0isize]; // left (after status dot)
     let _: () = msg_send![label, setLineBreakMode: 4isize]; // truncate tail
-    let _: () = msg_send![label, setFrame: R { o: P { x: 26.0, y: 6.0 }, s: S { w: PILL_W - 38.0, h: 18.0 } }];
+    let _: () = msg_send![label, setFrame: R { o: P { x: 32.0, y: 9.0 }, s: S { w: PILL_W - 46.0, h: 20.0 } }];
     let _: () = msg_send![label, setTag: TAG_PILL_LABEL];
     let _: () = msg_send![content, addSubview: label];
 
@@ -1196,6 +1505,14 @@ unsafe fn hide_all_on_main() {
     if !cur.is_null() {
         let _: () = msg_send![cur, orderOut: std::ptr::null_mut::<AnyObject>()];
     }
+    let glow = GLOW_PANEL.load(Ordering::SeqCst);
+    if !glow.is_null() {
+        let _: () = msg_send![glow, orderOut: std::ptr::null_mut::<AnyObject>()];
+    }
+    let halo = HALO_PANEL.load(Ordering::SeqCst);
+    if !halo.is_null() {
+        let _: () = msg_send![halo, orderOut: std::ptr::null_mut::<AnyObject>()];
+    }
 }
 
 /// Permanently close and release overlay panels during clean agent shutdown (main thread).
@@ -1205,19 +1522,27 @@ pub fn teardown_on_main() {
     ANIM_SEQ.fetch_add(1, Ordering::SeqCst);
     clear_anim_queue();
     OVERLAY_ENABLED_MAIN.store(false, Ordering::SeqCst);
+    GLOW_ENABLED_MAIN.store(false, Ordering::SeqCst);
     let pill = PILL_PANEL.swap(std::ptr::null_mut(), Ordering::SeqCst);
     let cur = CURSOR_PANEL.swap(std::ptr::null_mut(), Ordering::SeqCst);
+    let glow = GLOW_PANEL.swap(std::ptr::null_mut(), Ordering::SeqCst);
+    let halo = HALO_PANEL.swap(std::ptr::null_mut(), Ordering::SeqCst);
     LAST_CURSOR_IMG.store(std::ptr::null_mut(), Ordering::SeqCst);
     DISPLAY_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let imgs = [
         PILL_IMG_BG.swap(std::ptr::null_mut(), Ordering::SeqCst),
         PILL_IMG_FRONT.swap(std::ptr::null_mut(), Ordering::SeqCst),
         PILL_IMG_PAUSED.swap(std::ptr::null_mut(), Ordering::SeqCst),
+        GLOW_IMG_BG.swap(std::ptr::null_mut(), Ordering::SeqCst),
+        GLOW_IMG_FRONT.swap(std::ptr::null_mut(), Ordering::SeqCst),
+        GLOW_IMG_PAUSED.swap(std::ptr::null_mut(), Ordering::SeqCst),
         CURSOR_IMG_BG.swap(std::ptr::null_mut(), Ordering::SeqCst),
         CURSOR_IMG_FRONT.swap(std::ptr::null_mut(), Ordering::SeqCst),
     ];
     PILL_WINDOW_ID.store(0, Ordering::SeqCst);
     CURSOR_WINDOW_ID.store(0, Ordering::SeqCst);
+    GLOW_WINDOW_ID.store(0, Ordering::SeqCst);
+    HALO_WINDOW_ID.store(0, Ordering::SeqCst);
     unsafe {
         if !pill.is_null() {
             let _: () = msg_send![pill, orderOut: std::ptr::null_mut::<AnyObject>()];
@@ -1228,6 +1553,16 @@ pub fn teardown_on_main() {
             let _: () = msg_send![cur, orderOut: std::ptr::null_mut::<AnyObject>()];
             let _: () = msg_send![cur, close];
             let _: () = msg_send![cur, release];
+        }
+        if !glow.is_null() {
+            let _: () = msg_send![glow, orderOut: std::ptr::null_mut::<AnyObject>()];
+            let _: () = msg_send![glow, close];
+            let _: () = msg_send![glow, release];
+        }
+        if !halo.is_null() {
+            let _: () = msg_send![halo, orderOut: std::ptr::null_mut::<AnyObject>()];
+            let _: () = msg_send![halo, close];
+            let _: () = msg_send![halo, release];
         }
         for img in imgs {
             if !img.is_null() {
@@ -1479,6 +1814,14 @@ fn animator_loop() {
                         if !cur.is_null() {
                             let _: () = msg_send![cur, setAlphaValue: alpha];
                         }
+                        let glow = GLOW_PANEL.load(Ordering::SeqCst);
+                        if !glow.is_null() {
+                            let _: () = msg_send![glow, setAlphaValue: alpha * 0.6];
+                        }
+                        let halo = HALO_PANEL.load(Ordering::SeqCst);
+                        if !halo.is_null() {
+                            let _: () = msg_send![halo, setAlphaValue: alpha * 0.8];
+                        }
                     }));
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -1512,7 +1855,9 @@ fn animator_loop() {
 /// Waits briefly (≤ 300 ms) so overlay window IDs are registered before any hit test runs.
 pub fn begin_batch(app_name: &str, mode: UseMode, esc_available: bool, is_script: bool) {
     let policy = current_overlay_policy();
+    let glow_enabled = policy.pill_enabled && prefs::screen_glow();
     OVERLAY_ENABLED_MAIN.store(policy.cursor_enabled, Ordering::Relaxed);
+    GLOW_ENABLED_MAIN.store(glow_enabled, Ordering::Relaxed);
     let gen = {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
         let g = st.begin(app_name, mode, is_script, policy);
@@ -1533,6 +1878,11 @@ pub fn begin_batch(app_name: &str, mode: UseMode, esc_available: bool, is_script
     on_main(Box::new(move || {
         unsafe {
             if should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
+                if glow_enabled {
+                    show_glow_on_main(gen, mode, false, glow_pulse_alpha(0));
+                } else {
+                    hide_glow_on_main();
+                }
                 if policy.pill_enabled {
                     show_pill_on_main(gen, &pill_text, mode, false);
                 }
@@ -1548,6 +1898,9 @@ pub fn begin_batch(app_name: &str, mode: UseMode, esc_available: bool, is_script
         let _ = tx.send(());
     }));
     let _ = rx.recv_timeout(Duration::from_millis(300));
+    if glow_enabled {
+        spawn_glow_pulse(gen);
+    }
 }
 
 /// Update the Activity Pill and Menu Bar header with live semantic step narration (`step_idx` is
@@ -1607,6 +1960,9 @@ pub fn set_paused(paused: bool) {
         if should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
             on_main(Box::new(move || unsafe {
                 show_pill_on_main(gen, &pill_text, mode, paused);
+                if GLOW_ENABLED_MAIN.load(Ordering::Relaxed) {
+                    show_glow_on_main(gen, mode, paused, glow_pulse_alpha(0));
+                }
             }));
         }
     }
@@ -1694,6 +2050,27 @@ mod tests {
         assert_eq!(resolve_overlay_policy(true, Some("false")), OverlayPolicy { cursor_enabled: false, pill_enabled: false });
         assert_eq!(resolve_overlay_policy(false, Some("1")), OverlayPolicy { cursor_enabled: true, pill_enabled: true });
         assert_eq!(resolve_overlay_policy(false, Some("garbage")), OverlayPolicy { cursor_enabled: false, pill_enabled: true });
+    }
+
+    #[test]
+    fn screen_glow_color_and_pulse_bounds() {
+        let bg = glow_border_rgba(UseMode::Background, false);
+        let fg = glow_border_rgba(UseMode::Front, false);
+        let paused = glow_border_rgba(UseMode::Background, true);
+        assert_ne!(bg, fg);
+        assert_ne!(bg, paused);
+        // Flash-in starts at 1.0, then breathes between 0.48 and 0.92.
+        assert!((glow_pulse_alpha(0) - 1.0).abs() < 1e-6);
+        assert!((glow_pulse_alpha(220) - 0.92).abs() < 1e-6);
+        assert!((glow_pulse_alpha(820) - 0.48).abs() < 1e-6);
+        let rgba = render_screen_glow_rgba(UseMode::Background, false);
+        assert_eq!(rgba.len(), GLOW_PX_W * GLOW_PX_H * 4);
+        assert!(rgba[3] > 200, "outer rim must be opaque");
+        let center_a = rgba[((GLOW_PX_H / 2) * GLOW_PX_W + (GLOW_PX_W / 2)) * 4 + 3];
+        assert_eq!(center_a, 0, "screen center must stay completely clear");
+        assert!(!should_show_target_halo(UseMode::Background, true));
+        assert!(should_show_target_halo(UseMode::Front, true));
+        assert!(!should_show_target_halo(UseMode::Front, false));
     }
 
     #[test]

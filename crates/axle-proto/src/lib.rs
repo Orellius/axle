@@ -373,6 +373,12 @@ pub struct TextTarget {
     pub dx: f64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub dy: f64,
+    /// When true, target the nearest OCR cell to the right on the same row (e.g. a property grid value cell).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub next_column: bool,
+    /// Restrict matches to text appearing on the same row to the right of this anchor label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right_of: Option<String>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -461,6 +467,12 @@ pub enum Step {
         modifiers: Vec<String>,
         #[serde(default)]
         duration_ms: Option<u64>,
+        /// Optional target app for the final drop point (cross-app drag & drop).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_app: Option<String>,
+        /// Optional target window for the final drop point (cross-window/cross-app drag & drop).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_window: Option<WindowSel>,
     },
     SetValue { target: Target, value: String },
     SelectText {

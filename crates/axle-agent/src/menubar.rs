@@ -43,6 +43,7 @@ const TAG_MODE_BG: isize = 13;
 const TAG_MODE_FRONT: isize = 14;
 const TAG_SMART_BG_PTR: isize = 15;
 const TAG_OVERLAY_NARRATION: isize = 16;
+const TAG_SCREEN_GLOW: isize = 17;
 const TAG_SUBMENU_APPS: isize = 20;
 const TAG_SUBMENU_GHOST: isize = 21;
 const TAG_SUBMENU_WORKFLOWS: isize = 22;
@@ -817,6 +818,12 @@ unsafe fn sync_menu_on_main(menu: *mut AnyObject) {
         let _: () = msg_send![ov_item, setState: st.cursor_narration_state()];
     }
 
+    let glow_item: *mut AnyObject = msg_send![menu, itemWithTag: TAG_SCREEN_GLOW];
+    if !glow_item.is_null() {
+        let state: isize = if prefs::get().screen_glow { 1 } else { 0 };
+        let _: () = msg_send![glow_item, setState: state];
+    }
+
     // Dynamic submenus populated fresh on menu open.
     let apps_parent: *mut AnyObject = msg_send![menu, itemWithTag: TAG_SUBMENU_APPS];
     if !apps_parent.is_null() {
@@ -907,6 +914,17 @@ unsafe extern "C-unwind" fn on_toggle_overlay_narration(_this: *mut AnyObject, _
     }
     if !next {
         overlay::hide_cursor_on_main();
+    }
+    unsafe { refresh_button_on_main() };
+}
+
+unsafe extern "C-unwind" fn on_toggle_screen_glow(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+    let next = !prefs::get().screen_glow;
+    if let Err(e) = prefs::set_screen_glow(next) {
+        logf!("menubar: failed to save screen_glow={next}: {e}");
+    }
+    if !next {
+        overlay::hide_glow_on_main();
     }
     unsafe { refresh_button_on_main() };
 }
@@ -1064,6 +1082,7 @@ fn controller() -> *mut AnyObject {
                     b.add_method(sel!(selectFront:), on_select_front as ActionFn);
                     b.add_method(sel!(toggleSmartBgPointer:), on_toggle_smart_bg_pointer as ActionFn);
                     b.add_method(sel!(toggleOverlayNarration:), on_toggle_overlay_narration as ActionFn);
+                    b.add_method(sel!(toggleScreenGlow:), on_toggle_screen_glow as ActionFn);
                     b.add_method(sel!(onAppTrustAction:), on_app_trust_action as ActionFn);
                     b.add_method(sel!(peekGhostPip:), on_peek_ghost_pip as ActionFn);
                     b.add_method(sel!(pullGhostWindows:), on_pull_ghost_windows as ActionFn);
@@ -1226,6 +1245,15 @@ pub fn install_on_main() {
             "",
             TAG_OVERLAY_NARRATION,
             Some("Show Axle's virtual cursor and live step narration while acting"),
+            ctrl,
+        );
+        add_item(
+            menu,
+            "Screen Edge Glow",
+            Some(sel!(toggleScreenGlow:)),
+            "",
+            TAG_SCREEN_GLOW,
+            Some("Pulse a subtle colored border around the screen while Axle is acting"),
             ctrl,
         );
 

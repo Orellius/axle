@@ -1063,11 +1063,30 @@ impl Server {
         }
     }
 
-    /// `run`: a script (`code`), a saved replay (`script`), or save the recording (`save`).
+    /// `run`: a script (`code`), a saved replay (`script`), save (`save`), or list (`list`).
     fn run(&mut self, a: &Value) -> R<Output> {
-        let given = ["code", "script", "save"].iter().filter(|k| a.get(**k).is_some_and(|v| !v.is_null())).count();
+        let list_mode = b_arg(a, "list");
+        let given = ["code", "script", "save"].iter().filter(|k| a.get(**k).is_some_and(|v| !v.is_null())).count()
+            + usize::from(list_mode);
         if given != 1 {
-            return Err(Fail("run takes exactly one of code (a script), script (a saved replay's name) or save (a name for this session's recording)".into()));
+            return Err(Fail("run takes exactly one of code (a script), script (a saved replay's name), save (a name for this session's recording), or list: true".into()));
+        }
+        if list_mode {
+            let filter = s_arg(a, "app");
+            let dir = paths::recordings_dir();
+            let recs = record::list_recordings(&dir, filter);
+            if recs.is_empty() {
+                let suffix = filter.map(|f| format!(" matching {f:?}")).unwrap_or_default();
+                return Ok(Output::text(format!("no saved recordings{suffix} in {}", dir.display())));
+            }
+            let mut text = format!("saved recordings ({}) in {}:\n", recs.len(), dir.display());
+            for r in recs {
+                let app_part = if r.app.is_empty() { String::new() } else { format!(" [{}]", r.app) };
+                let args_part = if r.params.is_empty() { String::new() } else { format!(" args=({})", r.params.join(", ")) };
+                let desc_part = if r.description.is_empty() { String::new() } else { format!(" - {}", r.description) };
+                let _ = writeln!(text, "- {}{app_part}{args_part}{desc_part}", r.name);
+            }
+            return Ok(Output::text(text.trim_end().to_string()));
         }
         if let Some(name) = s_arg(a, "save") {
             return self.save(a, name);
@@ -1264,7 +1283,15 @@ impl Server {
                     _ => return Err(Fail("`within` needs x, y, w, h (window points)".into())),
                 },
             };
-            return Ok(Some(Target::Text(TextTarget { text: t.to_string(), within, nth: u_arg(v, "nth").map(|n| n as usize), dx: n_arg(v, "dx").unwrap_or(0.0), dy: n_arg(v, "dy").unwrap_or(0.0) })));
+            return Ok(Some(Target::Text(TextTarget {
+                text: t.to_string(),
+                within,
+                nth: u_arg(v, "nth").map(|n| n as usize),
+                dx: n_arg(v, "dx").unwrap_or(0.0),
+                dy: n_arg(v, "dy").unwrap_or(0.0),
+                next_column: b_arg(v, "next_column"),
+                right_of: s_arg(v, "right_of").map(str::to_string),
+            })));
         }
         let q = Query { text: s_arg(v, "label").map(str::to_string), role: s_arg(v, "role").map(str::to_string), id: s_arg(v, "id").map(str::to_string), nth: u_arg(v, "nth").map(|n| n as usize) };
         if q.text.is_some() || q.role.is_some() || q.id.is_some() {
@@ -1295,7 +1322,14 @@ impl Server {
             "drag" => {
                 let path = v.get("path").and_then(Value::as_array).ok_or_else(|| Fail("drag needs `path`: a list of targets".into()))?;
                 let pts = path.iter().map(|t| self.target(t, seen).and_then(|x| x.ok_or_else(|| Fail("each drag point needs index, label/role/id, ocr, or x,y".into())))).collect::<R<Vec<_>>>()?;
-                Step::Drag { path: pts, modifiers: mods(), duration_ms: u_arg(v, "duration_ms") }
+                let to_app = s_arg(v, "to_app").map(str::to_string);
+                let to_window = match v.get("to_window") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Number(n)) => n.as_u64().map(|id| WindowSel { id: Some(id as u32), ..WindowSel::default() }),
+                    Some(Value::String(s)) => Some(WindowSel { title: Some(s.clone()), ..WindowSel::default() }),
+                    _ => return Err(Fail("`to_window` must be a window id (number) or title substring".into())),
+                };
+                Step::Drag { path: pts, modifiers: mods(), duration_ms: u_arg(v, "duration_ms"), to_app, to_window }
             }
             "set_value" => Step::SetValue {
                 target: need(self.target(v, seen)?)?,

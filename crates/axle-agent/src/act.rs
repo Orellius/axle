@@ -17,7 +17,7 @@ use axle_core::serialize::describe;
 use axle_core::policy::Gate;
 use axle_core::verify::{classify_step, summarize_diff, ActionKind, StepEvidence, TargetKind};
 use axle_core::{flatten, resolve, Node, Resolved};
-use axle_proto::{codes, ActParams, ActResult, AppInfo, Button, Caret, Direction, Query, RpcError, Settle, SettleResult, Step, StepResult, Target, TextTarget};
+use axle_proto::{codes, ActParams, ActResult, AppInfo, Button, Caret, Direction, Query, RpcError, Settle, SettleResult, Step, StepResult, Target, TextTarget, WindowSel};
 use serde_json::{json, Value};
 
 use crate::ax::{self, Ax, Walk, AX_ERR_CANNOT_COMPLETE, DEFAULT_MAX_DEPTH, DEFAULT_MAX_NODES};
@@ -738,15 +738,41 @@ fn check_drop(c: &Ctx, pt: (f64, f64)) -> R<()> {
     check_drop_for_pid(c.pid(), pt)
 }
 
-fn drag(c: &mut Ctx, path: &[Target], modifiers: &[String], duration_ms: Option<u64>) -> R<Done> {
+fn drag(
+    c: &mut Ctx,
+    path: &[Target],
+    modifiers: &[String],
+    duration_ms: Option<u64>,
+    to_app: Option<&str>,
+    to_window: Option<&WindowSel>,
+) -> R<Done> {
     if path.len() < 2 {
         return Err(fail(codes::INVALID_PARAMS, "a drag path needs at least two points"));
     }
     let flags = input::flags_of(modifiers).map_err(|e| fail(codes::INVALID_PARAMS, e))?;
     let w = c.fresh()?;
+    let cross_window = to_app.is_some() || to_window.is_some();
+    let last_k = path.len() - 1;
     let mut local_pts = Vec::new();
     let mut pts = Vec::new();
     for (k, t) in path.iter().enumerate() {
+        if cross_window && k == last_k {
+            let dest_app = to_app.unwrap_or(&c.info.name);
+            let dest_sel = to_window.cloned().unwrap_or_default();
+            crate::server::denied_first(dest_app).map_err(Fail)?;
+            let (dest_info, dest_ae, dest_win) =
+                ax::pick(dest_app, &dest_sel).map_err(|f| Fail(crate::server::ax_fail(f, dest_app)))?;
+            policy::check_observe(&dest_info).map_err(|m| fail(codes::POLICY, m))?;
+            let dest_ctx = Ctx { info: dest_info, ae: dest_ae, win: dest_win, fg: None, obs: None, notes: Default::default() };
+            let dest_w = dest_ctx.fresh()?;
+            let dest_local = match target(&dest_ctx, &dest_w, t)? {
+                Tgt::Point(x, y) => (x, y),
+                Tgt::El(e) => center(&e)?,
+            };
+            local_pts.push(dest_local);
+            pts.push(dest_ctx.global(dest_local.0, dest_local.1));
+            continue;
+        }
         // Only the start must be in the window; a drag may end on another window or app.
         let p = match (k, t) {
             (k, Target::Point { x, y }) if k > 0 => (*x, *y),
@@ -763,9 +789,12 @@ fn drag(c: &mut Ctx, path: &[Target], modifiers: &[String], duration_ms: Option<
     // preserve same-app occlusion checks; default drags and cross-window/cross-app drops use
     // idle-gated foreground + `check_drop`.
     let smart_pref = crate::prefs::smart_bg_pointer();
-    let bg_tgt = c
-        .bg_target()
-        .filter(|tgt| local_pts.iter().all(|&(lx, ly)| point_in_window(lx, ly, tgt.win_size.0, tgt.win_size.1)));
+    let bg_tgt = if cross_window {
+        None
+    } else {
+        c.bg_target()
+            .filter(|tgt| local_pts.iter().all(|&(lx, ly)| point_in_window(lx, ly, tgt.win_size.0, tgt.win_size.1)))
+    };
     let route = bg_tgt.map_or(PointerRoute::ForegroundLease, |tgt| {
         bg_input::decide_system_pointer_route(smart_pref, c.use_mode(), c.has_foreground(), 0, tgt.window_id)
     });
@@ -1903,7 +1932,9 @@ fn run_step(c: &mut Ctx, s: &Step) -> R<Done> {
     match s {
         Step::Press { target, front } => press(c, target, *front),
         Step::Click { target, button, count, modifiers, hold_ms } => click(c, target, *button, *count, modifiers, *hold_ms),
-        Step::Drag { path, modifiers, duration_ms } => drag(c, path, modifiers, *duration_ms),
+        Step::Drag { path, modifiers, duration_ms, to_app, to_window } => {
+            drag(c, path, modifiers, *duration_ms, to_app.as_deref(), to_window.as_ref())
+        }
         Step::SetValue { target, value } => set_value(c, target, value),
         Step::SelectText { target, text, occurrence, caret } => select_text(c, target, text, *occurrence, *caret),
         Step::Action { target, name } => action(c, target, name),
@@ -1992,6 +2023,7 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     }
     // The overlay and the Esc kill switch, for the length of the batch (dropped last).
     let _batch = stop::Batch::begin(&info.name);
+    crate::overlay::set_target_window_frame(ax::screen_frame(win.0));
     ax::warm(&ae, &win, DEFAULT_MAX_NODES, DEFAULT_MAX_DEPTH);
     // Windows that existed before the batch: the snapshot follows focus only to a new one.
     let before: Vec<u32> = ax::children_of(ae.0, "AXWindows").iter().map(ax::window_id).collect();
@@ -2081,7 +2113,8 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
         // Let the UI catch up before the next step resolves its target.
         let passive = matches!(s, Step::Wait { .. } | Step::WaitFor { .. } | Step::WaitForChange { .. });
         let step_settle = if k + 1 < n && !passive {
-            Some(c.settle(last_end, Settle { quiet_ms: p.settle.quiet_ms.min(100), min_ms: 20, cap_ms: p.settle.cap_ms.min(800) }))
+            let spec = inter_step_settle_spec(s, results.last().unwrap(), p.settle);
+            Some(c.settle(last_end, spec))
         } else {
             None
         };
@@ -2398,13 +2431,23 @@ fn collect_step_probe(
     }
 
     let mut pending_final_diff = false;
-    if !is_last && win_alive && !stop::stopped() {
+    let already_has_positive_evidence = ev.ax_events > 0
+        || ev.target_value_changed == Some(true)
+        || ev.focus_changed == Some(true)
+        || ev.new_window_opened
+        || ev.menu_or_popup_changed
+        || ev.clipboard_confirmed
+        || ev.intentional_noop
+        || matches!(s, Step::SelectText { .. } | Step::Raise { .. });
+    if !is_last && win_alive && !stop::stopped() && !already_has_positive_evidence {
         let post = ax::walk(&c.ae, &c.win, DEFAULT_MAX_NODES, DEFAULT_MAX_DEPTH);
         if let Some(old) = prev_root.as_ref() {
             ev.apply_diff(summarize_diff(old, &post.root));
             mark_already_satisfied(s, res, old, &post.root, &mut ev);
         }
         *prev_root = Some(post.root);
+    } else if !is_last && already_has_positive_evidence {
+        ev.ax_tree_observed = false;
     } else if is_last && win_alive {
         pending_final_diff = true;
     }
@@ -2412,8 +2455,28 @@ fn collect_step_probe(
     StepProbe { action, target, ev, foc0: pre.foc0, pops0: pre.pops0, pending_final_diff, passive_verify: false }
 }
 
-/// Distinguish an already-satisfied `set_value` (read back equal to requested value) or `focus`
-/// (target already focused) from a genuine suspected no-op.
+/// Choose a fast inter-step settle window based on whether the step is synchronous in AX.
+pub(crate) fn inter_step_settle_spec(s: &Step, res: &StepResult, batch: Settle) -> Settle {
+    let sync_ax = matches!(s, Step::SelectText { .. } | Step::Raise { .. } | Step::Read { .. })
+        || (matches!(s, Step::SetValue { .. }) && res.method.as_deref() == Some("ax_set_value"));
+    if sync_ax {
+        Settle {
+            quiet_ms: batch.quiet_ms.min(20),
+            min_ms: 5,
+            cap_ms: batch.cap_ms.min(150),
+        }
+    } else {
+        Settle {
+            quiet_ms: batch.quiet_ms.min(45),
+            min_ms: 10,
+            cap_ms: batch.cap_ms.min(500),
+        }
+    }
+}
+
+/// Distinguish an already-satisfied `set_value` (read back equal to requested value), `focus`
+/// (target already focused), or idempotent radio/segment `press` (already `"1"`) from a genuine
+/// suspected no-op.
 fn mark_already_satisfied(s: &Step, res: &StepResult, old: &Node, new: &Node, ev: &mut StepEvidence) {
     if ev.ax_diff_total() > 0 {
         return;
@@ -2422,6 +2485,21 @@ fn mark_already_satisfied(s: &Step, res: &StepResult, old: &Node, new: &Node, ev
         Step::SetValue { .. } if res.method.as_deref() == Some("ax_set_value") => {
             // `ax_set_value` only returns Ok when AXValue read back equal to the requested value.
             ev.intentional_noop = true;
+        }
+        Step::Press { .. } => {
+            if let Some(ix) = res.index {
+                let fo = flatten(old);
+                let fnw = flatten(new);
+                if let (Some(o), Some(n)) = (fo.get(ix), fnw.get(ix)) {
+                    let radio_or_segment = o.node.role == "AXRadioButton"
+                        || o.node.subrole.as_deref().is_some_and(|sr| sr.contains("Segment"));
+                    let already_active = o.node.value.as_deref() == Some("1")
+                        && n.node.value.as_deref() == Some("1");
+                    if radio_or_segment && already_active {
+                        ev.intentional_noop = true;
+                    }
+                }
+            }
         }
         Step::Focus { .. } => {
             if let Some(ix) = res.index {
@@ -2505,6 +2583,20 @@ fn finalize_verifications(
                             let step_kind = probe.action;
                             if step_kind == ActionKind::SetValue && res.method.as_deref() == Some("ax_set_value") && probe.ev.ax_diff_total() == 0 {
                                 probe.ev.intentional_noop = true;
+                            } else if step_kind == ActionKind::Press && probe.ev.ax_diff_total() == 0 {
+                                if let Some(ix) = res.index {
+                                    let fo = flatten(old);
+                                    let fnw = flatten(new);
+                                    if let (Some(o), Some(n)) = (fo.get(ix), fnw.get(ix)) {
+                                        let radio_or_segment = o.node.role == "AXRadioButton"
+                                            || o.node.subrole.as_deref().is_some_and(|sr| sr.contains("Segment"));
+                                        let already_active = o.node.value.as_deref() == Some("1")
+                                            && n.node.value.as_deref() == Some("1");
+                                        if radio_or_segment && already_active {
+                                            probe.ev.intentional_noop = true;
+                                        }
+                                    }
+                                }
                             } else if step_kind == ActionKind::Focus && probe.ev.ax_diff_total() == 0 {
                                 if let Some(ix) = res.index {
                                     let fo = flatten(old);

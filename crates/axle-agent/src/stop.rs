@@ -413,7 +413,7 @@ pub fn set_front_held(v: bool) {
 
 /// All Axle click-through overlay window IDs (Activity Pill + Virtual Cursor), so hit tests look
 /// straight through them while NEVER skipping Axle's Grant Prompt.
-pub fn overlay_window_ids() -> [u32; 2] {
+pub fn overlay_window_ids() -> [u32; 4] {
     crate::overlay::overlay_window_ids()
 }
 

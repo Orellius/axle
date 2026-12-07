@@ -86,6 +86,10 @@ const fn default_smart_bg_pointer() -> bool {
     false
 }
 
+const fn default_screen_glow() -> bool {
+    true
+}
+
 /// Persisted user preferences (`prefs.json`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prefs {
@@ -97,6 +101,8 @@ pub struct Prefs {
     pub live_narration: bool,
     #[serde(default = "default_smart_bg_pointer")]
     pub smart_bg_pointer: bool,
+    #[serde(default = "default_screen_glow")]
+    pub screen_glow: bool,
 }
 
 impl Default for Prefs {
@@ -106,6 +112,7 @@ impl Default for Prefs {
             cursor_overlay: true,
             live_narration: true,
             smart_bg_pointer: false,
+            screen_glow: true,
         }
     }
 }
@@ -152,6 +159,18 @@ pub fn resolve_live_narration(pref_enabled: bool, env_override: Option<&str>) ->
 /// Resolve effective Smart Background Pointer (S9b) state combining persisted preference with
 /// optional `AXLE_BG_POINTER` environment override.
 pub fn resolve_smart_bg_pointer(pref_enabled: bool, env_override: Option<&str>) -> bool {
+    match env_override.and_then(parse_toggle) {
+        Some(v) => v,
+        None => pref_enabled,
+    }
+}
+
+/// Resolve effective Screen Edge Glow overlay state combining persisted preference with optional
+/// `AXLE_SCREEN_GLOW` (or `AXLE_OVERLAY=0`) environment override.
+pub fn resolve_screen_glow(pref_enabled: bool, env_override: Option<&str>, overlay_override: Option<&str>) -> bool {
+    if overlay_override.and_then(parse_toggle) == Some(false) {
+        return false;
+    }
     match env_override.and_then(parse_toggle) {
         Some(v) => v,
         None => pref_enabled,
@@ -224,6 +243,7 @@ mod tests {
                 cursor_overlay: true,
                 live_narration: true,
                 smart_bg_pointer: false,
+                screen_glow: true,
             }
         );
         assert_eq!(UseMode::parse("background"), Some(UseMode::Background));
@@ -245,12 +265,14 @@ mod tests {
             cursor_overlay: false,
             live_narration: false,
             smart_bg_pointer: true,
+            screen_glow: false,
         };
         let s = p.to_pretty_json();
         assert!(s.contains("\"use_mode\": \"front\""));
         assert!(s.contains("\"cursor_overlay\": false"));
         assert!(s.contains("\"live_narration\": false"));
         assert!(s.contains("\"smart_bg_pointer\": true"));
+        assert!(s.contains("\"screen_glow\": false"));
         assert!(s.ends_with('\n'));
         assert_eq!(Prefs::parse_json(&s).unwrap(), p);
 
@@ -267,6 +289,7 @@ mod tests {
                 cursor_overlay: false,
                 live_narration: true,
                 smart_bg_pointer: false,
+                screen_glow: true,
             }
         );
         assert_eq!(
@@ -280,6 +303,7 @@ mod tests {
                 cursor_overlay: true,
                 live_narration: false,
                 smart_bg_pointer: true,
+                screen_glow: true,
             }
         );
         // Unknown mode fails cleanly.
@@ -308,6 +332,12 @@ mod tests {
         assert!(resolve_smart_bg_pointer(false, Some("1")));
         assert!(!resolve_smart_bg_pointer(true, Some("0")));
         assert!(resolve_smart_bg_pointer(true, Some("invalid")));
+
+        assert!(resolve_screen_glow(true, None, None));
+        assert!(!resolve_screen_glow(false, None, None));
+        assert!(!resolve_screen_glow(true, Some("0"), None));
+        assert!(resolve_screen_glow(false, Some("1"), None));
+        assert!(!resolve_screen_glow(true, Some("1"), Some("0")));
     }
 
     #[test]
@@ -327,6 +357,7 @@ mod tests {
             cursor_overlay: false,
             live_narration: false,
             smart_bg_pointer: true,
+            screen_glow: false,
         };
         save_to_path(&path, &want).unwrap();
         let loaded = load_from_path(&path);
