@@ -680,7 +680,7 @@ fn mode_accent_rgb(mode: UseMode) -> (f64, f64, f64) {
     }
 }
 
-unsafe fn add_rounded_rect(ctx: *mut c_void, x: f64, y: f64, w: f64, h: f64, r: f64) {
+pub(crate) unsafe fn add_rounded_rect(ctx: *mut c_void, x: f64, y: f64, w: f64, h: f64, r: f64) {
     let r = r.min(w * 0.5).min(h * 0.5);
     CGContextBeginPath(ctx);
     CGContextMoveToPoint(ctx, x + r, y);
@@ -883,7 +883,7 @@ pub(crate) fn render_cursor_rgba(mode: UseMode, pulse_progress: Option<f64>) -> 
     buf
 }
 
-unsafe fn rgba_to_nsimage(mut rgba: Vec<u8>, px_w: usize, px_h: usize, pt_w: f64, pt_h: f64) -> *mut AnyObject {
+pub(crate) unsafe fn rgba_to_nsimage(mut rgba: Vec<u8>, px_w: usize, px_h: usize, pt_w: f64, pt_h: f64) -> *mut AnyObject {
     let space = CGColorSpaceCreateDeviceRGB();
     let ctx = CGBitmapContextCreate(
         rgba.as_mut_ptr() as *mut c_void,

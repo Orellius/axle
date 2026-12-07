@@ -26,8 +26,8 @@ use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use axle_core::input::{
-    decide_fallback, decide_pointer_fallback, decide_pointer_route, evaluate_idle, point_in_window, system_chord,
-    FallbackDecision, IdleDecision, PointerRoute, PointerRouteContext,
+    decide_foreground_fallback, decide_pointer_route, evaluate_idle, point_in_window, system_chord,
+    ForegroundFallbackDecision, IdleDecision, PointerRoute, PointerRouteContext, POINTER_VERIFICATION_MISSED_REASON,
 };
 use axle_core::prefs::UseMode;
 use axle_proto::Button;
@@ -2193,13 +2193,12 @@ where
         }
     };
 
-    match decide_fallback(Some(&bg_reason), idle_guard.check()) {
-        FallbackDecision::BackgroundSucceeded => unreachable!("bg_reason is Some"),
-        FallbackDecision::FallbackToForeground { reason } => {
+    match decide_foreground_fallback(&bg_reason, idle_guard.check()) {
+        ForegroundFallbackDecision::FallbackToForeground { reason } => {
             let value = fg_op()?;
             Ok(DispatchOutcome::ForegroundFallback { value, bg_reason: reason })
         }
-        FallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
+        ForegroundFallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
             Err(BgInputError::UserActive { idle_secs, threshold_secs, reason })
         }
     }
@@ -2245,32 +2244,31 @@ where
     FVerify: FnOnce(&T, &BgPostReport) -> bool,
     FFg: FnOnce() -> Result<T, BgInputError>,
 {
-    let (delivery_err, verification_missed): (Option<String>, bool) = match route {
-        PointerRoute::ForegroundLease => (Some("foreground route selected".to_string()), false),
+    let fallback_reason = match route {
+        PointerRoute::ForegroundLease => "foreground route selected".to_string(),
         PointerRoute::GhostDisplayRoute => match ghost_op() {
             Ok(value) => return Ok(SmartPointerOutcome::GhostDisplay { value }),
             Err(e) if e.is_terminal() => return Err(e),
-            Err(e) => (Some(e.to_string()), false),
+            Err(e) => e.to_string(),
         },
         PointerRoute::SignedBgPost => match signed_bg_op() {
             Ok((value, report)) => {
                 if verify_effect(&value, &report) {
                     return Ok(SmartPointerOutcome::SignedBackground { value, report });
                 }
-                (None, true)
+                POINTER_VERIFICATION_MISSED_REASON.to_string()
             }
             Err(e) if e.is_terminal() => return Err(e),
-            Err(e) => (Some(e.to_string()), false),
+            Err(e) => e.to_string(),
         },
     };
 
-    match decide_pointer_fallback(delivery_err.as_deref(), verification_missed, idle_guard.check()) {
-        FallbackDecision::BackgroundSucceeded => unreachable!("fallback only reached on error or missed verification"),
-        FallbackDecision::FallbackToForeground { reason } => {
+    match decide_foreground_fallback(&fallback_reason, idle_guard.check()) {
+        ForegroundFallbackDecision::FallbackToForeground { reason } => {
             let value = fg_op()?;
             Ok(SmartPointerOutcome::Foreground { value, reason })
         }
-        FallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
+        ForegroundFallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
             Err(BgInputError::UserActive { idle_secs, threshold_secs, reason })
         }
     }

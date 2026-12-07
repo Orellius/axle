@@ -236,12 +236,15 @@ pub fn decide_pointer_route(ctx: PointerRouteContext) -> PointerRoute {
 ///   (`verification_missed == true`), also triggers idle-gated foreground fallback so hardened
 ///   views that silently ignore background events still work when the user is idle without ever
 ///   stealing focus from an active user.
+pub const POINTER_VERIFICATION_MISSED_REASON: &str =
+    "signed background pointer produced no observable UI/pixel effect";
+
 pub fn decide_pointer_fallback(delivery_error: Option<&str>, verification_missed: bool, idle: IdleDecision) -> FallbackDecision {
     if let Some(err) = delivery_error {
         return decide_fallback(Some(err), idle);
     }
     if verification_missed {
-        return decide_fallback(Some("signed background pointer produced no observable UI/pixel effect"), idle);
+        return decide_fallback(Some(POINTER_VERIFICATION_MISSED_REASON), idle);
     }
     FallbackDecision::BackgroundSucceeded
 }
@@ -275,6 +278,30 @@ pub enum FallbackDecision {
     RefuseUserActive { reason: String, idle_secs: f64, threshold_secs: f64 },
 }
 
+/// Decision when background delivery has already failed or was bypassed and the caller must
+/// either fall back to foreground or refuse because the user is active.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ForegroundFallbackDecision {
+    FallbackToForeground { reason: String },
+    RefuseUserActive { reason: String, idle_secs: f64, threshold_secs: f64 },
+}
+
+/// Pure idle-gated foreground fallback decision for a known fallback reason.
+pub fn decide_foreground_fallback(reason: &str, idle: IdleDecision) -> ForegroundFallbackDecision {
+    match idle {
+        IdleDecision::Idle { .. } | IdleDecision::Bypassed => {
+            ForegroundFallbackDecision::FallbackToForeground { reason: reason.to_string() }
+        }
+        IdleDecision::UserActive { idle_secs, threshold_secs } => {
+            ForegroundFallbackDecision::RefuseUserActive {
+                reason: reason.to_string(),
+                idle_secs,
+                threshold_secs,
+            }
+        }
+    }
+}
+
 /// Pure fallback decision tree:
 /// - `bg_error == None` -> [`FallbackDecision::BackgroundSucceeded`]
 /// - `bg_error == Some(why)` and `idle.allows_foreground()` -> [`FallbackDecision::FallbackToForeground`]
@@ -283,10 +310,12 @@ pub fn decide_fallback(bg_error: Option<&str>, idle: IdleDecision) -> FallbackDe
     let Some(reason) = bg_error else {
         return FallbackDecision::BackgroundSucceeded;
     };
-    match idle {
-        IdleDecision::Idle { .. } | IdleDecision::Bypassed => FallbackDecision::FallbackToForeground { reason: reason.to_string() },
-        IdleDecision::UserActive { idle_secs, threshold_secs } => {
-            FallbackDecision::RefuseUserActive { reason: reason.to_string(), idle_secs, threshold_secs }
+    match decide_foreground_fallback(reason, idle) {
+        ForegroundFallbackDecision::FallbackToForeground { reason } => {
+            FallbackDecision::FallbackToForeground { reason }
+        }
+        ForegroundFallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
+            FallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs }
         }
     }
 }
@@ -524,6 +553,26 @@ mod tests {
         let p = plan_input(&Intent::ClickPoint, None, InputPolicy::foreground_forced(active));
         assert!(p.methods.is_empty());
         assert_eq!(p.foreground_blocked, Some(FallbackBlock::UserActive { idle_secs: 0.4, threshold_secs: 3.0 }));
+    }
+
+    #[test]
+    fn decide_foreground_fallback_matrix() {
+        assert_eq!(
+            decide_foreground_fallback("bg failed", evaluate_idle(5.0, 3.0)),
+            ForegroundFallbackDecision::FallbackToForeground { reason: "bg failed".into() }
+        );
+        assert_eq!(
+            decide_foreground_fallback("bg failed", IdleDecision::Bypassed),
+            ForegroundFallbackDecision::FallbackToForeground { reason: "bg failed".into() }
+        );
+        assert_eq!(
+            decide_foreground_fallback("bg failed", evaluate_idle(0.5, 3.0)),
+            ForegroundFallbackDecision::RefuseUserActive {
+                reason: "bg failed".into(),
+                idle_secs: 0.5,
+                threshold_secs: 3.0,
+            }
+        );
     }
 
     #[test]

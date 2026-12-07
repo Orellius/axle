@@ -306,16 +306,7 @@ pub fn format_pip_labels(attached_app: Option<&str>, attached_count: usize, dims
 
 // ---------- CoreGraphics @2x dark steel chrome renderer (headless-testable) ----------
 
-unsafe fn add_rounded_rect(ctx: *mut c_void, x: f64, y: f64, w: f64, h: f64, r: f64) {
-    let r = r.min(w * 0.5).min(h * 0.5);
-    CGContextBeginPath(ctx);
-    CGContextMoveToPoint(ctx, x + r, y);
-    CGContextAddArcToPoint(ctx, x + w, y, x + w, y + h, r);
-    CGContextAddArcToPoint(ctx, x + w, y + h, x, y + h, r);
-    CGContextAddArcToPoint(ctx, x, y + h, x, y, r);
-    CGContextAddArcToPoint(ctx, x, y, x + w, y, r);
-    CGContextClosePath(ctx);
-}
+use crate::overlay::{add_rounded_rect, rgba_to_nsimage};
 
 /// Render Axle's dark steel chrome backdrop (`@2x` 720×496 px RGBA) for the Ghost PiP panel.
 pub(crate) fn render_pip_chrome_rgba(live: bool) -> Vec<u8> {
@@ -391,33 +382,6 @@ pub(crate) fn render_pip_chrome_rgba(live: bool) -> Vec<u8> {
         }
     }
     buf
-}
-
-unsafe fn rgba_to_nsimage(mut rgba: Vec<u8>, px_w: usize, px_h: usize, pt_w: f64, pt_h: f64) -> *mut AnyObject {
-    let space = CGColorSpaceCreateDeviceRGB();
-    let ctx = CGBitmapContextCreate(
-        rgba.as_mut_ptr() as *mut c_void,
-        px_w,
-        px_h,
-        8,
-        px_w * 4,
-        space,
-        BITMAP_INFO_RGBA,
-    );
-    let cg_img = if ctx.is_null() { std::ptr::null() } else { CGBitmapContextCreateImage(ctx) };
-    if !ctx.is_null() {
-        CGContextRelease(ctx);
-    }
-    if !space.is_null() {
-        CGColorSpaceRelease(space);
-    }
-    if cg_img.is_null() {
-        return std::ptr::null_mut();
-    }
-    let img: *mut AnyObject = msg_send![class(c"NSImage"), alloc];
-    let img: *mut AnyObject = msg_send![img, initWithCGImage: cg_img, size: S { w: pt_w, h: pt_h }];
-    CGImageRelease(cg_img);
-    img
 }
 
 // ---------- Thread-safe lifecycle & refresh worker ----------
