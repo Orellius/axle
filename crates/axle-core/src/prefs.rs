@@ -83,7 +83,7 @@ const fn default_live_narration() -> bool {
 }
 
 const fn default_smart_bg_pointer() -> bool {
-    false
+    true
 }
 
 const fn default_screen_glow() -> bool {
@@ -111,7 +111,7 @@ impl Default for Prefs {
             use_mode: UseMode::Background,
             cursor_overlay: true,
             live_narration: true,
-            smart_bg_pointer: false,
+            smart_bg_pointer: true,
             screen_glow: true,
         }
     }
@@ -242,7 +242,7 @@ mod tests {
                 use_mode: UseMode::Background,
                 cursor_overlay: true,
                 live_narration: true,
-                smart_bg_pointer: false,
+                smart_bg_pointer: true,
                 screen_glow: true,
             }
         );
@@ -288,7 +288,7 @@ mod tests {
                 use_mode: UseMode::Front,
                 cursor_overlay: false,
                 live_narration: true,
-                smart_bg_pointer: false,
+                smart_bg_pointer: true,
                 screen_glow: true,
             }
         );

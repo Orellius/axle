@@ -137,6 +137,14 @@ impl Ctx {
         self.fg.as_ref().is_some_and(Foreground::is_active)
     }
 
+    /// Release a transient foreground lease (one not explicitly pinned via `keep_front` / `raise`)
+    /// so waits, settles, and post-batch snapshots never hold the user's focus or physical cursor.
+    fn release_transient_foreground(&mut self) {
+        if self.fg.as_ref().is_some_and(|fg| !fg.keep_front) {
+            drop(self.fg.take());
+        }
+    }
+
     fn use_mode(&self) -> UseMode {
         crate::prefs::use_mode()
     }
@@ -502,29 +510,19 @@ fn focused_text_next_to(c: &Ctx, w: &Walk, e: &El) -> Option<String> {
 
 /// Pure verification predicate for Spike S9b `PointerRoute::SignedBgPost`:
 /// - Zero posted events never count as effective.
-/// - Authentic SkyLight signing (`AuthOutcome::Attached`) is accepted directly so buttons/toggles
-///   are never double-clicked.
-/// - If signing dynamically degraded at post time, requires an observed `AXObserver` delta.
-fn signed_pointer_effect_confirmed(events_posted: usize, auth: AuthOutcome, ax_delta: u64) -> bool {
-    if events_posted == 0 {
-        return false;
-    }
-    if auth == AuthOutcome::Attached {
-        return true;
-    }
-    ax_delta > 0
+/// - Even with `AuthOutcome::Attached`, macOS 26 AppKit windows can silently drop inactive
+///   `SLEventPostToPid` mouse events, so an observed `AXObserver` delta is always required.
+fn signed_pointer_effect_confirmed(events_posted: usize, _auth: AuthOutcome, ax_delta: u64) -> bool {
+    events_posted > 0 && ax_delta > 0
 }
 
 fn verify_signed_pointer_effect(obs: Option<&Observer>, before_ax: u64, rep: &BgPostReport) -> bool {
     if rep.events_posted == 0 {
         return false;
     }
-    if rep.auth == AuthOutcome::Attached {
-        return true;
-    }
     let ax_delta = match obs {
         Some(o) => {
-            o.pump(Duration::from_millis(25));
+            o.pump(Duration::from_millis(35));
             o.events().saturating_sub(before_ax)
         }
         None => 0,
@@ -563,6 +561,9 @@ fn dispatch_click(c: &mut Ctx, x: f64, y: f64, button: Button, count: u32, flags
             let tgt = bg_tgt.ok_or_else(|| BgInputError::InvalidTarget("point outside target window or no CGWindowID (popup?)".into()))?;
             let r = BgPostEngine::system().click_signed(tgt, x, y, button, count, flags, hold_ms)?;
             crate::overlay::pulse_click(gx, gy);
+            if !verify_signed_pointer_effect(obs_ref, before_ax, &r) {
+                return Err(BgInputError::DeliveryFailed(axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into()));
+            }
             Ok(Some(r.transport))
         },
         || {
@@ -594,7 +595,36 @@ fn dispatch_click(c: &mut Ctx, x: f64, y: f64, button: Button, count: u32, flags
     }
 }
 
+/// Enforce action-level Destructive Hardlock on a resolved AX node (buttons, menu items, links).
+fn destructive_node_guard(node: &Node) -> R<()> {
+    let mut labels: Vec<&str> = Vec::with_capacity(3);
+    if let Some(t) = node.title.as_deref().filter(|s| !s.is_empty()) {
+        labels.push(t);
+    }
+    if let Some(d) = node.description.as_deref().filter(|s| !s.is_empty()) {
+        labels.push(d);
+    }
+    if let Some(v) = node.value.as_deref().filter(|s| !s.is_empty()) {
+        labels.push(v);
+    }
+    if let Some(reason) = axle_core::policy::destructive_control_label(&node.role, &labels) {
+        return Err(fail(codes::POLICY, reason));
+    }
+    Ok(())
+}
+
+/// Enforce action-level Destructive Hardlock on explicit OCR text targets (`Target::Text`).
+fn destructive_text_target_guard(t: &Target) -> R<()> {
+    if let Target::Text(tt) = t {
+        if let Some(reason) = axle_core::policy::destructive_control_label("", &[tt.text.as_str()]) {
+            return Err(fail(codes::POLICY, reason));
+        }
+    }
+    Ok(())
+}
+
 fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
+    destructive_text_target_guard(t)?;
     let w = c.fresh()?;
     match target(c, &w, t)? {
         Tgt::Point(x, y) => {
@@ -604,6 +634,7 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
             Ok(d)
         }
         Tgt::El(e) => {
+            destructive_node_guard(&e.node)?;
             // In front when asked, or when the press may act on the focused text.
             let why = if front && !c.front() { Some("with the app in front (front: true)".to_string()) } else { acts_on_focused_text(c, &w, &e) };
             let planned = plan_input(&Intent::Press, Some(&e.node), c.input_policy(front || why.is_some(), front, true));
@@ -649,12 +680,16 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
                         let (gx, gy) = c.global(x, y);
                         if let Some(tgt) = c.bg_target_containing(x, y) {
                             input::check_same_app_occlusion(c.pid(), tgt.window_id, gx, gy).map_err(|m| fail(codes::POLICY, m))?;
+                            let before_ax = c.obs.as_ref().map_or(0, Observer::events);
                             match BgPostEngine::system().click_signed(tgt, x, y, Button::Left, 1, 0, 0) {
                                 Ok(rep) => {
                                     crate::overlay::pulse_click(gx, gy);
-                                    let mut d = with(done("bg_click"), &e);
-                                    d.note = if last.is_empty() { format!("via {}", rep.transport) } else { format!("{last}; via {}", rep.transport) };
-                                    return Ok(d);
+                                    if verify_signed_pointer_effect(c.obs.as_ref(), before_ax, &rep) {
+                                        let mut d = with(done("bg_click"), &e);
+                                        d.note = if last.is_empty() { format!("via {}", rep.transport) } else { format!("{last}; via {}", rep.transport) };
+                                        return Ok(d);
+                                    }
+                                    last = axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into();
                                 }
                                 Err(err) if err.is_terminal() => return Err(bg_err_to_fail(err)),
                                 Err(err) => {
@@ -698,11 +733,15 @@ fn wait_menu_closed(c: &Ctx, item: &Ax, cap: Duration) {
 }
 
 fn click(c: &mut Ctx, t: &Target, button: Button, count: u32, modifiers: &[String], hold_ms: u64) -> R<Done> {
+    destructive_text_target_guard(t)?;
     let flags = input::flags_of(modifiers).map_err(|e| fail(codes::INVALID_PARAMS, e))?;
     let w = c.fresh()?;
     let (pt, el) = match target(c, &w, t)? {
         Tgt::Point(x, y) => ((x, y), None),
-        Tgt::El(e) => (center(&e)?, Some(e)),
+        Tgt::El(e) => {
+            destructive_node_guard(&e.node)?;
+            (center(&e)?, Some(e))
+        }
     };
     let (method, note) = dispatch_click(c, pt.0, pt.1, button, count.clamp(1, 3), flags, hold_ms.min(5000), false)?;
     let mut d = done(method);
@@ -815,6 +854,9 @@ fn drag(
                 || {
                     let rep = BgPostEngine::system().drag_signed(tgt, &local_pts, flags, dur)?;
                     crate::overlay::move_to(end_pt.0, end_pt.1);
+                    if !verify_signed_pointer_effect(obs_ref, before_ax, &rep) {
+                        return Err(BgInputError::DeliveryFailed(axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into()));
+                    }
                     Ok(Some(rep.transport))
                 },
                 || {
@@ -824,6 +866,8 @@ fn drag(
                 },
                 |_, rep| verify_signed_pointer_effect(obs_ref, before_ax, rep),
                 || {
+                    // Check drop policy before stealing focus so a refused cross-app drop never activates the target.
+                    check_drop_for_pid(pid, end_pt).map_err(|f| BgInputError::Refused(f.0.message))?;
                     let mut fg = Foreground::new(pid);
                     fg.enter_guarded(&win, &idle_guard)?;
                     *fg_slot = Some(fg);
@@ -856,7 +900,8 @@ fn drag(
             };
         }
     }
-    // Who owns the drop point is only meaningful with the target in front (idle-gated).
+    // Pre-check drop point before stealing focus so a refused cross-app drop never activates the target.
+    check_drop(c, *pts.last().unwrap())?;
     c.foreground()?;
     check_drop(c, *pts.last().unwrap())?;
     c.foreground()?.drag(&pts, flags, dur).map_err(|m| fail(codes::POLICY, m))?;
@@ -1171,7 +1216,11 @@ fn scroll(c: &mut Ctx, t: Option<&Target>, dir: Direction, pages: f64) -> R<Done
             || {
                 let tgt = bg_tgt.ok_or_else(|| BgInputError::InvalidTarget("scroll point outside window or no CGWindowID".into()))?;
                 crate::overlay::move_to(gx, gy);
-                BgPostEngine::system().scroll_signed(tgt, x, y, dy, dx).map(|r| Some(r.transport))
+                let rep = BgPostEngine::system().scroll_signed(tgt, x, y, dy, dx)?;
+                if !verify_signed_pointer_effect(obs_ref, before_ax, &rep) {
+                    return Err(BgInputError::DeliveryFailed(axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into()));
+                }
+                Ok(Some(rep.transport))
             },
             || {
                 let tgt = bg_tgt.ok_or_else(|| BgInputError::InvalidTarget("scroll point outside window or no CGWindowID".into()))?;
@@ -1309,6 +1358,10 @@ fn menu_shortcut(c: &mut Ctx, chord: &str, repeat: u32, allow_front: bool) -> R<
     let Some(s) = menu::find_shortcut(&c.ae, key_name, code, shift, opt, ctrl, cmd) else {
         return Ok(None);
     };
+    let path_segs: Vec<&str> = s.path.split(" > ").map(str::trim).filter(|p| !p.is_empty()).collect();
+    if let Some(reason) = axle_core::policy::destructive_menu_path(&path_segs) {
+        return Err(fail(codes::POLICY, reason));
+    }
     let parents = menu::parent_chain(&s.path);
     let find = |c: &Ctx| menu::find_shortcut(&c.ae, key_name, code, shift, opt, ctrl, cmd).map(|s| s.item).ok_or_else(|| "the menu item went away".to_string());
     let note = press_menu_item(c, &find, &parents, &format!("{:?} (the item for {chord})", s.path), repeat, allow_front)?;
@@ -1332,6 +1385,15 @@ fn menu_path(c: &mut Ctx, path: &[String]) -> R<Done> {
 /// apps ignore menu shortcuts posted to their pid, so the menu lookup comes first.
 fn key(c: &mut Ctx, chord: &str, repeat: u32, front: bool) -> R<Done> {
     let (flags, code, _) = input::parse_chord(chord).map_err(|e| fail(codes::INVALID_PARAMS, e))?;
+    // Enforce system_chord and Destructive Hardlock on ALL paths (front, remote sheet,
+    // menu_shortcut, and pid fallback) using parsed flags and key code.
+    let mods = input::mods_of(flags);
+    if let Some(why) = axle_core::input::system_chord(mods, code) {
+        return Err(fail(codes::POLICY, format!("refused: {chord} {why} (a system shortcut)")));
+    }
+    if let Some(why) = axle_core::policy::destructive_chord_for_app(&policy::keys_of(&c.info), mods, code) {
+        return Err(fail(codes::POLICY, format!("destructive hardlock: {why}")));
+    }
     let printable = chord.chars().count() == 1 || chord.eq_ignore_ascii_case("space");
     let cmdish = flags & (input::FLAG_CMD | input::FLAG_CTRL) != 0;
     if printable && !cmdish && focused_is_secure(c) {
@@ -1988,20 +2050,11 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     if crate::prompt::showing() {
         return Err(RpcError { code: codes::POLICY, message: "a grant prompt from Axle is on screen; nothing ran (try again once it is answered)".into(), data: None });
     }
-    // One batch at a time: two would fight over the front app and the cursor. Taken before the
-    // prompt, so a prompt and a running batch never coexist.
-    let _one = match stop::ACT_LOCK.try_lock() {
-        Ok(g) => g,
-        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => {
-            return Err(RpcError { code: codes::ACTION_FAILED, message: "another act batch is running; nothing ran".into(), data: None });
-        }
-    };
     if !crate::shutdown::can_start_act_batch(crate::shutdown::is_shutting_down()) {
         return Err(RpcError { code: codes::STOPPED, message: "Axle is shutting down; nothing ran".into(), data: None });
     }
-    // Pre-flight: the whole batch is checked before any step runs, so it never half-runs into
-    // a policy wall. An app short of the mode the batch needs may prompt the user.
+    // Pre-flight: check policy and show any interactive grant prompt BEFORE acquiring ACT_LOCK
+    // so a 90s prompt never blocks unrelated batches.
     if let Some((k, need)) = policy::batch_needs(&p.steps) {
         let (mode, why) = policy::decide(&info);
         let refuse = |tail: String| RpcError {
@@ -2014,12 +2067,27 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
             Gate::Refuse(r) => return Err(refuse(r)),
             Gate::Prompt { timeout_ms } => match crate::prompt::ask(&info, mode, need, &why, timeout_ms) {
                 Answer::Session | Answer::Always => {}
-                Answer::Deny => return Err(refuse("the user denied it in Axle's prompt (no new prompt for this app for 5 minutes)".into())),
+                Answer::Deny => return Err(refuse("the user denied it in Axle's prompt".into())),
                 Answer::Timeout => {
-                    return Err(refuse(format!("no one answered Axle's prompt within {} (no new prompt for this app for 5 minutes)", secs(timeout_ms))))
+                    return Err(refuse(format!("no one answered Axle's prompt within {}", secs(timeout_ms))))
                 }
             },
         }
+    }
+    // Re-check after prompt: nothing acts while Axle's grant prompt is on screen.
+    if crate::prompt::showing() {
+        return Err(RpcError { code: codes::POLICY, message: "a grant prompt from Axle is on screen; nothing ran (try again once it is answered)".into(), data: None });
+    }
+    // One batch at a time: two would fight over the front app and the cursor.
+    let _one = match stop::ACT_LOCK.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return Err(RpcError { code: codes::ACTION_FAILED, message: "another act batch is running; nothing ran".into(), data: None });
+        }
+    };
+    if !crate::shutdown::can_start_act_batch(crate::shutdown::is_shutting_down()) {
+        return Err(RpcError { code: codes::STOPPED, message: "Axle is shutting down; nothing ran".into(), data: None });
     }
     // The overlay and the Esc kill switch, for the length of the batch (dropped last).
     let _batch = stop::Batch::begin(&info.name);
@@ -2057,6 +2125,10 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
         crate::overlay::set_step_narration(k, n, &crate::overlay::narrate_step(s));
         let paused_stopped = !stop::wait_if_paused();
         let passive_verify = is_passive_step(s);
+        // Never hold a transient foreground lease across passive wait/poll steps.
+        if passive_verify {
+            c.release_transient_foreground();
+        }
         let ev0 = c.obs.as_ref().map_or(0, Observer::events);
         let ed0 = c.obs.as_ref().map_or(0, Observer::edits);
         let in_bg0 = !c.front();
@@ -2130,6 +2202,10 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
         );
         probes.push(Some(probe));
     }
+    // Release any foreground lease BEFORE post-batch settle and snapshot walks so focus and the
+    // physical cursor return to the user immediately after the last input step.
+    let pre_drop_focus = if ax::alive(c.win.0) { Some(focus_probe(&c)) } else { None };
+    drop(c.fg.take());
     // After a stop, no long settle: the user wants control back.
     let settle_spec = if stop::stopped() { Settle { quiet_ms: 0, min_ms: 0, cap_ms: 0 } } else { p.settle };
     let settle = c.settle(last_end, settle_spec);
@@ -2162,8 +2238,6 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     } else {
         None
     };
-    let pre_drop_focus = if ax::alive(c.win.0) { Some(focus_probe(&c)) } else { None };
-    drop(c.fg.take());
     // Compared after the focus went back, so before and after are taken in the same state.
     let pixels = baseline.and_then(|b| {
         std::thread::sleep(Duration::from_millis(60));
@@ -2815,7 +2889,8 @@ mod verify_tests {
 
         // Verification predicate: Attached signing is accepted directly (no double-click);
         // zero events fail; degraded signing requires an AX delta.
-        assert!(signed_pointer_effect_confirmed(2, AuthOutcome::Attached, 0));
+        assert!(!signed_pointer_effect_confirmed(2, AuthOutcome::Attached, 0));
+        assert!(signed_pointer_effect_confirmed(2, AuthOutcome::Attached, 1));
         assert!(!signed_pointer_effect_confirmed(0, AuthOutcome::Attached, 5));
         assert!(!signed_pointer_effect_confirmed(2, AuthOutcome::DelegatedToWindowServer, 0));
         assert!(signed_pointer_effect_confirmed(2, AuthOutcome::DelegatedToWindowServer, 1));

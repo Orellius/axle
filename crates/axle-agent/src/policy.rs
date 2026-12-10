@@ -206,31 +206,58 @@ pub(crate) fn set_app_mode_human_at(p: &Path, info: &AppInfo, mode: Mode) -> Res
 }
 
 /// "Always allow" in the prompt: add or raise the app's entry in the policy file (keyed by
-/// bundle id, else name), keeping everything else in the file. Never lowers an entry.
+/// bundle id, else name), creating parent dirs and deduplicating any stale alias by app name
+/// or bundle id so older entries cannot shadow the new grant after the session expires.
 pub fn write_always(info: &AppInfo, mode: Mode) -> Result<PathBuf, String> {
     let p = path();
-    let mut v: serde_json::Value = match std::fs::read_to_string(&p) {
+    let written = write_always_at(&p, info, mode)?;
+    invalidate_cache();
+    Ok(written)
+}
+
+/// Pure-path atomic writer backing [`write_always`] (testable without touching real config).
+pub(crate) fn write_always_at(p: &Path, info: &AppInfo, mode: Mode) -> Result<PathBuf, String> {
+    if let Some(why) = core::hard_denied(&keys_of(info)) {
+        return Err(format!("refused: {} is hard-denied ({why}) and cannot be elevated", info.name));
+    }
+    let mut v: serde_json::Value = match std::fs::read_to_string(p) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} is malformed ({e}); not touching it", p.display()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({"default_mode": "observe", "apps": {}}),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({"apps": {}}),
         Err(e) => return Err(e.to_string()),
     };
+    if let Some(parent) = p.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+    }
+    let keys: Vec<String> = keys_of(info).into_iter().map(str::to_string).collect();
     let key = info.bundle_id.clone().unwrap_or_else(|| info.name.clone());
     let apps = v.as_object_mut().ok_or("the policy file is not a JSON object")?.entry("apps").or_insert_with(|| serde_json::json!({}));
     let apps = apps.as_object_mut().ok_or("`apps` in the policy file is not an object")?;
-    let existing = apps.iter().find(|(k, _)| k.eq_ignore_ascii_case(&key)).map(|(k, m)| (k.clone(), m.as_str().and_then(Mode::parse)));
-    if let Some((k, Some(m))) = &existing {
-        if *m >= mode {
-            return Ok(p);
-        }
-        apps.remove(k);
-    } else if let Some((k, None)) = &existing {
-        apps.remove(k);
+    // Inspect all matching aliases (both bundle id AND app name) to find the highest existing mode.
+    let matching: Vec<(String, Option<Mode>)> = apps
+        .iter()
+        .filter(|(k, _)| keys.iter().any(|x| k.eq_ignore_ascii_case(x)))
+        .map(|(k, m)| (k.clone(), m.as_str().and_then(Mode::parse)))
+        .collect();
+    let effective_mode = matching.iter().filter_map(|(_, m)| *m).max().map_or(mode, |m| m.max(mode));
+    // Remove all aliases (including stale app-name entries) and write a single canonical entry.
+    for (k, _) in matching {
+        apps.remove(&k);
     }
-    apps.insert(key, serde_json::Value::String(mode.as_str().into()));
-    let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap() + "\n").map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
-    Ok(p)
+    apps.insert(key, serde_json::Value::String(effective_mode.as_str().into()));
+
+    let seq = HUMAN_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("policy.json");
+    let tmp = p.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+    let json = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())? + "\n";
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    if let Err(e) = std::fs::rename(&tmp, p) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("rename {} -> {}: {e}", tmp.display(), p.display()));
+    }
+    Ok(p.to_path_buf())
 }
 
 /// The mode and the reason for it.
@@ -268,6 +295,23 @@ pub fn batch_needs(steps: &[Step]) -> Option<(usize, Mode)> {
 }
 
 pub fn check_step(info: &AppInfo, step: &Step) -> Result<(), String> {
+    // Action-level Destructive Hardlock applies even when an app is in Full mode.
+    match step {
+        Step::Menu { path } => {
+            let segs: Vec<&str> = path.iter().map(String::as_str).collect();
+            if let Some(reason) = core::destructive_menu_path(&segs) {
+                return Err(reason);
+            }
+        }
+        Step::Key { chord, .. } => {
+            if let Ok((flags, code, _)) = crate::input::parse_chord(chord) {
+                if let Some(reason) = core::destructive_chord_for_app(&keys_of(info), crate::input::mods_of(flags), code) {
+                    return Err(format!("destructive hardlock: {reason}"));
+                }
+            }
+        }
+        _ => {}
+    }
     let (mode, why) = decide(info);
     let need = needs(step);
     if mode >= need {
@@ -431,5 +475,38 @@ mod tests {
         // HARD_DENY apps remain strictly refused even for Observe-only WaitForChange steps.
         let denied = app("1Password", Some("com.1password.1password"));
         assert!(check_step(&denied, &steps[0]).is_err());
+    }
+
+    #[test]
+    fn write_always_creates_parent_dir_and_deduplicates_name_alias() {
+        let p = temp_policy_path("write-always");
+        let dir = p.parent().unwrap().to_path_buf();
+        let te = app("TextEdit", Some("com.apple.TextEdit"));
+
+        // Missing parent dir is created automatically.
+        write_always_at(&p, &te, Mode::Full).unwrap();
+        assert!(p.exists());
+
+        // Stale name-keyed alias ("TextEdit": "observe") is removed when bundle id is written as Full.
+        std::fs::write(&p, r#"{"apps":{"TextEdit":"observe","Finder":"click"}}"#).unwrap();
+        write_always_at(&p, &te, Mode::Full).unwrap();
+        let f: File = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(core::decide(&keys_of(&te), Some(&f), &[]).0, Mode::Full);
+        assert!(!f.apps.contains_key("TextEdit"), "stale name alias must be removed");
+        assert_eq!(f.apps.get("Finder").map(String::as_str), Some("click"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_step_enforces_destructive_hardlock_even_in_full_mode() {
+        let finder = app("Finder", Some("com.apple.finder"));
+        assert!(check_step(&finder, &Step::Menu { path: vec!["Finder".into(), "Empty Trash...".into()] }).is_err());
+        assert!(check_step(&finder, &Step::Menu { path: vec!["Apple".into(), "Restart...".into()] }).is_err());
+        assert!(check_step(&finder, &Step::Key { chord: "cmd+q".into(), repeat: 1, front: false }).is_err());
+        assert!(check_step(&finder, &Step::Key { chord: "cmd+backspace".into(), repeat: 1, front: false }).is_err());
+        // Non-destructive actions succeed cleanly under the new Full default.
+        assert!(check_step(&finder, &Step::Menu { path: vec!["File".into(), "New Finder Window".into()] }).is_ok());
+        assert!(check_step(&finder, &Step::Key { chord: "cmd+n".into(), repeat: 1, front: false }).is_ok());
     }
 }

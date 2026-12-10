@@ -400,8 +400,8 @@ pub fn bg_input_enabled() -> bool {
     parse_env_bool(std::env::var("AXLE_BG_INPUT").ok().as_deref(), true)
 }
 
-/// Optional runtime mirror of the Topbar "Smart Background Pointer" preference (defaults `false`).
-static SMART_BG_POINTER_PREF: AtomicBool = AtomicBool::new(false);
+/// Runtime mirror of the "Smart Background Pointer" preference (defaults `true`).
+static SMART_BG_POINTER_PREF: AtomicBool = AtomicBool::new(true);
 
 /// Update the in-process Smart Background Pointer preference mirror (called by Menu Bar / prefs
 /// integration). Defaults to `false` so existing M3/M4/M5/M6 reliability never regresses.
@@ -486,8 +486,13 @@ pub fn decide_system_pointer_route(
     hold_ms: u64,
     window_id: u32,
 ) -> PointerRoute {
+    set_smart_bg_pointer_pref(pref_smart_bg_pointer);
+    if hold_ms > 0 || force_foreground || use_mode == UseMode::Front {
+        return PointerRoute::ForegroundLease;
+    }
+    let ghost_attached = is_window_on_ghost_display(window_id);
     let smart_on = bg_pointer_active(pref_smart_bg_pointer);
-    if !smart_on || hold_ms > 0 || force_foreground || use_mode == UseMode::Front {
+    if !ghost_attached && !smart_on {
         return PointerRoute::ForegroundLease;
     }
     let syms = SkyLightSymbols::load();
@@ -496,7 +501,7 @@ pub fn decide_system_pointer_route(
         use_mode,
         force_foreground,
         hold_ms,
-        ghost_attached: is_window_on_ghost_display(window_id),
+        ghost_attached,
         bg_mouse_symbols_ok: syms.has_mouse_symbols(),
         signed_auth_ok: signed_auth_available(),
     })
@@ -3386,10 +3391,10 @@ mod tests {
     }
 
     #[test]
-    fn s9b_bg_pointer_active_defaults_false_and_respects_pref_and_env() {
-        // Default pref false, no env -> false (preserves M3/M4/M5/M6 reliability).
+    fn s9b_bg_pointer_active_defaults_true_and_respects_pref_and_env() {
+        // Default pref true; explicit pref false with no env -> false.
         assert!(!resolve_bg_pointer_active(true, false, None));
-        assert!(!smart_bg_pointer_pref());
+        assert!(smart_bg_pointer_pref());
         // Topbar toggle ON (pref true), no env -> true.
         assert!(resolve_bg_pointer_active(true, true, None));
         // Master kill-switch AXLE_BG_INPUT=0 overrides everything.

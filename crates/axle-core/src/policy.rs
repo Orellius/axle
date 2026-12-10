@@ -46,8 +46,9 @@ impl Mode {
     }
 }
 
-/// The mode an app gets when nothing grants it more.
-pub const BUILTIN_DEFAULT: Mode = Mode::Observe;
+/// The mode an app gets when nothing restricts it (`Full` by default; safety is enforced by
+/// `HARD_DENY`, `DEFAULTS` caps, and the action-level Destructive Hardlock).
+pub const BUILTIN_DEFAULT: Mode = Mode::Full;
 
 /// Never observed or driven, whatever the policy file says.
 pub const HARD_DENY: &[(&str, &str)] = &[
@@ -144,7 +145,7 @@ pub fn decide(keys: &[&str], file: Option<&File>, session: &[(String, Mode)]) ->
             Some(m) => (m, "policy file default_mode".into()),
             None => (Mode::Observe, format!("policy file default_mode {m:?} is unknown; using observe")),
         },
-        None => (BUILTIN_DEFAULT, "not granted (apps are observe-only until granted)".into()),
+        None => (BUILTIN_DEFAULT, "default (full access; destructive actions are hardlocked)".into()),
     }
 }
 
@@ -157,9 +158,9 @@ pub fn cap_reason(keys: &[&str]) -> Option<&'static str> {
 pub const DEFAULT_PROMPT_TIMEOUT_S: u64 = 60;
 /// The longest wait the policy file can ask for (clients wait 120 s for an act).
 pub const MAX_PROMPT_TIMEOUT_S: u64 = 90;
-/// After a deny or an unanswered prompt, no new prompt for that app for this long, so a
-/// looping caller cannot nag its way to Allow.
-pub const PROMPT_COOLDOWN: Duration = Duration::from_secs(5 * 60);
+/// After an explicit deny, no new prompt for that app for this long, so a looping caller
+/// cannot nag its way to Allow. Unanswered/timed-out prompts do not trigger this cooldown.
+pub const PROMPT_COOLDOWN: Duration = Duration::from_secs(30);
 
 /// What a batch that needs `need` does when the app's mode is `mode`.
 #[derive(Clone, Debug, PartialEq)]
@@ -235,6 +236,151 @@ pub fn prompt_text(name: &str, bundle_id: Option<&str>, mode: Mode, need: Mode, 
     (head, detail, warning)
 }
 
+// ---------- Action-level Destructive Hardlock ----------
+
+/// Hardlocked destructive keyboard shortcuts, enforced regardless of app policy mode (`Full`
+/// included).
+pub fn destructive_chord_for_app(app_keys: &[&str], m: crate::input::Mods, key_code: u16) -> Option<&'static str> {
+    // Cmd+Q -> Quit application
+    if m.cmd && !m.shift && !m.opt && !m.ctrl && key_code == 12 {
+        return Some("Cmd+Q (Quit app) is hardlocked");
+    }
+    // Ctrl+Cmd+Q -> Lock Screen
+    if m.cmd && m.ctrl && key_code == 12 {
+        return Some("Ctrl+Cmd+Q (Lock Screen) is hardlocked");
+    }
+    // Cmd+Opt+Esc -> Force Quit
+    if m.cmd && m.opt && key_code == 53 {
+        return Some("Cmd+Opt+Esc (Force Quit) is hardlocked");
+    }
+    // Cmd+Shift+Delete / Cmd+Shift+Opt+Delete -> Empty Trash
+    if m.cmd && m.shift && (key_code == 51 || key_code == 117) {
+        return Some("Cmd+Shift+Delete (Empty Trash) is hardlocked");
+    }
+    // Cmd+Backspace in Finder -> Move to Trash (allowed in text editors for delete-to-line-start)
+    let is_finder = app_keys.iter().any(|k| eq(k, "Finder") || eq(k, "com.apple.finder"));
+    if is_finder && m.cmd && !m.shift && !m.opt && !m.ctrl && (key_code == 51 || key_code == 117) {
+        return Some("Cmd+Backspace in Finder (Move to Trash) is hardlocked");
+    }
+    None
+}
+
+/// Normalize a UI or menu label into lowercase space-separated ASCII words (stripping trailing
+/// ellipsis and punctuation).
+fn normalize_action_words(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_space = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// Multi-word destructive action phrases matched on word boundaries.
+const DESTRUCTIVE_PHRASES: &[&str] = &[
+    "empty trash",
+    "empty bin",
+    "move to trash",
+    "move to bin",
+    "delete permanently",
+    "remove permanently",
+    "force quit",
+    "shut down",
+    "log out",
+    "lock screen",
+    "place order",
+    "confirm payment",
+    "send now",
+    "buy now",
+    "pay now",
+];
+
+/// Leading or standalone destructive action verbs matched as exact first word.
+const DESTRUCTIVE_VERBS: &[&str] = &[
+    "delete",
+    "erase",
+    "uninstall",
+    "shred",
+    "send",
+    "submit",
+    "publish",
+    "deploy",
+    "purchase",
+    "buy",
+    "pay",
+    "checkout",
+    "quit",
+    "restart",
+];
+
+/// Returns the matched destructive keyword/phrase if `raw` names a destructive action.
+pub fn match_destructive_label(raw: &str) -> Option<&'static str> {
+    let norm = normalize_action_words(raw);
+    if norm.is_empty() {
+        return None;
+    }
+    for &phrase in DESTRUCTIVE_PHRASES {
+        if norm == phrase
+            || norm.starts_with(&format!("{phrase} "))
+            || norm.ends_with(&format!(" {phrase}"))
+            || norm.contains(&format!(" {phrase} "))
+        {
+            return Some(phrase);
+        }
+    }
+    let first_word = norm.split_whitespace().next()?;
+    DESTRUCTIVE_VERBS.iter().copied().find(|&verb| first_word == verb)
+}
+
+/// Hardlock check for a menu path (e.g. `["File", "Publish"]` or `["Apple", "Restart..."]`).
+pub fn destructive_menu_path(path: &[&str]) -> Option<String> {
+    if let Some(&first) = path.first() {
+        let trimmed = first.trim();
+        if trimmed.eq_ignore_ascii_case("apple") || trimmed == "" {
+            return Some("destructive hardlock: the Apple menu is always blocked".into());
+        }
+    }
+    for &seg in path {
+        if let Some(kw) = match_destructive_label(seg) {
+            return Some(format!("destructive hardlock: menu item {seg:?} matches blocked action {kw:?}"));
+        }
+    }
+    None
+}
+
+/// Actionable AX roles checked by [`destructive_control_label`]. Passive text containers
+/// (`AXTextArea`, `AXTextField`, `AXStaticText`) are excluded to avoid false positives on user text.
+const ACTIONABLE_ROLES: &[&str] = &[
+    "",
+    "AXButton",
+    "AXMenuItem",
+    "AXMenuBarItem",
+    "AXMenuButton",
+    "AXPopUpButton",
+    "AXLink",
+    "AXCheckBox",
+    "AXRadioButton",
+];
+
+/// Hardlock check for an actionable UI control (`press` / `click` on a resolved element or OCR text).
+pub fn destructive_control_label(role: &str, labels: &[&str]) -> Option<String> {
+    if !ACTIONABLE_ROLES.contains(&role) {
+        return None;
+    }
+    for &lbl in labels {
+        if let Some(kw) = match_destructive_label(lbl) {
+            return Some(format!("destructive hardlock: control {lbl:?} matches blocked action {kw:?}"));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,9 +401,10 @@ mod tests {
     }
 
     #[test]
-    fn unknown_apps_are_observe_only() {
-        assert_eq!(decide(&["Notes", "com.apple.Notes"], None, &[]).0, Mode::Observe, "no policy file");
-        assert_eq!(decide(&["Notes"], Some(&file(r#"{"apps": {"TextEdit": "full"}}"#)), &[]).0, Mode::Observe, "file without default_mode");
+    fn unknown_apps_default_to_full_and_file_overrides_work() {
+        assert_eq!(decide(&["Notes", "com.apple.Notes"], None, &[]).0, Mode::Full, "no policy file defaults to full");
+        assert_eq!(decide(&["Notes"], Some(&file(r#"{"apps": {"TextEdit": "full"}}"#)), &[]).0, Mode::Full, "file without default_mode");
+        assert_eq!(decide(&["Notes"], Some(&file(r#"{"default_mode": "observe"}"#)), &[]).0, Mode::Observe, "explicit default_mode respected");
         assert_eq!(decide(&["Notes"], Some(&file(r#"{"default_mode": "click"}"#)), &[]).0, Mode::Click);
         assert_eq!(decide(&["Notes"], Some(&file(r#"{"default_mode": "bogus"}"#)), &[]).0, Mode::Observe, "unknown mode fails closed");
     }
@@ -292,8 +439,8 @@ mod tests {
     #[test]
     fn one_prompt_at_a_time_and_a_cooldown_after_a_refusal() {
         assert!(matches!(gate(Mode::Observe, Mode::Click, &st(true, None, None, None)), Gate::Refuse(m) if m.contains("on screen")));
-        assert!(matches!(gate(Mode::Observe, Mode::Click, &st(false, Some(10), None, None)), Gate::Refuse(m) if m.contains("290 s more")));
-        assert_eq!(gate(Mode::Observe, Mode::Click, &st(false, Some(301), None, None)), Gate::Prompt { timeout_ms: 60_000 }, "the cool-down ends");
+        assert!(matches!(gate(Mode::Observe, Mode::Click, &st(false, Some(10), None, None)), Gate::Refuse(m) if m.contains("20 s more")));
+        assert_eq!(gate(Mode::Observe, Mode::Click, &st(false, Some(31), None, None)), Gate::Prompt { timeout_ms: 60_000 }, "the cool-down ends");
     }
 
     #[test]
@@ -308,14 +455,50 @@ mod tests {
 
     #[test]
     fn allow_for_this_session_lifts_the_mode_the_prompt_asked_for() {
-        // The prompt's Allow path, without a click: the agent records the grant, then decides again.
-        let keys = ["Notes", "com.apple.Notes"];
+        // The prompt's Allow path on a capped app (browser): session grant lifts it.
+        let keys = ["Safari", "com.apple.Safari"];
         let (mode, _) = decide(&keys, None, &[]);
         assert!(matches!(gate(mode, Mode::Full, &PromptState::default()), Gate::Prompt { .. }));
-        let granted = vec![("com.apple.Notes".to_string(), Mode::Full)];
+        let granted = vec![("com.apple.Safari".to_string(), Mode::Full)];
         let (mode, why) = decide(&keys, None, &granted);
         assert_eq!(gate(mode, Mode::Full, &PromptState::default()), Gate::Run);
         assert!(why.contains("session"));
+    }
+
+    #[test]
+    fn destructive_hardlock_blocks_chords_menus_and_controls_without_false_positives() {
+        use crate::input::Mods;
+        let cmd = Mods { cmd: true, ..Mods::default() };
+        let cmd_shift = Mods { cmd: true, shift: true, ..Mods::default() };
+        // Chords
+        assert!(destructive_chord_for_app(&["TextEdit"], cmd, 12).is_some(), "Cmd+Q");
+        assert!(destructive_chord_for_app(&["Finder", "com.apple.finder"], cmd_shift, 51).is_some(), "Empty Trash");
+        assert!(destructive_chord_for_app(&["Finder", "com.apple.finder"], cmd, 51).is_some(), "Finder Cmd+Backspace");
+        assert!(destructive_chord_for_app(&["TextEdit", "com.apple.TextEdit"], cmd, 51).is_none(), "TextEdit Cmd+Backspace allowed");
+        assert!(destructive_chord_for_app(&["TextEdit"], cmd, 1).is_none(), "Cmd+S allowed");
+
+        // Menus
+        assert!(destructive_menu_path(&["Apple", "Restart..."]).is_some());
+        assert!(destructive_menu_path(&["", "Shut Down..."]).is_some());
+        assert!(destructive_menu_path(&["Finder", "Empty Trash..."]).is_some());
+        assert!(destructive_menu_path(&["File", "Publish to Roblox..."]).is_some());
+        assert!(destructive_menu_path(&["TextEdit", "Quit TextEdit"]).is_some());
+        assert!(destructive_menu_path(&["File", "Save"]).is_none());
+        assert!(destructive_menu_path(&["Edit", "Copy"]).is_none());
+
+        // Actionable controls vs passive text
+        assert!(destructive_control_label("AXButton", &["Delete"]).is_some());
+        assert!(destructive_control_label("AXButton", &["Delete File"]).is_some());
+        assert!(destructive_control_label("AXButton", &["Empty Trash"]).is_some());
+        assert!(destructive_control_label("AXButton", &["Send"]).is_some());
+        assert!(destructive_control_label("AXButton", &["Submit"]).is_some());
+        assert!(destructive_control_label("AXButton", &["Publish"]).is_some());
+        assert!(destructive_control_label("AXButton", &["Purchase"]).is_some());
+        assert!(destructive_control_label("AXButton", &["Buy Now"]).is_some());
+        assert!(destructive_control_label("AXTextArea", &["Delete everything"]).is_none(), "passive text ignored");
+        assert!(destructive_control_label("AXStaticText", &["Send"]).is_none(), "static text ignored");
+        assert!(destructive_control_label("AXButton", &["Sender"]).is_none(), "substring no false positive");
+        assert!(destructive_control_label("AXButton", &["Save"]).is_none());
     }
 
     #[test]

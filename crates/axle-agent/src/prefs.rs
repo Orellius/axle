@@ -87,9 +87,13 @@ pub fn path() -> PathBuf {
 }
 
 /// Current persisted user preferences (mtime/inode-cached; safe defaults if absent/malformed).
+/// Keeps `bg_input::SMART_BG_POINTER_PREF` synchronized so CLI `axle bg-pointer on/off` takes
+/// effect immediately without restarting `axle-agent`.
 pub fn get() -> Prefs {
     let p = path();
-    STORE.load(&p)
+    let prefs = STORE.load(&p);
+    crate::bg_input::set_smart_bg_pointer_pref(prefs.smart_bg_pointer);
+    prefs
 }
 
 /// Active interaction mode (`UseMode::Background` default, or `UseMode::Front`).

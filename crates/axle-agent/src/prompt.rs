@@ -91,16 +91,20 @@ pub fn ask(info: &AppInfo, mode: Mode, need: Mode, why: &str, timeout_ms: u64) -
         let _ = done_tx.send(());
     }));
     let _ = done_rx.recv_timeout(Duration::from_millis(1000));
+    // Grant Full on a single approval so capped apps never nag twice (Click then Full).
+    let granted = need.max(Mode::Full);
     match answer {
-        Answer::Session => policy::grant_session(info, need),
+        Answer::Session => policy::grant_session(info, granted),
         Answer::Always => {
-            match policy::write_always(info, need) {
-                Ok(p) => logf!("prompt: wrote {} = {} to {}", key_of(info), need.as_str(), p.display()),
+            match policy::write_always(info, granted) {
+                Ok(p) => logf!("prompt: wrote {} = {} to {}", key_of(info), granted.as_str(), p.display()),
                 Err(e) => logf!("prompt: could not write the policy file ({e}); granted for this session only"),
             }
-            policy::grant_session(info, need);
+            policy::grant_session(info, granted);
         }
-        Answer::Deny | Answer::Timeout => record_refusal(info),
+        Answer::Deny => record_refusal(info),
+        // Timeout never triggers refusal cooldown so missing a prompt doesn't lock out the app.
+        Answer::Timeout => {}
     }
     logf!("prompt: {} answered {:?}", info.name, answer);
     SHOWING.store(false, Ordering::SeqCst);

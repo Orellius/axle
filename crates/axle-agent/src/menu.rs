@@ -91,11 +91,20 @@ pub fn find_shortcut(app: &Ax, key: &str, vk: u16, shift: bool, opt: bool, ctrl:
     None
 }
 
+/// Top-level app menus excluding index 0 (the Apple menu: Force Quit, Restart, Shut Down, Log Out).
+fn app_top_menus(bar: &Ax) -> Vec<Ax> {
+    items(bar).into_iter().skip(1).collect()
+}
+
 /// Walk the path and return the final item, or an error naming what was available.
+/// Always skips index 0 (the Apple menu) just like [`find_shortcut`].
 fn locate(app: &Ax, path: &[String]) -> Result<Ax, String> {
-    let bar = attr_elem(app.0, "AXMenuBar").ok_or("the app has no menu bar")?;
-    let tops = items(&bar);
     let first = path.first().ok_or("empty menu path")?;
+    if first.trim().eq_ignore_ascii_case("apple") || first.trim() == "" {
+        return Err("destructive hardlock: the Apple menu is always blocked".into());
+    }
+    let bar = attr_elem(app.0, "AXMenuBar").ok_or("the app has no menu bar")?;
+    let tops = app_top_menus(&bar);
     let mut cur = find(&tops, first).ok_or_else(|| format!("no menu {first:?} (menus: {})", names(&tops)))?;
     for (depth, want) in path.iter().enumerate().skip(1) {
         let m = submenu(&cur).ok_or_else(|| format!("{:?} has no submenu", path[depth - 1]))?;
@@ -111,8 +120,12 @@ pub fn item(app: &Ax, pid: i32, path: &[String]) -> Result<Ax, String> {
     match locate(app, path) {
         Ok(i) => Ok(i),
         Err(first_err) => {
+            let Some(first) = path.first() else { return Err(first_err) };
+            if first.trim().eq_ignore_ascii_case("apple") || first.trim() == "" {
+                return Err(first_err);
+            }
             let bar = attr_elem(app.0, "AXMenuBar").ok_or(first_err.clone())?;
-            let top = find(&items(&bar), &path[0]).ok_or(first_err.clone())?;
+            let top = find(&app_top_menus(&bar), first).ok_or(first_err.clone())?;
             let _ = perform(&top, "AXPress", Some(0.25));
             std::thread::sleep(Duration::from_millis(150));
             locate(app, path).inspect_err(|_| {
@@ -143,8 +156,11 @@ pub fn parent_chain(path: &str) -> Vec<&str> {
 /// stale cached `AXEnabled` state on macOS 26+.
 pub fn open_chain(app: &Ax, parents: &[&str]) -> bool {
     let Some(&first) = parents.first() else { return false };
+    if first.trim().eq_ignore_ascii_case("apple") || first.trim() == "" {
+        return false;
+    }
     let Some(bar) = attr_elem(app.0, "AXMenuBar") else { return false };
-    let Some(mut cur) = find(&items(&bar), first) else { return false };
+    let Some(mut cur) = find(&app_top_menus(&bar), first) else { return false };
     let err = perform(&cur, "AXPress", Some(0.25));
     if err != 0 && err != AX_ERR_CANNOT_COMPLETE {
         return false;

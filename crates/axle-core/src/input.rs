@@ -207,19 +207,23 @@ pub struct PointerRouteContext {
 }
 
 /// Pure Spike S9b pointer routing decision:
-/// - When `smart_bg_pointer == false` (default), `hold_ms > 0` (M4 crash-marker / SIGKILL
-///   contract), `force_foreground == true`, or `use_mode == UseMode::Front`: strictly routes to
-///   [`PointerRoute::ForegroundLease`].
-/// - When `smart_bg_pointer == true` in `UseMode::Background`: prefers
-///   [`PointerRoute::GhostDisplayRoute`] if the target window is attached to a Ghost Display,
-///   else [`PointerRoute::SignedBgPost`] if background mouse symbols AND SkyLight event signing
+/// - When `hold_ms > 0` (M4 crash-marker / SIGKILL contract), `force_foreground == true`, or
+///   `use_mode == UseMode::Front`: strictly routes to [`PointerRoute::ForegroundLease`].
+/// - When `ghost_attached == true` in `UseMode::Background`: routes to
+///   [`PointerRoute::GhostDisplayRoute`] regardless of `smart_bg_pointer` (the window is
+///   isolated on an off-screen Ghost Display).
+/// - When `smart_bg_pointer == true` in `UseMode::Background`: routes to
+///   [`PointerRoute::SignedBgPost`] if background mouse symbols AND SkyLight event signing
 ///   are available, else auto-falls back cleanly to [`PointerRoute::ForegroundLease`].
 pub fn decide_pointer_route(ctx: PointerRouteContext) -> PointerRoute {
-    if !ctx.smart_bg_pointer || ctx.hold_ms > 0 || ctx.force_foreground || ctx.use_mode == UseMode::Front {
+    if ctx.hold_ms > 0 || ctx.force_foreground || ctx.use_mode == UseMode::Front {
         return PointerRoute::ForegroundLease;
     }
     if ctx.ghost_attached {
         return PointerRoute::GhostDisplayRoute;
+    }
+    if !ctx.smart_bg_pointer {
+        return PointerRoute::ForegroundLease;
     }
     if ctx.bg_mouse_symbols_ok && ctx.signed_auth_ok {
         return PointerRoute::SignedBgPost;
@@ -645,8 +649,12 @@ mod tests {
             bg_mouse_symbols_ok: true,
             signed_auth_ok: true,
         };
-        // Default (smart_bg_pointer == false) ALWAYS routes strictly to ForegroundLease.
-        assert_eq!(decide_pointer_route(base), PointerRoute::ForegroundLease);
+        // Ghost Display windows always route to GhostDisplayRoute even when smart_bg_pointer == false.
+        assert_eq!(decide_pointer_route(base), PointerRoute::GhostDisplayRoute);
+
+        // Non-ghost window with smart_bg_pointer == false routes strictly to ForegroundLease.
+        let non_ghost_off = PointerRouteContext { ghost_attached: false, ..base };
+        assert_eq!(decide_pointer_route(non_ghost_off), PointerRoute::ForegroundLease);
 
         // With smart_bg_pointer == true + ghost_attached == true -> prefers GhostDisplayRoute!
         let ghost = PointerRouteContext { smart_bg_pointer: true, ..base };
