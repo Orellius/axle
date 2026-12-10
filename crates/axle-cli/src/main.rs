@@ -47,6 +47,7 @@ usage: axle <command> [args]
   rpc <method> <params-json>      raw call to the agent (prints the JSON result)
   call <tool> [args-json]         one axle-mcp tool call (apps, open, state, find, act, zoom, run),
                                   through the same code as the MCP server; prints its text
+  job wait|status|list|cancel     reactive wakeup, inspect, list, or cancel async axle-mcp jobs
   grants                          the agent's TCC grants
   request-grants                  show the system grant prompts for Axle.app
   install | uninstall | restart   manage the LaunchAgent (uninstall keeps the app, grants and logs)
@@ -77,6 +78,7 @@ fn main() -> ExitCode {
         Some("quit") => cmd_quit(),
         Some("rpc") => cmd_rpc(&args[1..]),
         Some("call") => cmd_call(&args[1..]),
+        Some("job") => return cmd_job(&args[1..]),
         Some("grants") => cmd_grants(),
         Some("request-grants") => cmd_request_grants(),
         Some("install") => launchagent::install().map(|_| println!("installed and started {}", paths::LAUNCH_AGENT_LABEL)),
@@ -712,6 +714,124 @@ fn cmd_logs(args: &[String]) -> Result<(), String> {
         println!("{l}");
     }
     Ok(())
+}
+
+fn cmd_job(args: &[String]) -> ExitCode {
+    use axle_mcp::jobs::{
+        cli_exit_code, client_cancel_job, client_job_status, client_list_jobs, client_wait_job,
+        socket_dir, JobStatus,
+    };
+    let dir = socket_dir();
+    match args.first().map(String::as_str) {
+        Some("wait") => {
+            let flags = match Flags::parse(&args[1..], &["--timeout-ms"]) {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("axle job wait: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let Some(id) = flags.positional.first() else {
+                eprintln!("Usage: axle job wait <job_id> [--timeout-ms 300000]");
+                return ExitCode::from(2);
+            };
+            let timeout_ms = flags
+                .opts
+                .iter()
+                .find(|(k, _)| k == "--timeout-ms")
+                .and_then(|(_, v)| v.as_deref())
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(300_000);
+            match client_wait_job(&dir, id, timeout_ms) {
+                Ok((snap, waited_ms)) => {
+                    match snap.status {
+                        JobStatus::Working => {
+                            println!(
+                                "[status=running | job_id={} | waited={}ms | elapsed={}ms]\nNo news. The wait ended after {} seconds.",
+                                snap.id, waited_ms, snap.elapsed_ms, waited_ms / 1000
+                            );
+                        }
+                        JobStatus::Completed | JobStatus::Failed | JobStatus::Cancelled => {
+                            println!(
+                                "[status={} | job_id={} | waited={}ms | duration={}ms]\n{}",
+                                snap.status.as_tool_str(),
+                                snap.id,
+                                waited_ms,
+                                snap.elapsed_ms,
+                                snap.joined_text()
+                            );
+                        }
+                    }
+                    ExitCode::from(cli_exit_code(snap.status))
+                }
+                Err(e) => {
+                    eprintln!("axle job wait: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("status") => {
+            let Some(id) = args.get(1) else {
+                eprintln!("Usage: axle job status <job_id>");
+                return ExitCode::from(2);
+            };
+            match client_job_status(&dir, id) {
+                Ok(snap) => {
+                    println!(
+                        "[status={} | job_id={} | tool={} | elapsed={}ms]\n{}",
+                        snap.status.as_tool_str(),
+                        snap.id,
+                        snap.tool,
+                        snap.elapsed_ms,
+                        snap.joined_text()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("axle job status: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("list") => {
+            let jobs = client_list_jobs(&dir);
+            if jobs.is_empty() {
+                println!("[no active or recent axle background jobs]");
+            } else {
+                for j in jobs {
+                    println!(
+                        "{}: status={} tool={} elapsed={}ms {}",
+                        j.id,
+                        j.status.as_tool_str(),
+                        j.tool,
+                        j.elapsed_ms,
+                        j.summary
+                    );
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Some("cancel") => {
+            let Some(id) = args.get(1) else {
+                eprintln!("Usage: axle job cancel <job_id>");
+                return ExitCode::from(2);
+            };
+            match client_cancel_job(&dir, id) {
+                Ok(snap) => {
+                    println!("[status=failed | job_id={}]\n{}", snap.id, snap.status_message);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("axle job cancel: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        _ => {
+            eprintln!("Usage: axle job <wait|status|list|cancel> [args]");
+            ExitCode::from(2)
+        }
+    }
 }
 
 #[cfg(test)]

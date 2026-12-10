@@ -184,7 +184,8 @@ pub fn list() -> Value {
                 "window": window_prop(),
                 "steps": {"type": "array", "items": {"type": "object", "properties": step_props, "required": ["op"]}},
                 "observe": {"type": "string", "enum": ["diff", "tree", "image", "none"]},
-                "prompt_timeout_ms": {"type": "integer"}
+                "prompt_timeout_ms": {"type": "integer"},
+                "wait_ms": {"type": "integer", "description": "optional grace window before promoting a slow act (e.g. wait_for_change) to a background job; 0 starts async at once"}
             }, "required": ["app", "steps"]},
             "annotations": {"destructiveHint": true, "title": "Act on a window"},
             "_meta": meta(200_000)
@@ -216,6 +217,9 @@ pub fn list() -> Value {
                 "from": {"type": "integer", "description": "with save: the first act number to keep (default 1)"},
                 "max_steps": {"type": "integer"},
                 "timeout_ms": {"type": "integer"},
+                "wait_ms": {"type": "integer", "description": "optional grace window before promoting a slow run to a background job; 0 starts async at once"},
+                "job_action": {"type": "string", "enum": ["wait", "read", "cancel", "list"], "description": "manage promoted background axle jobs (wait, read delta, cancel, list)"},
+                "job_id": {"type": "string", "description": "background job id for job_action wait/read/cancel"},
                 "observe": {"type": "string", "enum": ["diff", "tree", "none"]}
             }},
             "annotations": {"destructiveHint": true, "title": "Run a script or a saved replay"},
