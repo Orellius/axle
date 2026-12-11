@@ -18,6 +18,7 @@ mod menubar;
 mod menubar_hooks;
 mod observe;
 mod overlay;
+mod peer_auth;
 mod policy;
 mod prefs;
 mod server;

@@ -101,6 +101,22 @@ pub fn use_mode() -> UseMode {
     get().use_mode
 }
 
+/// Active immutable Host `ExecutionPolicy` (`StrictBackground` by default when `UseMode::Background`).
+pub fn execution_policy() -> axle_core::execution::ExecutionPolicy {
+    let env_override = std::env::var("AXLE_EXECUTION_POLICY").ok();
+    axle_core::execution::ExecutionPolicy::resolve_host_default(use_mode(), env_override.as_deref())
+}
+
+/// Whether `BackgroundBackend::ExperimentalSkyLight` (`WindowKeyScope` / `SLPSPostEventRecordTo`
+/// `0xf8` + `SLSSigningKey`) is explicitly opted in via `AXLE_EXPERIMENTAL_SKYLIGHT=1`.
+/// Disabled by default and always forbidden under `ExecutionPolicy::StrictBackground`.
+pub fn experimental_skylight_enabled() -> bool {
+    std::env::var("AXLE_EXPERIMENTAL_SKYLIGHT")
+        .ok()
+        .and_then(|v| axle_core::prefs::parse_toggle(&v))
+        .unwrap_or(false)
+}
+
 /// Effective cursor overlay visibility (`prefs.cursor_overlay`, overridden by `AXLE_OVERLAY`).
 pub fn cursor_overlay() -> bool {
     let env_val = std::env::var("AXLE_OVERLAY").ok();

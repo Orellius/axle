@@ -22,6 +22,7 @@ use core_foundation::base::TCFType;
 use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
 use core_graphics::event::{CGEvent, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, CallbackResult, EventField};
 
+use axle_core::integrity::{ExpectedEventRegistry, InputEpochsSnapshot};
 use axle_proto::Button;
 
 use crate::logf;
@@ -57,6 +58,55 @@ static LAST_REAL_USER_INPUT_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_SYNTHETIC_POST_MS: AtomicU64 = AtomicU64::new(0);
 /// True once the continuous input-monitoring tap is installed and enabled.
 static IDLE_TAP_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Monotonic input-isolation epochs (Phase 3): never reset to false; batches compare snapshots
+/// via sticky [`axle_core::integrity::BatchFence`].
+static EPOCH_EXTERNAL_INPUT: AtomicU64 = AtomicU64::new(0);
+static EPOCH_PHYSICAL_MOTION: AtomicU64 = AtomicU64::new(0);
+static EPOCH_MONITOR_FAULT: AtomicU64 = AtomicU64::new(0);
+static EPOCH_FOCUS_CHANGE: AtomicU64 = AtomicU64::new(0);
+static EPOCH_DISPLAY_CHANGE: AtomicU64 = AtomicU64::new(0);
+/// Bounded provenance registry for Axle's own synthetic CGEvents.
+static EXPECTED_EVENTS: OnceLock<Mutex<ExpectedEventRegistry>> = OnceLock::new();
+
+fn expected_events() -> &'static Mutex<ExpectedEventRegistry> {
+    EXPECTED_EVENTS.get_or_init(|| {
+        Mutex::new(ExpectedEventRegistry::new(
+            ExpectedEventRegistry::DEFAULT_MAX_ENTRIES,
+            ExpectedEventRegistry::DEFAULT_TTL_MS,
+        ))
+    })
+}
+
+/// Snapshot all 5 monotonic input-isolation epochs.
+pub fn input_epochs() -> InputEpochsSnapshot {
+    InputEpochsSnapshot {
+        external_input: EPOCH_EXTERNAL_INPUT.load(Ordering::SeqCst),
+        physical_motion: EPOCH_PHYSICAL_MOTION.load(Ordering::SeqCst),
+        monitor_fault: EPOCH_MONITOR_FAULT.load(Ordering::SeqCst),
+        focus_change: EPOCH_FOCUS_CHANGE.load(Ordering::SeqCst),
+        display_change: EPOCH_DISPLAY_CHANGE.load(Ordering::SeqCst),
+    }
+}
+
+/// Record a fail-closed monitor fault (e.g. `TapDisabledByTimeout` / `TapDisabledByUserInput`).
+pub fn bump_monitor_fault(reason: &str) {
+    let n = EPOCH_MONITOR_FAULT.fetch_add(1, Ordering::SeqCst) + 1;
+    logf!("monitor_fault #{n}: {reason}");
+}
+
+#[allow(dead_code)]
+pub fn bump_focus_change() {
+    EPOCH_FOCUS_CHANGE.fetch_add(1, Ordering::SeqCst);
+}
+
+#[allow(dead_code)]
+pub fn bump_display_change() {
+    EPOCH_DISPLAY_CHANGE.fetch_add(1, Ordering::SeqCst);
+}
+
+/// `kCGScrollWheelEventScrollPhase` (99) and `kCGScrollWheelEventMomentumPhase` (123).
+const FIELD_SCROLL_PHASE: u32 = 99;
+const FIELD_MOMENTUM_PHASE: u32 = 123;
 /// One batch at a time: two foreground guards would fight over the front app and the cursor.
 pub static ACT_LOCK: Mutex<()> = Mutex::new(());
 
@@ -198,7 +248,12 @@ pub fn classify_tap_event(src_pid: i64, user_data: i64, own_pid: i64) -> TapEven
 /// Watermark a `CGEvent` with [`AXLE_EVENT_USER_DATA`] (`kCGEventSourceUserData`, field 42) and
 /// record the synthetic post timestamp so `UserIdleGuard` never self-poisons on Axle's own events.
 pub fn tag_axle_event(ev: &CGEvent) {
-    ev.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, AXLE_EVENT_USER_DATA);
+    let tag = AXLE_EVENT_USER_DATA;
+    ev.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, tag);
+    let now = mono_ms_now();
+    if let Ok(mut reg) = expected_events().try_lock() {
+        reg.register(ev.get_type() as u32, tag, now);
+    }
     record_axle_event_post();
 }
 
@@ -522,51 +577,107 @@ pub fn ensure_tap() {
             CGEventType::OtherMouseDragged,
             CGEventType::ScrollWheel,
         ];
+        let make_cb = move || {
+            move |_proxy: core_graphics::event::CGEventTapProxy, ty: CGEventType, ev: &CGEvent| -> CallbackResult {
+                match ty {
+                    CGEventType::TapDisabledByTimeout => {
+                        bump_monitor_fault("CGEventTap disabled by timeout");
+                        tap_enable(true);
+                        CallbackResult::Keep
+                    }
+                    CGEventType::TapDisabledByUserInput => {
+                        bump_monitor_fault("CGEventTap disabled by user input");
+                        tap_enable(true);
+                        CallbackResult::Keep
+                    }
+                    _ => {
+                        let now = mono_ms_now();
+                        let src_pid = ev.get_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID);
+                        let user_data = ev.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA);
+                        let matched_expected = expected_events()
+                            .try_lock()
+                            .ok()
+                            .is_some_and(|mut reg| reg.consume_matching(ty as u32, user_data, now));
+                        let origin = if matched_expected {
+                            TapEventOrigin::Axle
+                        } else {
+                            classify_tap_event(src_pid, user_data, me)
+                        };
+                        match origin {
+                            TapEventOrigin::HardwareUser => {
+                                LAST_REAL_USER_INPUT_MS.store(now, Ordering::Relaxed);
+                                match ty {
+                                    CGEventType::MouseMoved
+                                    | CGEventType::LeftMouseDragged
+                                    | CGEventType::RightMouseDragged
+                                    | CGEventType::OtherMouseDragged => {
+                                        let dx = ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X);
+                                        let dy = ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y);
+                                        // Phase 3: zero 8pt threshold — any non-zero physical motion increments epoch.
+                                        if dx != 0 || dy != 0 {
+                                            EPOCH_PHYSICAL_MOTION.fetch_add(1, Ordering::SeqCst);
+                                        }
+                                    }
+                                    CGEventType::ScrollWheel => {
+                                        let scroll_phase = ev.get_integer_value_field(FIELD_SCROLL_PHASE);
+                                        let momentum_phase = ev.get_integer_value_field(FIELD_MOMENTUM_PHASE);
+                                        let d1 = ev.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1);
+                                        let d2 = ev.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2);
+                                        if scroll_phase != 0 || momentum_phase != 0 || d1 != 0 || d2 != 0 {
+                                            EPOCH_EXTERNAL_INPUT.fetch_add(1, Ordering::SeqCst);
+                                        }
+                                    }
+                                    _ => {
+                                        EPOCH_EXTERNAL_INPUT.fetch_add(1, Ordering::SeqCst);
+                                    }
+                                }
+                            }
+                            TapEventOrigin::Axle | TapEventOrigin::OtherProcessSynthetic => {
+                                LAST_SYNTHETIC_POST_MS.store(now, Ordering::Relaxed);
+                            }
+                        }
+                        if matches!(ty, CGEventType::KeyDown) && origin != TapEventOrigin::Axle {
+                            let active = ACTIVE.load(Ordering::SeqCst);
+                            let script = script_armed();
+                            if (active || script) && ev.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) == ESC_KEYCODE {
+                                if active {
+                                    STOP.store(true, Ordering::SeqCst);
+                                }
+                                if script {
+                                    SCRIPT_STOP.store(true, Ordering::SeqCst);
+                                }
+                                // Always break any paused batch immediately on Esc.
+                                PAUSE.wake_on_stop();
+                                logf!("stop: Esc pressed{}", if script { " (script)" } else { "" });
+                                // Swallowed only while a batch holds the target app in front.
+                                if active && FRONT_HELD.load(Ordering::SeqCst) {
+                                    return CallbackResult::Drop;
+                                }
+                            }
+                        }
+                        CallbackResult::Keep
+                    }
+                }
+            }
+        };
+        // Phase 3: prefer nonblocking ListenOnly tap at kCGHIDEventTap + HeadInsertEventTap.
+        // Fall back to Session + Default tap if Input Monitoring grant is not held yet.
         let tap = CGEventTap::new(
-            CGEventTapLocation::Session,
+            CGEventTapLocation::HID,
             CGEventTapPlacement::HeadInsertEventTap,
-            CGEventTapOptions::Default,
-            events,
-            move |_proxy, ty, ev| match ty {
-                CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
-                    tap_enable(true);
-                    CallbackResult::Keep
-                }
-                _ => {
-                    let src_pid = ev.get_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID);
-                    let user_data = ev.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA);
-                    let origin = classify_tap_event(src_pid, user_data, me);
-                    match origin {
-                        TapEventOrigin::HardwareUser => {
-                            LAST_REAL_USER_INPUT_MS.store(mono_ms_now(), Ordering::Relaxed);
-                        }
-                        TapEventOrigin::Axle | TapEventOrigin::OtherProcessSynthetic => {
-                            LAST_SYNTHETIC_POST_MS.store(mono_ms_now(), Ordering::Relaxed);
-                        }
-                    }
-                    if matches!(ty, CGEventType::KeyDown) && origin != TapEventOrigin::Axle {
-                        let active = ACTIVE.load(Ordering::SeqCst);
-                        let script = script_armed();
-                        if (active || script) && ev.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) == ESC_KEYCODE {
-                            if active {
-                                STOP.store(true, Ordering::SeqCst);
-                            }
-                            if script {
-                                SCRIPT_STOP.store(true, Ordering::SeqCst);
-                            }
-                            // Always break any paused batch immediately on Esc.
-                            PAUSE.wake_on_stop();
-                            logf!("stop: Esc pressed{}", if script { " (script)" } else { "" });
-                            // Swallowed only while a batch holds the target app in front.
-                            if active && FRONT_HELD.load(Ordering::SeqCst) {
-                                return CallbackResult::Drop;
-                            }
-                        }
-                    }
-                    CallbackResult::Keep
-                }
-            },
-        );
+            CGEventTapOptions::ListenOnly,
+            events.clone(),
+            make_cb(),
+        )
+        .or_else(|_| {
+            CGEventTap::new(
+                CGEventTapLocation::Session,
+                CGEventTapPlacement::HeadInsertEventTap,
+                CGEventTapOptions::Default,
+                events,
+                make_cb(),
+            )
+        });
         match tap {
             Ok(tap) => {
                 let port = tap.mach_port().as_concrete_TypeRef() as *mut c_void;

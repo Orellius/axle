@@ -2,9 +2,9 @@
 
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axle_core::Rect;
@@ -16,9 +16,12 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::ax::{self, AxFail};
-use crate::{act, apps, capture, drawn, ghost_display, incremental_ocr, logf, observe, policy, stream_watch};
+use crate::{act, apps, capture, drawn, ghost_display, incremental_ocr, logf, observe, peer_auth, policy, stream_watch};
 
-/// Bind the socket, owner-only. Refuses if another agent already answers on it.
+static ACTIVE_SESSION_CAP: Mutex<Option<String>> = Mutex::new(None);
+
+/// Bind the socket, owner-only, and rotate the paired 0600 session capability.
+/// Refuses if another agent already answers on it.
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -32,6 +35,9 @@ pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     }
     let l = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    let cap = peer_auth::generate_session_cap()?;
+    peer_auth::write_session_cap(path, &cap)?;
+    *ACTIVE_SESSION_CAP.lock().unwrap_or_else(|e| e.into_inner()) = Some(cap);
     Ok(l)
 }
 
@@ -46,16 +52,20 @@ pub fn serve(listener: UnixListener) {
     }
 }
 
-fn peer_uid(s: &UnixStream) -> Option<u32> {
-    let (mut uid, mut gid) = (0u32, 0u32);
-    let r = unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) };
-    (r == 0).then_some(uid)
+fn active_session_cap() -> Option<String> {
+    ACTIVE_SESSION_CAP.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn handle_conn(s: UnixStream) {
-    let me = unsafe { libc::getuid() };
-    if peer_uid(&s) != Some(me) {
-        logf!("refused a connection from another user");
+    let peer = match peer_auth::extract_peer_identity(&s) {
+        Ok(id) => id,
+        Err(e) => {
+            logf!("refused ipc connection: {e}");
+            return;
+        }
+    };
+    if let Err(e) = peer_auth::verify_peer_codesign(&peer, peer_auth::PEER_CODE_REQUIREMENT) {
+        logf!("refused ipc connection: {e}");
         return;
     }
     let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
@@ -68,7 +78,18 @@ fn handle_conn(s: UnixStream) {
             continue;
         }
         let resp = match serde_json::from_str::<Request>(&line) {
-            Ok(req) => objc2::rc::autoreleasepool(|_| dispatch(req)),
+            Ok(req) => {
+                let cap_ok = active_session_cap()
+                    .as_deref()
+                    .map(|expected| peer_auth::verify_session_cap(expected, req.session_cap.as_deref()).is_ok())
+                    .unwrap_or(false);
+                if !cap_ok {
+                    logf!("refused ipc request method={} from pid={}: invalid or missing session capability", req.method, peer.pid);
+                    Response::err(req.id, codes::UNAUTHORIZED, "unauthorized: invalid or missing session capability", None)
+                } else {
+                    objc2::rc::autoreleasepool(|_| dispatch(req))
+                }
+            }
             Err(e) => Response::err(0, codes::PARSE, format!("bad request: {e}"), None),
         };
         if write_line(&mut w, &resp).is_err() {
@@ -369,6 +390,14 @@ fn ghost_create(p: GhostDisplayCreateParams) -> Out {
 fn ghost_attach(p: GhostDisplayAttachParams) -> Out {
     trusted()?;
     need_screen()?;
+    let exec_policy = crate::prefs::execution_policy();
+    if let Err(denied) = axle_core::execution::check_native_effect(
+        exec_policy,
+        axle_core::execution::NativeEffect::WindowOrDisplayMove,
+        crate::prefs::experimental_skylight_enabled(),
+    ) {
+        return Err(rpc(codes::POLICY, denied.to_string()));
+    }
     denied_first(&p.target)?;
     let (info, _ae, win) = ax::pick(&p.target, &p.window).map_err(|f| ax_fail(f, &p.target))?;
     let (mode, why) = policy::decide(&info);
@@ -419,5 +448,48 @@ mod tests {
         assert!(denied_target_fallback("NoSuchOrdinaryApp").is_ok());
         assert!(denied_target_fallback("999999").is_ok());
         assert!(denied_target_fallback("   ").is_ok());
+    }
+
+    #[test]
+    fn ipc_server_enforces_session_capability_on_requests() {
+        let dir = std::env::temp_dir().join(format!("axle-server-cap-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("axle.sock");
+        let listener = bind(&sock).expect("bind should succeed");
+
+        let server_thread = std::thread::spawn(move || {
+            for _ in 0..2 {
+                if let Ok((stream, _)) = listener.accept() {
+                    handle_conn(stream);
+                }
+            }
+        });
+
+        // 1. Authorized client (reads sibling session.cap automatically via Client::connect).
+        let mut client = axle_proto::Client::connect(&sock, Duration::from_secs(5)).expect("connect ok");
+        let h: Hello = client.call(method::HELLO, &serde_json::json!({})).expect("valid cap should pass");
+        assert_eq!(h.protocol, PROTOCOL_VERSION);
+        drop(client);
+
+        // 2. Unauthorized raw client (missing session_cap) must get codes::UNAUTHORIZED.
+        let mut raw = UnixStream::connect(&sock).expect("raw connect ok");
+        let bad_req = Request {
+            jsonrpc: "2.0".into(),
+            id: 99,
+            method: method::HELLO.into(),
+            params: serde_json::json!({}),
+            session_cap: Some("0000000000000000".into()),
+        };
+        write_line(&mut raw, &bad_req).unwrap();
+        let mut line = String::new();
+        BufReader::new(&raw).read_line(&mut line).unwrap();
+        let resp: Response = serde_json::from_str(&line).unwrap();
+        let err = resp.error.expect("wrong capability must be rejected");
+        assert_eq!(err.code, codes::UNAUTHORIZED);
+        drop(raw);
+
+        server_thread.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

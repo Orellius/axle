@@ -25,9 +25,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
+use axle_core::execution::BackgroundBackend;
 use axle_core::input::{
     decide_foreground_fallback, decide_pointer_route, evaluate_idle, point_in_window, system_chord,
-    ForegroundFallbackDecision, IdleDecision, PointerRoute, PointerRouteContext, POINTER_VERIFICATION_MISSED_REASON,
+    ForegroundFallbackDecision, IdleDecision, PointerRoute, PointerRouteContext,
 };
 use axle_core::prefs::UseMode;
 use axle_proto::Button;
@@ -95,13 +96,26 @@ pub enum BgInputError {
     Stopped(String),
     /// Underlying delivery or activation call failed (eligible for idle-gated fallback).
     DeliveryFailed(String),
+    /// Background delivery is unavailable or failed; caller must explicitly opt into
+    /// `ForegroundExplicit` (zero silent foreground fallback).
+    RequiresForeground { reason: String },
+    /// User is physically holding a modifier key or mouse button; refused without synthetic key-up.
+    PhysicalModifierConflict(axle_core::input::PhysicalModifierConflict),
 }
 
 impl BgInputError {
-    /// Terminal errors (kill switch, safety refusal, bad params) must NEVER trigger a
-    /// foreground fallback.
+    /// Terminal errors (kill switch, safety refusal, bad params, requires_foreground,
+    /// physical_modifier_conflict) must NEVER trigger a foreground fallback.
     pub fn is_terminal(&self) -> bool {
-        matches!(self, BgInputError::Stopped(_) | BgInputError::Refused(_) | BgInputError::InvalidInput(_) | BgInputError::UserActive { .. })
+        matches!(
+            self,
+            BgInputError::Stopped(_)
+                | BgInputError::Refused(_)
+                | BgInputError::InvalidInput(_)
+                | BgInputError::UserActive { .. }
+                | BgInputError::RequiresForeground { .. }
+                | BgInputError::PhysicalModifierConflict(_)
+        )
     }
 }
 
@@ -116,6 +130,10 @@ impl std::fmt::Display for BgInputError {
                 f,
                 "refused foreground fallback (user active: last input {idle_secs:.1}s ago, requires >= {threshold_secs:.1}s idle; {reason})"
             ),
+            BgInputError::RequiresForeground { reason } => {
+                write!(f, "requires_foreground: {reason}")
+            }
+            BgInputError::PhysicalModifierConflict(c) => write!(f, "{c}"),
         }
     }
 }
@@ -355,20 +373,46 @@ impl SkyLightSymbols {
         bg_input_enabled() && self.capabilities().can_bg_keyboard()
     }
 
-    /// Post a `CGEvent` directly to `pid`, preferring `SLEventPostToPid` over `CGEventPostToPid`.
-    pub fn post_to_pid(&self, pid: i32, event_ptr: *mut c_void) -> Result<&'static str, BgInputError> {
+    /// Post a `CGEvent` directly to `pid` using the explicitly selected `BackgroundBackend`.
+    /// - `PublicPidEvents`: uses public `CGEventPostToPid` only (never touches SkyLight).
+    /// - `ExperimentalSkyLight`: prefers `SLEventPostToPid`, falling back to `CGEventPostToPid`.
+    pub fn post_to_pid_with_backend(
+        &self,
+        pid: i32,
+        event_ptr: *mut c_void,
+        backend: BackgroundBackend,
+    ) -> Result<&'static str, BgInputError> {
         if event_ptr.is_null() {
             return Err(BgInputError::DeliveryFailed("null CGEventRef".into()));
         }
-        if let Some(f) = self.sl_event_post_to_pid {
-            unsafe { f(pid, event_ptr) };
-            return Ok("SLEventPostToPid");
+        match backend {
+            BackgroundBackend::Accessibility => {
+                Err(BgInputError::Refused("Accessibility backend does not post CGEvents".into()))
+            }
+            BackgroundBackend::PublicPidEvents => {
+                if let Some(f) = self.cg_event_post_to_pid {
+                    unsafe { f(pid, event_ptr) };
+                    return Ok("CGEventPostToPid");
+                }
+                Err(BgInputError::SymbolsUnavailable { missing: "CGEventPostToPid" })
+            }
+            BackgroundBackend::ExperimentalSkyLight => {
+                if let Some(f) = self.sl_event_post_to_pid {
+                    unsafe { f(pid, event_ptr) };
+                    return Ok("SLEventPostToPid");
+                }
+                if let Some(f) = self.cg_event_post_to_pid {
+                    unsafe { f(pid, event_ptr) };
+                    return Ok("CGEventPostToPid");
+                }
+                Err(BgInputError::SymbolsUnavailable { missing: "SLEventPostToPid/CGEventPostToPid" })
+            }
         }
-        if let Some(f) = self.cg_event_post_to_pid {
-            unsafe { f(pid, event_ptr) };
-            return Ok("CGEventPostToPid");
-        }
-        Err(BgInputError::SymbolsUnavailable { missing: "SLEventPostToPid/CGEventPostToPid" })
+    }
+
+    /// Post a `CGEvent` directly to `pid`, preferring `SLEventPostToPid` over `CGEventPostToPid`.
+    pub fn post_to_pid(&self, pid: i32, event_ptr: *mut c_void) -> Result<&'static str, BgInputError> {
+        self.post_to_pid_with_backend(pid, event_ptr, BackgroundBackend::ExperimentalSkyLight)
     }
 
     /// Stamp window-local coordinates (`screen_point - window_origin`) onto `event_ptr`.
@@ -955,7 +999,9 @@ pub trait ActivationBackend: Send + Sync {
     fn frontmost_pid(&self) -> i32;
     fn cursor_pos(&self) -> (f64, f64);
     fn activate_pid(&self, pid: i32) -> bool;
+    #[allow(dead_code)]
     fn restore_frontmost(&self, pid: i32) -> bool;
+    #[allow(dead_code)]
     fn restore_cursor(&self, pos: (f64, f64));
     fn set_front_held(&self, held: bool);
 }
@@ -1090,6 +1136,7 @@ pub struct ActivationLease<'a, B: ActivationBackend = AppKitActivationBackend> {
     mode: LeaseMode,
     target_pid: i32,
     prev_pid: i32,
+    #[allow(dead_code)]
     prev_cursor: (f64, f64),
     activated_target: bool,
     keep_front: bool,
@@ -1237,6 +1284,10 @@ impl<'a, B: ActivationBackend> ActivationLease<'a, B> {
     }
 
     /// Explicitly release the lease (idempotent; also invoked on [`Drop`]).
+    ///
+    /// Phase 2 Host invariant: releasing a lease NEVER warps the physical cursor and NEVER
+    /// automatically reactivates a previously frontmost app on the Host (prevents focus-bounce
+    /// races if the user switched apps meanwhile).
     pub fn release(&mut self) {
         if self.released {
             return;
@@ -1246,27 +1297,18 @@ impl<'a, B: ActivationBackend> ActivationLease<'a, B> {
             LeaseMode::Foreground => {
                 if !self.inherited_foreground {
                     self.backend.set_front_held(false);
-                    let should_restore = self.activated_target && !self.keep_front && self.prev_pid > 0 && self.prev_pid != self.target_pid;
-                    if should_restore {
-                        let _ = self.backend.restore_frontmost(self.prev_pid);
-                    }
-                    // Always restore the physical cursor after a foreground lease, even if
-                    // `target_pid` was already frontmost (HID clicks/drags still move it).
-                    self.backend.restore_cursor(self.prev_cursor);
                     logf!(
                         "{}",
-                        Self::release_log_line(self.target_pid, self.away_ms(), self.prev_pid, self.activated_target, self.keep_front, should_restore)
+                        Self::release_log_line(self.target_pid, self.away_ms(), self.prev_pid, self.activated_target, self.keep_front, false)
                     );
                 }
             }
             LeaseMode::BackgroundSuppress => {
-                // If this thread intentionally holds an outer Foreground lease, do not fight it.
                 if !self.inherited_foreground {
                     let now = self.backend.frontmost_pid();
                     if now == self.target_pid && self.prev_pid > 0 && self.prev_pid != self.target_pid {
-                        let _ = self.backend.restore_frontmost(self.prev_pid);
                         logf!(
-                            "activation_lease: suppressed stray self-activation of pid {}, restored front app {}",
+                            "activation_lease: target pid {} self-activated during background step (not auto-reactivating prev pid {} on Host)",
                             self.target_pid,
                             self.prev_pid
                         );
@@ -2194,14 +2236,17 @@ where
         match bg_op() {
             Ok((value, report)) => return Ok(DispatchOutcome::Background { value, report }),
             Err(e) if e.is_terminal() => return Err(e),
-            Err(e) => e.to_string(),
+            Err(e) => return Err(BgInputError::RequiresForeground { reason: e.to_string() }),
         }
     };
 
     match decide_foreground_fallback(&bg_reason, idle_guard.check()) {
-        ForegroundFallbackDecision::FallbackToForeground { reason } => {
+        ForegroundFallbackDecision::AllowExplicitForeground { reason } => {
             let value = fg_op()?;
             Ok(DispatchOutcome::ForegroundFallback { value, bg_reason: reason })
+        }
+        ForegroundFallbackDecision::RequiresForeground { reason } => {
+            Err(BgInputError::RequiresForeground { reason })
         }
         ForegroundFallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
             Err(BgInputError::UserActive { idle_secs, threshold_secs, reason })
@@ -2254,24 +2299,27 @@ where
         PointerRoute::GhostDisplayRoute => match ghost_op() {
             Ok(value) => return Ok(SmartPointerOutcome::GhostDisplay { value }),
             Err(e) if e.is_terminal() => return Err(e),
-            Err(e) => e.to_string(),
+            Err(e) => return Err(BgInputError::RequiresForeground { reason: e.to_string() }),
         },
         PointerRoute::SignedBgPost => match signed_bg_op() {
             Ok((value, report)) => {
-                if verify_effect(&value, &report) {
-                    return Ok(SmartPointerOutcome::SignedBackground { value, report });
-                }
-                POINTER_VERIFICATION_MISSED_REASON.to_string()
+                // Phase 2: lack of immediate AX delta does NOT prove delivery failure and MUST
+                // NOT trigger silent foreground fallback.
+                let _ = verify_effect(&value, &report);
+                return Ok(SmartPointerOutcome::SignedBackground { value, report });
             }
             Err(e) if e.is_terminal() => return Err(e),
-            Err(e) => e.to_string(),
+            Err(e) => return Err(BgInputError::RequiresForeground { reason: e.to_string() }),
         },
     };
 
     match decide_foreground_fallback(&fallback_reason, idle_guard.check()) {
-        ForegroundFallbackDecision::FallbackToForeground { reason } => {
+        ForegroundFallbackDecision::AllowExplicitForeground { reason } => {
             let value = fg_op()?;
             Ok(SmartPointerOutcome::Foreground { value, reason })
+        }
+        ForegroundFallbackDecision::RequiresForeground { reason } => {
+            Err(BgInputError::RequiresForeground { reason })
         }
         ForegroundFallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
             Err(BgInputError::UserActive { idle_secs, threshold_secs, reason })
@@ -2633,7 +2681,7 @@ mod tests {
     }
 
     #[test]
-    fn activation_lease_foreground_activates_when_idle_and_restores_on_drop() {
+    fn activation_lease_foreground_activates_when_idle_and_never_restores_host_focus_or_cursor() {
         let act = MockActivation::new(100, (123.0, 456.0));
         let reg = LeaseRegistry::new();
         let idle_guard = UserIdleGuard::with_source(FakeIdleSource(5.0), 3.0);
@@ -2646,21 +2694,20 @@ mod tests {
             assert_eq!(reg.active_count(), 1);
         }
         assert_eq!(reg.active_count(), 0);
-        assert_eq!(act.frontmost_pid(), 100);
+        // Phase 2 Host invariant: release never auto-reactivates prev_pid and never warps cursor.
+        assert_eq!(act.frontmost_pid(), 200);
         assert_eq!(
             act.log(),
             vec![
                 ActLog::Activate(200),
                 ActLog::FrontHeld(true),
                 ActLog::FrontHeld(false),
-                ActLog::RestoreFront(100),
-                ActLog::RestoreCursor((123.0, 456.0)),
             ]
         );
     }
 
     #[test]
-    fn activation_lease_keep_front_skips_front_restore_but_restores_cursor() {
+    fn activation_lease_keep_front_skips_front_restore_and_cursor_warp() {
         let act = MockActivation::new(100, (10.0, 20.0));
         let reg = LeaseRegistry::new();
         let idle_guard = UserIdleGuard::with_source(FakeIdleSource(10.0), 3.0);
@@ -2669,11 +2716,11 @@ mod tests {
         }
         assert_eq!(act.frontmost_pid(), 200);
         assert!(!act.log().contains(&ActLog::RestoreFront(100)));
-        assert!(act.log().contains(&ActLog::RestoreCursor((10.0, 20.0))));
+        assert!(!act.log().contains(&ActLog::RestoreCursor((10.0, 20.0))));
     }
 
     #[test]
-    fn activation_lease_background_suppress_restores_stray_self_activation() {
+    fn activation_lease_background_suppress_does_not_auto_reactivate_on_host() {
         let act = MockActivation::new(100, (10.0, 20.0));
         let reg = LeaseRegistry::new();
         {
@@ -2682,8 +2729,9 @@ mod tests {
             // Simulate target app unexpectedly stealing focus during a background step.
             act.set_front(200);
         }
-        assert_eq!(act.frontmost_pid(), 100);
-        assert_eq!(act.log(), vec![ActLog::RestoreFront(100)]);
+        // Phase 2 Host invariant: no automatic focus bounce on Host.
+        assert_eq!(act.frontmost_pid(), 200);
+        assert!(act.log().is_empty());
         assert_eq!(reg.active_count(), 0);
     }
 
@@ -2844,7 +2892,7 @@ mod tests {
         assert!(matches!(out, DispatchOutcome::Background { .. }));
         assert!(!fg_called.load(Ordering::SeqCst));
 
-        // 2. Background unavailable + user active -> refused with UserActive (fg NOT called).
+        // 2. Background unavailable + user active -> returns RequiresForeground (fg NOT called).
         let unavail = test_engine(MockEventSink::unavailable(), MockKeyOps::skylight(), MockActivation::new(100, (0.0, 0.0)), stop.clone());
         let fg_called = AtomicBool::new(false);
         let err = dispatch_bg_or_fg(
@@ -2857,15 +2905,31 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(matches!(err, BgInputError::UserActive { .. }));
+        assert!(matches!(err, BgInputError::RequiresForeground { .. }));
         assert!(!fg_called.load(Ordering::SeqCst));
 
-        // 3. Background unavailable + user idle -> falls back cleanly to foreground.
+        // 3. Background unavailable + user idle -> STILL returns RequiresForeground (zero silent fallback!).
         let fg_called = AtomicBool::new(false);
-        let out = dispatch_bg_or_fg(
+        let err = dispatch_bg_or_fg(
             false,
             &idle_guard,
             || unavail.click(target(), 10.0, 10.0, Button::Left, 1, 0, 0).map(|r| (42usize, r)),
+            || {
+                fg_called.store(true, Ordering::SeqCst);
+                Ok(42usize)
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err, BgInputError::RequiresForeground { .. }));
+        assert!(!fg_called.load(Ordering::SeqCst));
+
+        // 3b. Explicit force_foreground with bypassed idle guard -> runs foreground cleanly.
+        let bypassed = UserIdleGuard::with_source(FakeIdleSource(0.0), 0.0);
+        let fg_called = AtomicBool::new(false);
+        let out = dispatch_bg_or_fg(
+            true,
+            &bypassed,
+            || panic!("bg must not run when force_foreground=true"),
             || {
                 fg_called.store(true, Ordering::SeqCst);
                 Ok(42usize)
@@ -2957,8 +3021,7 @@ mod tests {
         assert!(res.is_err());
         assert_eq!(reg.active_count(), 0);
         assert_eq!(coord.active_count(), 0);
-        assert_eq!(act.frontmost_pid(), 100, "frontmost app must be restored on panic unwind");
-        assert!(act.log().contains(&ActLog::RestoreCursor((77.0, 88.0))));
+        assert!(!act.log().contains(&ActLog::RestoreCursor((77.0, 88.0))));
         assert!(act.log().contains(&ActLog::FrontHeld(false)));
     }
 
@@ -3089,15 +3152,15 @@ mod tests {
             assert_eq!(shared_reg.active_count(), 1);
         }
 
-        // Once the outer Foreground lease drops, frontmost app + cursor restore cleanly and slot is free.
+        // Once the outer Foreground lease drops, slot is free with zero Host focus/cursor restore.
         assert_eq!(shared_reg.active_count(), 0);
-        assert_eq!(act.frontmost_pid(), 100);
-        assert!(act.log().contains(&ActLog::RestoreFront(100)));
-        assert!(act.log().contains(&ActLog::RestoreCursor((12.0, 34.0))));
+        assert_eq!(act.frontmost_pid(), 9001);
+        assert!(!act.log().contains(&ActLog::RestoreFront(100)));
+        assert!(!act.log().contains(&ActLog::RestoreCursor((12.0, 34.0))));
     }
 
     #[test]
-    fn activation_lease_restores_cursor_when_target_already_frontmost() {
+    fn activation_lease_does_not_warp_cursor_when_target_already_frontmost() {
         let act = MockActivation::new(200, (321.0, 654.0));
         let reg = LeaseRegistry::new();
         let idle_guard = UserIdleGuard::with_source(FakeIdleSource(6.0), 3.0);
@@ -3107,11 +3170,7 @@ mod tests {
             assert_eq!(lease.prev_pid(), 200);
         }
         assert_eq!(reg.active_count(), 0);
-        assert!(
-            act.log().contains(&ActLog::RestoreCursor((321.0, 654.0))),
-            "cursor must be restored on foreground release even when prev_pid == target_pid: {:?}",
-            act.log()
-        );
+        assert!(!act.log().contains(&ActLog::RestoreCursor((321.0, 654.0))));
         assert!(!act.log().contains(&ActLog::Activate(200)));
         assert!(!act.log().contains(&ActLog::RestoreFront(200)));
     }
@@ -3209,10 +3268,10 @@ mod tests {
             lease.set_keep_front(true);
             assert_eq!(act.frontmost_pid(), 200);
         }
-        // Frontmost app must STAY on 200 (not restored to 100), cursor restored, slot released.
+        // Frontmost app stays on 200, no cursor warp, slot released.
         assert_eq!(act.frontmost_pid(), 200);
         assert!(!act.log().contains(&ActLog::RestoreFront(100)));
-        assert!(act.log().contains(&ActLog::RestoreCursor((44.0, 55.0))));
+        assert!(!act.log().contains(&ActLog::RestoreCursor((44.0, 55.0))));
         assert!(act.log().contains(&ActLog::FrontHeld(false)));
         assert_eq!(reg.active_count(), 0);
 
@@ -3258,7 +3317,7 @@ mod tests {
         assert!(matches!(err, BgInputError::UserActive { .. }));
         assert_eq!(act.frontmost_pid(), 100);
 
-        // Front mode acquires ActivationLease immediately and still restores frontmost app & cursor on drop.
+        // Front mode acquires ActivationLease immediately and releases without Host focus/cursor restore.
         let front_guard = UserIdleGuard::with_source(
             FakeIdleSource(0.1),
             idle_guard_threshold_for_mode(UseMode::Front, false, false, 3.0),
@@ -3268,8 +3327,8 @@ mod tests {
             assert_eq!(lease.mode(), LeaseMode::Foreground);
             assert_eq!(act.frontmost_pid(), 200);
         }
-        assert_eq!(act.frontmost_pid(), 100);
-        assert!(act.log().contains(&ActLog::RestoreCursor((12.0, 34.0))));
+        assert_eq!(act.frontmost_pid(), 200);
+        assert!(!act.log().contains(&ActLog::RestoreCursor((12.0, 34.0))));
         assert_eq!(reg.active_count(), 0);
     }
 
@@ -3490,31 +3549,30 @@ mod tests {
         .unwrap();
         assert_eq!(out, SmartPointerOutcome::SignedBackground { value: "signed-ok", report: rep.clone() });
 
-        // 3. SignedBgPost delivery ok, but verification missed + user ACTIVE -> refuses UserActive!
+        // 3. SignedBgPost delivery ok without AX delta -> still returns SignedBackground (never silently escalates!).
         let r3 = rep.clone();
-        let err = dispatch_smart_pointer(
+        let out = dispatch_smart_pointer(
             PointerRoute::SignedBgPost,
             &active_guard,
             || Ok("ghost"),
-            move || Ok(("ignored", r3)),
+            move || Ok(("delivered", r3)),
             |_, _| false,
-            || panic!("must NOT steal focus from active user on verification miss"),
+            || panic!("must NOT escalate to foreground on absent AX delta"),
         )
-        .unwrap_err();
-        assert!(matches!(err, BgInputError::UserActive { .. }));
+        .unwrap();
+        assert!(matches!(out, SmartPointerOutcome::SignedBackground { value: "delivered", .. }));
 
-        // 4. SignedBgPost delivery ok, verification missed + user IDLE -> clean foreground fallback!
-        let r4 = rep.clone();
-        let out = dispatch_smart_pointer(
+        // 4. SignedBgPost delivery failure + user IDLE -> returns RequiresForeground (zero silent fallback!).
+        let err = dispatch_smart_pointer::<&str, _, _, _, _, _>(
             PointerRoute::SignedBgPost,
             &idle_guard,
             || Ok("ghost"),
-            move || Ok(("ignored", r4)),
+            || Err(BgInputError::DeliveryFailed("signing unavailable".into())),
             |_, _| false,
-            || Ok("fg-recovered"),
+            || panic!("must NOT silently fall back to foreground"),
         )
-        .unwrap();
-        assert!(matches!(out, SmartPointerOutcome::Foreground { value: "fg-recovered", .. }));
+        .unwrap_err();
+        assert!(matches!(err, BgInputError::RequiresForeground { .. }));
 
         // 5. Terminal error (Stopped) during SignedBgPost propagates immediately (NO fallback even when idle).
         let err = dispatch_smart_pointer::<&str, _, _, _, _, _>(
@@ -3528,10 +3586,11 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, BgInputError::Stopped(_)));
 
-        // 6. ForegroundLease runs fg_op when idle, refuses when active.
+        // 6. ForegroundLease runs fg_op when bypassed (explicit foreground), returns RequiresForeground when non-bypassed idle, refuses when active.
+        let bypassed_guard = UserIdleGuard::with_source(FakeIdleSource(0.0), 0.0);
         let out = dispatch_smart_pointer(
             PointerRoute::ForegroundLease,
-            &idle_guard,
+            &bypassed_guard,
             || panic!("ghost must not run"),
             || panic!("signed_bg must not run"),
             |_, _| true,
@@ -3539,6 +3598,17 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(out, SmartPointerOutcome::Foreground { value: "fg-direct", .. }));
+
+        let err = dispatch_smart_pointer::<&str, _, _, _, _, _>(
+            PointerRoute::ForegroundLease,
+            &idle_guard,
+            || panic!("ghost must not run"),
+            || panic!("signed_bg must not run"),
+            |_, _| true,
+            || panic!("fg must not run without explicit bypass"),
+        )
+        .unwrap_err();
+        assert!(matches!(err, BgInputError::RequiresForeground { .. }));
 
         let err = dispatch_smart_pointer::<&str, _, _, _, _, _>(
             PointerRoute::ForegroundLease,

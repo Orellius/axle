@@ -240,17 +240,97 @@ pub fn decide_pointer_route(ctx: PointerRouteContext) -> PointerRoute {
 ///   (`verification_missed == true`), also triggers idle-gated foreground fallback so hardened
 ///   views that silently ignore background events still work when the user is idle without ever
 ///   stealing focus from an active user.
+/// Reason string logged when a background pointer event produced no immediate AX delta.
+/// Note: lack of AX delta does NOT prove delivery failure and never triggers silent foreground fallback.
 pub const POINTER_VERIFICATION_MISSED_REASON: &str =
     "signed background pointer produced no observable UI/pixel effect";
 
-pub fn decide_pointer_fallback(delivery_error: Option<&str>, verification_missed: bool, idle: IdleDecision) -> FallbackDecision {
+/// Phase 2 pointer fallback decision:
+/// - `delivery_error == None` -> `FallbackDecision::BackgroundSucceeded` (even if no immediate AX
+///   delta was observed; lack of AX delta does not prove failure and must never silently escalate).
+/// - `delivery_error == Some(err)` -> `FallbackDecision::RequiresForeground` (explicit refusal,
+///   zero silent foreground fallback).
+pub fn decide_pointer_fallback(delivery_error: Option<&str>, _verification_missed: bool, _idle: IdleDecision) -> FallbackDecision {
     if let Some(err) = delivery_error {
-        return decide_fallback(Some(err), idle);
-    }
-    if verification_missed {
-        return decide_fallback(Some(POINTER_VERIFICATION_MISSED_REASON), idle);
+        return FallbackDecision::RequiresForeground { reason: err.to_string() };
     }
     FallbackDecision::BackgroundSucceeded
+}
+
+/// Snapshot of physical hardware HID modifier keys and mouse buttons held by the user.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhysicalInputState {
+    pub shift: bool,
+    pub control: bool,
+    pub option: bool,
+    pub command: bool,
+    pub left_button: bool,
+    pub right_button: bool,
+    pub other_button: bool,
+}
+
+impl PhysicalInputState {
+    pub const fn has_conflict(self) -> bool {
+        self.shift
+            || self.control
+            || self.option
+            || self.command
+            || self.left_button
+            || self.right_button
+            || self.other_button
+    }
+}
+
+/// Structured conflict returned when the user is physically holding a modifier key or mouse
+/// button before a modifier-sensitive background action. Axle NEVER posts a global key-up to
+/// clear the user's physical modifier.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhysicalModifierConflict {
+    pub modifiers: Vec<String>,
+    pub buttons: Vec<String>,
+}
+
+impl std::fmt::Display for PhysicalModifierConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "physical_modifier_conflict: user is holding physical input (modifiers={:?}, buttons={:?}); refusing without synthetic key-up",
+            self.modifiers, self.buttons
+        )
+    }
+}
+
+impl std::error::Error for PhysicalModifierConflict {}
+
+/// Check whether physical hardware HID modifiers or buttons conflict with a background action.
+pub fn check_physical_modifier_conflict(state: PhysicalInputState) -> Result<(), PhysicalModifierConflict> {
+    if !state.has_conflict() {
+        return Ok(());
+    }
+    let mut modifiers = Vec::new();
+    if state.shift {
+        modifiers.push("shift".to_string());
+    }
+    if state.control {
+        modifiers.push("ctrl".to_string());
+    }
+    if state.option {
+        modifiers.push("opt".to_string());
+    }
+    if state.command {
+        modifiers.push("cmd".to_string());
+    }
+    let mut buttons = Vec::new();
+    if state.left_button {
+        buttons.push("left".to_string());
+    }
+    if state.right_button {
+        buttons.push("right".to_string());
+    }
+    if state.other_button {
+        buttons.push("other".to_string());
+    }
+    Err(PhysicalModifierConflict { modifiers, buttons })
 }
 
 /// Reason a foreground fallback was withheld from an [`InputPlan`].
@@ -268,33 +348,41 @@ pub struct InputPlan {
     pub foreground_blocked: Option<FallbackBlock>,
 }
 
-/// Decision for auto-fallback after a background delivery attempt finishes or cannot run.
+/// Decision for fallback after a background delivery attempt finishes or cannot run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum FallbackDecision {
     /// Background delivery succeeded; no foreground activation needed.
     BackgroundSucceeded,
-    /// Background delivery failed/unavailable and user is idle: fall back to foreground under
-    /// `ActivationLease`.
-    FallbackToForeground { reason: String },
+    /// Background delivery failed or is unavailable; caller must explicitly opt into
+    /// `ForegroundExplicit` (zero silent foreground fallback).
+    RequiresForeground { reason: String },
     /// Background delivery failed/unavailable and user is active: refuse instead of stealing
     /// focus.
     RefuseUserActive { reason: String, idle_secs: f64, threshold_secs: f64 },
 }
 
-/// Decision when background delivery has already failed or was bypassed and the caller must
-/// either fall back to foreground or refuse because the user is active.
+/// Decision when background delivery has already failed or was bypassed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ForegroundFallbackDecision {
-    FallbackToForeground { reason: String },
+    /// Explicit foreground policy is required (no silent fallback from Background).
+    RequiresForeground { reason: String },
+    /// Foreground was explicitly authorized (`IdleDecision::Bypassed` / `ForegroundExplicit`).
+    AllowExplicitForeground { reason: String },
     RefuseUserActive { reason: String, idle_secs: f64, threshold_secs: f64 },
 }
 
-/// Pure idle-gated foreground fallback decision for a known fallback reason.
+/// Phase 2 foreground decision:
+/// - `IdleDecision::Bypassed` (explicit `ForegroundExplicit` policy) -> `AllowExplicitForeground`
+/// - `IdleDecision::Idle` (Background mode, even if user is idle) -> `RequiresForeground` (NO silent fallback!)
+/// - `IdleDecision::UserActive` -> `RefuseUserActive`
 pub fn decide_foreground_fallback(reason: &str, idle: IdleDecision) -> ForegroundFallbackDecision {
     match idle {
-        IdleDecision::Idle { .. } | IdleDecision::Bypassed => {
-            ForegroundFallbackDecision::FallbackToForeground { reason: reason.to_string() }
+        IdleDecision::Bypassed => {
+            ForegroundFallbackDecision::AllowExplicitForeground { reason: reason.to_string() }
+        }
+        IdleDecision::Idle { .. } => {
+            ForegroundFallbackDecision::RequiresForeground { reason: reason.to_string() }
         }
         IdleDecision::UserActive { idle_secs, threshold_secs } => {
             ForegroundFallbackDecision::RefuseUserActive {
@@ -306,17 +394,18 @@ pub fn decide_foreground_fallback(reason: &str, idle: IdleDecision) -> Foregroun
     }
 }
 
-/// Pure fallback decision tree:
+/// Pure fallback decision tree (Phase 2: zero silent foreground fallback):
 /// - `bg_error == None` -> [`FallbackDecision::BackgroundSucceeded`]
-/// - `bg_error == Some(why)` and `idle.allows_foreground()` -> [`FallbackDecision::FallbackToForeground`]
 /// - `bg_error == Some(why)` and `IdleDecision::UserActive` -> [`FallbackDecision::RefuseUserActive`]
+/// - `bg_error == Some(why)` otherwise -> [`FallbackDecision::RequiresForeground`]
 pub fn decide_fallback(bg_error: Option<&str>, idle: IdleDecision) -> FallbackDecision {
     let Some(reason) = bg_error else {
         return FallbackDecision::BackgroundSucceeded;
     };
     match decide_foreground_fallback(reason, idle) {
-        ForegroundFallbackDecision::FallbackToForeground { reason } => {
-            FallbackDecision::FallbackToForeground { reason }
+        ForegroundFallbackDecision::AllowExplicitForeground { reason }
+        | ForegroundFallbackDecision::RequiresForeground { reason } => {
+            FallbackDecision::RequiresForeground { reason }
         }
         ForegroundFallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
             FallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs }
@@ -563,11 +652,11 @@ mod tests {
     fn decide_foreground_fallback_matrix() {
         assert_eq!(
             decide_foreground_fallback("bg failed", evaluate_idle(5.0, 3.0)),
-            ForegroundFallbackDecision::FallbackToForeground { reason: "bg failed".into() }
+            ForegroundFallbackDecision::RequiresForeground { reason: "bg failed".into() }
         );
         assert_eq!(
             decide_foreground_fallback("bg failed", IdleDecision::Bypassed),
-            ForegroundFallbackDecision::FallbackToForeground { reason: "bg failed".into() }
+            ForegroundFallbackDecision::AllowExplicitForeground { reason: "bg failed".into() }
         );
         assert_eq!(
             decide_foreground_fallback("bg failed", evaluate_idle(0.5, 3.0)),
@@ -599,11 +688,11 @@ mod tests {
         assert_eq!(decide_fallback(None, evaluate_idle(0.0, 3.0)), FallbackDecision::BackgroundSucceeded);
         assert_eq!(
             decide_fallback(Some("symbols missing"), evaluate_idle(6.0, 3.0)),
-            FallbackDecision::FallbackToForeground { reason: "symbols missing".into() }
+            FallbackDecision::RequiresForeground { reason: "symbols missing".into() }
         );
         assert_eq!(
             decide_fallback(Some("symbols missing"), IdleDecision::Bypassed),
-            FallbackDecision::FallbackToForeground { reason: "symbols missing".into() }
+            FallbackDecision::RequiresForeground { reason: "symbols missing".into() }
         );
         assert_eq!(
             decide_fallback(Some("symbols missing"), evaluate_idle(1.2, 3.0)),
@@ -695,31 +784,38 @@ mod tests {
     }
 
     #[test]
-    fn decide_pointer_fallback_handles_errors_and_verification_misses() {
+    fn decide_pointer_fallback_refuses_silent_escalation_and_ignores_ax_delta_absence() {
         let idle = evaluate_idle(6.0, 3.0);
         let active = evaluate_idle(0.3, 3.0);
 
         // Delivered & verified -> no fallback.
         assert_eq!(decide_pointer_fallback(None, false, active), FallbackDecision::BackgroundSucceeded);
-        // Delivery error + idle -> Foreground fallback.
+        // Delivery error -> explicit RequiresForeground (never silent Foreground fallback).
         assert_eq!(
             decide_pointer_fallback(Some("signing null"), false, idle),
-            FallbackDecision::FallbackToForeground { reason: "signing null".into() }
+            FallbackDecision::RequiresForeground { reason: "signing null".into() }
         );
-        // Delivery error + active -> RefuseUserActive (never steals focus).
         assert_eq!(
             decide_pointer_fallback(Some("signing null"), false, active),
-            FallbackDecision::RefuseUserActive { reason: "signing null".into(), idle_secs: 0.3, threshold_secs: 3.0 }
+            FallbackDecision::RequiresForeground { reason: "signing null".into() }
         );
-        // Verification missed (silent drop by hardened view) + idle -> Foreground fallback.
-        assert!(matches!(
-            decide_pointer_fallback(None, true, idle),
-            FallbackDecision::FallbackToForeground { ref reason } if reason.contains("no observable UI/pixel effect")
-        ));
-        // Verification missed + active -> RefuseUserActive.
-        assert!(matches!(
-            decide_pointer_fallback(None, true, active),
-            FallbackDecision::RefuseUserActive { idle_secs, .. } if (idle_secs - 0.3).abs() < 1e-6
-        ));
+        // Lack of AX delta does NOT prove failure and MUST NOT trigger foreground fallback.
+        assert_eq!(decide_pointer_fallback(None, true, idle), FallbackDecision::BackgroundSucceeded);
+        assert_eq!(decide_pointer_fallback(None, true, active), FallbackDecision::BackgroundSucceeded);
+    }
+
+    #[test]
+    fn physical_modifier_conflict_detects_held_keys_and_buttons() {
+        assert!(check_physical_modifier_conflict(PhysicalInputState::default()).is_ok());
+
+        let shift_held = PhysicalInputState { shift: true, ..Default::default() };
+        let err = check_physical_modifier_conflict(shift_held).unwrap_err();
+        assert_eq!(err.modifiers, vec!["shift"]);
+        assert!(err.buttons.is_empty());
+
+        let combo = PhysicalInputState { command: true, left_button: true, ..Default::default() };
+        let err = check_physical_modifier_conflict(combo).unwrap_err();
+        assert_eq!(err.modifiers, vec!["cmd"]);
+        assert_eq!(err.buttons, vec!["left"]);
     }
 }

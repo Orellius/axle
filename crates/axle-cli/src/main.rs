@@ -243,6 +243,7 @@ fn cmd_press(args: &[String]) -> Result<(), String> {
         settle: Default::default(),
         snapshot_after: true,
         prompt_timeout_ms: None,
+        execution_policy: None,
     };
     let r: ActResult = c.call(method::ACT, &p).map_err(err)?;
     let s = &r.results[0];
@@ -287,7 +288,7 @@ fn cmd_act(args: &[String]) -> Result<(), String> {
     };
     let steps: Vec<Step> = serde_json::from_str(&read_arg(steps)?).map_err(|e| format!("steps: {e}"))?;
     let window = WindowSel { id: fl.num("--window-id")?.map(|n| n as u32), ..Default::default() };
-    let r: ActResult = client()?.call(method::ACT, &ActParams { target: target.clone(), window, steps, settle: Default::default(), snapshot_after: false, prompt_timeout_ms: fl.num("--prompt-timeout-ms")?.map(|n| n as u64) }).map_err(err)?;
+    let r: ActResult = client()?.call(method::ACT, &ActParams { target: target.clone(), window, steps, settle: Default::default(), snapshot_after: false, prompt_timeout_ms: fl.num("--prompt-timeout-ms")?.map(|n| n as u64), execution_policy: None }).map_err(err)?;
     println!("{}", serde_json::to_string_pretty(&r).unwrap());
     if r.stopped_at.is_some() {
         return Err("a step failed".into());

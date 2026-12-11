@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use axle_core::{Fingerprint, Node, Rect, ResolveError, Resolved};
+pub use axle_core::execution::{BackgroundBackend, ExecutionPolicy, ExecutionState, NativeEffect};
+pub use axle_core::integrity::{BatchIntegrity, BatchOutcome, InterruptedStep, StepEffect, StepPhase};
 pub use axle_core::verify::{NextCall, StepVerification, VerificationStatus};
 pub use axle_core::watch::{ActiveWatcherSummary, WatchKind};
 
@@ -21,7 +23,7 @@ pub const PROTOCOL_VERSION: u32 = 4;
 
 pub mod paths {
     //! Fixed locations. The bundle id and app path are frozen: TCC grants stick to them.
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     pub const BUNDLE_ID: &str = "com.orellius.axle.agent";
     pub const LAUNCH_AGENT_LABEL: &str = "com.orellius.axle.agent";
@@ -56,6 +58,18 @@ pub mod paths {
     pub fn socket() -> PathBuf {
         std::env::var_os("AXLE_SOCKET").map(PathBuf::from).unwrap_or_else(|| support_dir().join("axle.sock"))
     }
+    /// Session capability file paired with a socket path (`$AXLE_SESSION_CAP`, else sibling
+    /// `session.cap` in the same 0700 directory as the socket).
+    pub fn session_cap_for_socket(socket_path: &Path) -> PathBuf {
+        if let Some(p) = std::env::var_os("AXLE_SESSION_CAP") {
+            return PathBuf::from(p);
+        }
+        socket_path.parent().map(|d| d.join("session.cap")).unwrap_or_else(|| support_dir().join("session.cap"))
+    }
+    /// Default session capability path for the active socket.
+    pub fn session_cap() -> PathBuf {
+        session_cap_for_socket(&socket())
+    }
     /// User UI/mode preferences: `~/Library/Application Support/axle/prefs.json`, or `$AXLE_PREFS`.
     /// Strictly separate from `policy.json` (which only `prompt.rs` may write).
     pub fn prefs() -> PathBuf {
@@ -79,6 +93,10 @@ pub struct Request {
     pub method: String,
     #[serde(default)]
     pub params: Value,
+    /// Per-agent-session capability proving the caller holds read access to the
+    /// agent's owner-only capability file (defense-in-depth alongside `LOCAL_PEERTOKEN`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_cap: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -126,6 +144,8 @@ pub mod codes {
     pub const CAPTURE: i32 = 11;
     /// The user pressed Esc (kill switch); the batch stopped.
     pub const STOPPED: i32 = 12;
+    /// Peer code-signature or session capability verification failed.
+    pub const UNAUTHORIZED: i32 = 13;
 }
 
 impl Response {
@@ -591,6 +611,10 @@ pub struct ActParams {
     /// shorten the prompt's wait (0 = refuse without asking), never lengthen it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_timeout_ms: Option<u64>,
+    /// Optional execution policy requested by the caller. May only keep or narrow the host's
+    /// effective policy — never escalate `StrictBackground` to `ForegroundExplicit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_policy: Option<ExecutionPolicy>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -637,6 +661,23 @@ pub struct ActResult {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub new_windows: Vec<WindowInfo>,
     pub total_ms: u64,
+    /// Structured environment integrity during the batch (separate from step outcome).
+    #[serde(default)]
+    pub integrity: BatchIntegrity,
+    /// Structured execution outcome of the batch.
+    #[serde(default)]
+    pub outcome: BatchOutcome,
+    /// Details of the step interrupted by taint, monitor fault, or stop (if any).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted_step: Option<InterruptedStep>,
+    /// True iff `integrity == BatchIntegrity::Clean` (no user-input taint, monitor fault,
+    /// or external focus/display conflict).
+    #[serde(default = "default_test_valid")]
+    pub test_valid: bool,
+}
+
+const fn default_test_valid() -> bool {
+    true
 }
 
 /// What changed on screen in the target window, outside its animated areas.
@@ -851,6 +892,7 @@ pub struct Client {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     next_id: u64,
+    session_cap: Option<String>,
 }
 
 impl Client {
@@ -859,7 +901,12 @@ impl Client {
         s.set_read_timeout(Some(timeout)).map_err(ClientError::Io)?;
         s.set_write_timeout(Some(timeout)).map_err(ClientError::Io)?;
         let writer = s.try_clone().map_err(ClientError::Io)?;
-        Ok(Client { reader: BufReader::new(s), writer, next_id: 1 })
+        let cap_path = paths::session_cap_for_socket(path);
+        let session_cap = std::fs::read_to_string(&cap_path)
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        Ok(Client { reader: BufReader::new(s), writer, next_id: 1, session_cap })
     }
 
     /// The agent closed its end (it restarted): a non-blocking peek reads end-of-file. Nothing
@@ -888,7 +935,7 @@ impl Client {
         let id = self.next_id;
         self.next_id += 1;
         let params = serde_json::to_value(params).map_err(|e| ClientError::Protocol(e.to_string()))?;
-        let req = Request { jsonrpc: "2.0".into(), id, method: method.into(), params };
+        let req = Request { jsonrpc: "2.0".into(), id, method: method.into(), params, session_cap: self.session_cap.clone() };
         if self.peer_closed() {
             return Err(ClientError::NotSent(std::io::Error::from(std::io::ErrorKind::ConnectionReset)));
         }
@@ -917,7 +964,7 @@ mod tests {
     #[test]
     fn request_roundtrip() {
         let p = TreeParams { target: "fixture-app".into(), window: WindowSel::default(), max_nodes: None, max_depth: Some(3), settle: None };
-        let req = Request { jsonrpc: "2.0".into(), id: 7, method: method::TREE.into(), params: serde_json::to_value(&p).unwrap() };
+        let req = Request { jsonrpc: "2.0".into(), id: 7, method: method::TREE.into(), params: serde_json::to_value(&p).unwrap(), session_cap: None };
         let s = serde_json::to_string(&req).unwrap();
         assert!(!s.contains('\n'));
         let back: Request = serde_json::from_str(&s).unwrap();

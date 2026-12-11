@@ -51,6 +51,10 @@ codesign --force -s "$IDENTITY" "$APP" 2>/dev/null
 codesign --verify --strict "$APP"
 codesign -d -r- "$APP" 2>&1 | sed -n 's/^#* *designated => /requirement: /p'
 echo "built: $APP"
+# Sign axle-mcp and axle with the same local signing identity so axle-agent's
+# LOCAL_PEERTOKEN + SecCodeCopyGuestWithAttributes peer verification accepts them.
+codesign --force -i "com.orellius.axle.mcp" -s "$IDENTITY" "$root/target/release/axle-mcp" 2>/dev/null
+codesign --force -i "com.orellius.axle.cli" -s "$IDENTITY" "$root/target/release/axle" 2>/dev/null
 # The MCP server and the CLI, where the plugin's launcher (plugin/bin/axle-mcp) finds them.
 # Replaced, not overwritten: a running axle-mcp keeps its old inode.
 BIN="$HOME/Library/Application Support/axle/bin"

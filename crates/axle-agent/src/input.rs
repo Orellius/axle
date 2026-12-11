@@ -27,16 +27,62 @@ use crate::logf;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
-    fn CGWarpMouseCursorPosition(p: CgPoint) -> i32;
-    fn CGAssociateMouseAndMouseCursorPosition(connected: bool) -> i32;
     fn CGEventPostToPid(pid: i32, e: *mut std::ffi::c_void);
+    fn CGEventSourceFlagsState(state_id: i32) -> u64;
+    fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+    fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+}
+
+/// Hardware HID state ID (`kCGEventSourceStateHIDSystemState = 1`): reflects physical user
+/// hardware keys/buttons, unaffected by Axle's `CGEventSourceStateID::Private` synthetic posts.
+const K_CG_EVENT_SOURCE_STATE_HID: i32 = 1;
+
+/// Query physical hardware HID modifier keys and mouse buttons held by the user.
+///
+/// Used before modifier-sensitive background actions to detect conflicts and return
+/// `physical_modifier_conflict` without ever posting a global key-up to release user input.
+pub fn physical_input_state() -> axle_core::input::PhysicalInputState {
+    unsafe {
+        let flags = CGEventSourceFlagsState(K_CG_EVENT_SOURCE_STATE_HID);
+        let shift = (flags & FLAG_SHIFT) != 0
+            || CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID, 56)
+            || CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID, 60);
+        let control = (flags & FLAG_CTRL) != 0
+            || CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID, 59)
+            || CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID, 62);
+        let option = (flags & FLAG_OPT) != 0
+            || CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID, 58)
+            || CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID, 61);
+        let command = (flags & FLAG_CMD) != 0
+            || CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID, 55)
+            || CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID, 54);
+        let left_button = CGEventSourceButtonState(K_CG_EVENT_SOURCE_STATE_HID, 0);
+        let right_button = CGEventSourceButtonState(K_CG_EVENT_SOURCE_STATE_HID, 1);
+        let other_button = CGEventSourceButtonState(K_CG_EVENT_SOURCE_STATE_HID, 2);
+        axle_core::input::PhysicalInputState {
+            shift,
+            control,
+            option,
+            command,
+            left_button,
+            right_button,
+            other_button,
+        }
+    }
 }
 
 fn post_pid(e: &CGEvent, pid: i32) {
     use foreign_types::ForeignType;
     crate::stop::tag_axle_event(e);
     let ptr = e.as_ptr() as *mut std::ffi::c_void;
-    if SkyLightSymbols::load().post_to_pid(pid, ptr).is_err() {
+    let policy = crate::prefs::execution_policy();
+    let exp = crate::prefs::experimental_skylight_enabled();
+    let backend = if axle_core::execution::BackgroundBackend::ExperimentalSkyLight.is_allowed(policy, exp) {
+        axle_core::execution::BackgroundBackend::ExperimentalSkyLight
+    } else {
+        axle_core::execution::BackgroundBackend::PublicPidEvents
+    };
+    if SkyLightSymbols::load().post_to_pid_with_backend(pid, ptr, backend).is_err() {
         unsafe { CGEventPostToPid(pid, ptr) }
     }
 }
@@ -316,17 +362,12 @@ pub fn cursor_pos() -> (f64, f64) {
     (p.x, p.y)
 }
 
-/// Restore the physical mouse cursor and re-associate cursor movement.
-pub fn restore_cursor(pos: (f64, f64)) {
-    crate::stop::record_axle_event_post();
-    unsafe {
-        CGWarpMouseCursorPosition(CgPoint::new(pos.0, pos.1));
-        CGAssociateMouseAndMouseCursorPosition(true);
-    }
-    crate::stop::record_axle_event_post();
-}
+/// Phase 2 Host invariant: Axle never warps or disassociates the physical cursor on the Host.
+#[allow(dead_code)]
+pub fn restore_cursor(_pos: (f64, f64)) {}
 
 /// Restore a previously frontmost app (`AXFrontmost`, then `NSRunningApplication`).
+#[allow(dead_code)]
 pub fn restore_frontmost(pid: i32) -> bool {
     if pid <= 0 {
         return false;

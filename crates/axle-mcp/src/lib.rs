@@ -952,7 +952,13 @@ impl Server {
         let observe = s_arg(a, "observe").unwrap_or("diff");
         let bound = uses_index || !cap_ids.is_empty();
         let sel_id = sel.id.unwrap_or(0);
-        let p = ActParams { target: app.clone(), window: sel, steps, settle: Settle::default(), snapshot_after: matches!(observe, "diff" | "tree"), prompt_timeout_ms: u_arg(a, "prompt_timeout_ms") };
+        let execution_policy = match s_arg(a, "execution_policy") {
+            Some(s) => Some(axle_core::execution::ExecutionPolicy::parse(s).ok_or_else(|| {
+                Fail(format!("unknown execution_policy {s:?}: expected strict_background, background, or foreground_explicit"))
+            })?),
+            None => None,
+        };
+        let p = ActParams { target: app.clone(), window: sel, steps, settle: Settle::default(), snapshot_after: matches!(observe, "diff" | "tree"), prompt_timeout_ms: u_arg(a, "prompt_timeout_ms"), execution_policy };
         let r: ActResult = match self.call::<_, ActResult>(method::ACT, &p) {
             // The window last seen is gone and nothing in the batch depends on it: the agent
             // refused before running any step, so retrying on the focused window is safe.
@@ -984,6 +990,26 @@ impl Server {
             }
         }
         let _ = writeln!(out, "settled in {} ms ({} events{}) · total {} ms", r.settle.waited_ms, r.settle.events, if r.settle.capped { ", still busy at the cap" } else { "" }, r.total_ms);
+        if !r.test_valid || r.interrupted_step.is_some() {
+            let _ = writeln!(
+                out,
+                "integrity={} outcome={} test_valid={}",
+                r.integrity.as_str(),
+                r.outcome.as_str(),
+                r.test_valid
+            );
+            if let Some(int) = &r.interrupted_step {
+                let _ = writeln!(
+                    out,
+                    "interrupted step {} ({}) phase={:?} effect={:?} retry_safe={}",
+                    int.index + 1,
+                    int.op,
+                    int.phase,
+                    int.effect,
+                    int.retry_safe
+                );
+            }
+        }
         if let Some(px) = &r.pixels {
             out.push_str(&pixels_line(px));
         }
@@ -1131,7 +1157,14 @@ impl Server {
         let _: ScriptResult = self
             .call(method::SCRIPT, &ScriptParams { op: "begin".into(), app: Some(app.clone()), lease_ms })
             .map_err(|Fail(m)| Fail(format!("could not arm the kill switch: {m} (an older agent? tools/build-app.sh --restart)")))?;
-        let host = Rc::new(RefCell::new(RunHost { server: std::mem::take(self), app: app.clone(), sel: sel.clone(), last_key: None, shown: HashMap::new(), lease_ms, lost: None }));
+        let run_policy = match s_arg(a, "execution_policy") {
+            Some(s) => Some(axle_core::execution::ExecutionPolicy::parse(s).ok_or_else(|| {
+                Fail(format!("unknown execution_policy {s:?}: expected strict_background, background, or foreground_explicit"))
+            })?),
+            None => None,
+        };
+        let policy_lock = run_policy.map(axle_core::execution::ExecutionPolicyLock::new);
+        let host = Rc::new(RefCell::new(RunHost { server: std::mem::take(self), app: app.clone(), sel: sel.clone(), last_key: None, shown: HashMap::new(), lease_ms, lost: None, policy_lock }));
         let o = script::run(host.clone(), &code, &args, caps);
         let (last_key, lost) = {
             let mut h = host.borrow_mut();
@@ -1446,6 +1479,9 @@ struct RunHost {
     lease_ms: u64,
     /// Why the kill switch was lost, if it was (the script was aborted for it).
     lost: Option<String>,
+    /// Immutable execution policy locked when the script started; child `app.act()` calls may
+    /// never escalate above this lock.
+    policy_lock: Option<axle_core::execution::ExecutionPolicyLock>,
 }
 
 fn has_target_key(steps: &[Value], k: &str) -> bool {
@@ -1504,8 +1540,28 @@ impl RunHost {
                 s
             })
             .collect();
+        // Reject any mid-script policy escalation attempt inside step objects.
+        for (i, s) in raw.iter().enumerate() {
+            if let Some(req_pol) = s_arg(s, "execution_policy") {
+                let parsed = axle_core::execution::ExecutionPolicy::parse(req_pol).ok_or_else(|| {
+                    Fail(format!("step {}: unknown execution_policy {req_pol:?}", i + 1))
+                })?;
+                let effective_lock = self.policy_lock.unwrap_or_else(|| {
+                    axle_core::execution::ExecutionPolicyLock::new(axle_core::execution::ExecutionPolicy::StrictBackground)
+                });
+                effective_lock.derive_child(Some(parsed)).map_err(|e| Fail(e.to_string()))?;
+            }
+        }
         let steps = raw.iter().enumerate().map(|(i, s)| self.server.step(s, shown.as_ref()).map_err(|Fail(m)| Fail(format!("step {}: {m}", i + 1)))).collect::<R<Vec<_>>>()?;
-        let p = ActParams { target: self.app.clone(), window: sel, steps, settle, snapshot_after: false, prompt_timeout_ms: Some(left_ms) };
+        let p = ActParams {
+            target: self.app.clone(),
+            window: sel,
+            steps,
+            settle,
+            snapshot_after: false,
+            prompt_timeout_ms: Some(left_ms),
+            execution_policy: self.policy_lock.map(|l| l.policy()),
+        };
         let r: ActResult = self.server.call(method::ACT, &p)?;
         if r.results.iter().any(|s| s.error.as_ref().is_some_and(|e| e.code == axle_proto::codes::STOPPED)) {
             return Ok(script::HostReply::Stop);

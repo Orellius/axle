@@ -10,6 +10,8 @@
 
 use std::time::{Duration, Instant};
 
+use axle_core::execution::{check_native_effect, BackgroundBackend, ExecutionPolicy, ExecutionPolicyLock, ExecutionState, ExecutionStateMachine, NativeEffect};
+use axle_core::integrity::{BatchFence, BatchIntegrity, BatchOutcome, InterruptedStep, StepEffect, StepPhase};
 use axle_core::input::{plan_input, point_in_window, FallbackBlock, IdleDecision, InputPolicy, Intent, Method, PointerRoute};
 use axle_core::prefs::UseMode;
 use axle_core::query::{self, Spec};
@@ -51,6 +53,20 @@ fn user_active_fail(idle_secs: f64, threshold_secs: f64, reason: &str) -> Fail {
 fn bg_err_to_fail(e: BgInputError) -> Fail {
     match e {
         BgInputError::UserActive { idle_secs, threshold_secs, reason } => user_active_fail(idle_secs, threshold_secs, &reason),
+        BgInputError::RequiresForeground { reason } => fail_data(
+            codes::POLICY,
+            format!("requires_foreground: {reason}"),
+            json!({ "reason": "requires_foreground", "detail": reason }),
+        ),
+        BgInputError::PhysicalModifierConflict(c) => fail_data(
+            codes::POLICY,
+            c.to_string(),
+            json!({
+                "reason": "physical_modifier_conflict",
+                "modifiers": c.modifiers,
+                "buttons": c.buttons,
+            }),
+        ),
         BgInputError::Stopped(m) => stopped_fail(m),
         BgInputError::Refused(m) => fail(codes::POLICY, m),
         BgInputError::InvalidInput(m) => fail(codes::INVALID_PARAMS, m),
@@ -96,6 +112,12 @@ struct Ctx {
     obs: Option<Observer>,
     /// What a text target matched at this step (for the step's note).
     notes: std::cell::RefCell<Vec<String>>,
+    /// Immutable execution policy locked at batch entry; cannot be upgraded mid-batch.
+    policy_lock: ExecutionPolicyLock,
+    /// Explicit batch lifecycle state machine, decoupled from `ExecutionPolicy`.
+    exec_state: ExecutionStateMachine,
+    /// Explicit opt-in flag for `BackgroundBackend::ExperimentalSkyLight`.
+    experimental_skylight: bool,
 }
 
 impl Ctx {
@@ -149,6 +171,35 @@ impl Ctx {
         crate::prefs::use_mode()
     }
 
+    fn policy(&self) -> ExecutionPolicy {
+        self.policy_lock.policy()
+    }
+
+    fn allows_experimental_skylight(&self) -> bool {
+        BackgroundBackend::ExperimentalSkyLight.is_allowed(self.policy(), self.experimental_skylight)
+    }
+
+    fn require_effect(&self, effect: NativeEffect) -> R<()> {
+        check_native_effect(self.policy(), effect, self.experimental_skylight).map_err(|denied| {
+            fail_data(
+                codes::POLICY,
+                denied.to_string(),
+                json!({
+                    "reason": "native_effect_denied",
+                    "policy": self.policy().as_str(),
+                    "effect": effect.as_str(),
+                }),
+            )
+        })
+    }
+
+    /// Check hardware HID modifier keys and mouse buttons before modifier-sensitive background
+    /// actions. Returns `physical_modifier_conflict` without ever posting a global key-up.
+    fn check_physical_modifiers(&self) -> R<()> {
+        axle_core::input::check_physical_modifier_conflict(input::physical_input_state())
+            .map_err(|c| bg_err_to_fail(BgInputError::PhysicalModifierConflict(c)))
+    }
+
     fn idle_guard_for(&self, explicit_foreground: bool) -> bg_input::UserIdleGuard {
         if self.has_foreground() {
             bg_input::UserIdleGuard::bypassed()
@@ -160,8 +211,9 @@ impl Ctx {
     fn input_policy(&self, force_foreground: bool, explicit_foreground: bool, bg_mouse_eligible: bool) -> InputPolicy {
         let mode = self.use_mode();
         let idle = self.idle_guard_for(explicit_foreground).check();
-        let smart_pref = crate::prefs::smart_bg_pointer();
+        let smart_pref = self.allows_experimental_skylight() && crate::prefs::smart_bg_pointer();
         let bg_ok = bg_mouse_eligible
+            && smart_pref
             && bg_input::bg_pointer_active(smart_pref)
             && self.bg_target().is_some_and(|tgt| {
                 bg_input::decide_system_pointer_route(
@@ -176,6 +228,11 @@ impl Ctx {
     }
 
     fn foreground_with(&mut self, explicit: bool) -> R<&mut Foreground> {
+        self.require_effect(NativeEffect::ForegroundLease)?;
+        self.require_effect(NativeEffect::AppActivate)?;
+        self.exec_state
+            .transition(ExecutionState::ForegroundAcquiring)
+            .map_err(|e| fail(codes::POLICY, e.to_string()))?;
         let idle_guard = self.idle_guard_for(explicit);
         let win = self.win.clone();
         if !self.has_foreground() {
@@ -185,6 +242,7 @@ impl Ctx {
         } else {
             self.fg.as_mut().unwrap().enter_guarded(&win, &idle_guard).map_err(bg_err_to_fail)?;
         }
+        let _ = self.exec_state.transition(ExecutionState::ForegroundExecuting);
         Ok(self.fg.as_mut().unwrap())
     }
 
@@ -253,6 +311,7 @@ impl Ctx {
     }
 
     fn foreground_on_window_with(&mut self, explicit: bool) -> R<()> {
+        self.require_effect(NativeEffect::AxRaise)?;
         self.foreground_with(explicit)?;
         let id = ax::window_id(&self.win);
         let t = Instant::now();
@@ -537,11 +596,12 @@ fn verify_signed_pointer_effect(obs: Option<&Observer>, before_ax: u64, rep: &Bg
 #[allow(clippy::too_many_arguments)]
 fn dispatch_click(c: &mut Ctx, x: f64, y: f64, button: Button, count: u32, flags: u64, hold_ms: u64, front: bool) -> R<(&'static str, String)> {
     let (gx, gy) = c.global(x, y);
-    let smart_pref = crate::prefs::smart_bg_pointer();
+    let smart_pref = c.allows_experimental_skylight() && crate::prefs::smart_bg_pointer();
     let bg_tgt = c.bg_target_containing(x, y);
     let wid = bg_tgt.map_or(0, |t| t.window_id);
     let route = bg_input::decide_system_pointer_route(smart_pref, c.use_mode(), front || c.has_foreground(), hold_ms, wid);
     if route == PointerRoute::ForegroundLease {
+        c.require_effect(NativeEffect::HidEventPost)?;
         c.foreground_with(front)?.click(gx, gy, button, count, flags, hold_ms).map_err(|m| fail(codes::POLICY, m))?;
         return Ok(("foreground_click", String::new()));
     }
@@ -676,6 +736,10 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
                         last = format!("AXPress failed with AXError {err}");
                     }
                     Method::BgPost => {
+                        if !c.allows_experimental_skylight() {
+                            last = "experimental_skylight backend is disabled".into();
+                            continue;
+                        }
                         let (x, y) = center(&e)?;
                         let (gx, gy) = c.global(x, y);
                         if let Some(tgt) = c.bg_target_containing(x, y) {
@@ -802,7 +866,17 @@ fn drag(
             let (dest_info, dest_ae, dest_win) =
                 ax::pick(dest_app, &dest_sel).map_err(|f| Fail(crate::server::ax_fail(f, dest_app)))?;
             policy::check_observe(&dest_info).map_err(|m| fail(codes::POLICY, m))?;
-            let dest_ctx = Ctx { info: dest_info, ae: dest_ae, win: dest_win, fg: None, obs: None, notes: Default::default() };
+            let dest_ctx = Ctx {
+                info: dest_info,
+                ae: dest_ae,
+                win: dest_win,
+                fg: None,
+                obs: None,
+                notes: Default::default(),
+                policy_lock: c.policy_lock,
+                exec_state: ExecutionStateMachine::new(c.policy_lock),
+                experimental_skylight: c.experimental_skylight,
+            };
             let dest_w = dest_ctx.fresh()?;
             let dest_local = match target(&dest_ctx, &dest_w, t)? {
                 Tgt::Point(x, y) => (x, y),
@@ -827,7 +901,7 @@ fn drag(
     // Opt-in in-window Smart Background Pointer drags (`prefs.smart_bg_pointer` or `AXLE_BG_POINTER=1`)
     // preserve same-app occlusion checks; default drags and cross-window/cross-app drops use
     // idle-gated foreground + `check_drop`.
-    let smart_pref = crate::prefs::smart_bg_pointer();
+    let smart_pref = c.allows_experimental_skylight() && crate::prefs::smart_bg_pointer();
     let bg_tgt = if cross_window {
         None
     } else {
@@ -1072,6 +1146,7 @@ fn focus(c: &mut Ctx, t: &Target) -> R<Done> {
     let w = c.fresh()?;
     let e = element(c, &w, t)?;
     if e.node.role == "AXWindow" {
+        c.require_effect(NativeEffect::AxRaise)?;
         ax::set_bool(e.el.0, "AXMain", true);
         ax::perform(&e.el, "AXRaise", None);
         return Ok(with(done("ax_raise"), &e));
@@ -1193,11 +1268,12 @@ fn scroll(c: &mut Ctx, t: Option<&Target>, dir: Direction, pages: f64) -> R<Done
     let sign = if forward { -1 } else { 1 };
     let (dy, dx) = if vertical { (sign * px, 0) } else { (0, sign * px) };
     let (gx, gy) = c.global(x, y);
-    let smart_pref = crate::prefs::smart_bg_pointer();
+    let smart_pref = c.allows_experimental_skylight() && crate::prefs::smart_bg_pointer();
     let bg_tgt = c.bg_target_containing(x, y);
     let wid = bg_tgt.map_or(0, |t| t.window_id);
     let route = bg_input::decide_system_pointer_route(smart_pref, c.use_mode(), c.has_foreground(), 0, wid);
     let (method, extra) = if route == PointerRoute::ForegroundLease {
+        c.require_effect(NativeEffect::HidEventPost)?;
         c.foreground()?.wheel(gx, gy, dy, dx).map_err(|m| fail(codes::POLICY, m))?;
         ("foreground_wheel", String::new())
     } else {
@@ -1441,8 +1517,9 @@ fn key(c: &mut Ctx, chord: &str, repeat: u32, front: bool) -> R<Done> {
         return Ok(d);
     }
     c.make_main();
+    c.check_physical_modifiers()?;
     if let Some(tgt) = c.bg_target() {
-        if BgPostEngine::system().is_bg_keyboard_available() {
+        if c.allows_experimental_skylight() && BgPostEngine::system().is_bg_keyboard_available() {
             BgPostEngine::system().key_chord(tgt, chord, repeat).map_err(bg_err_to_fail)?;
         } else {
             input::chord_to_pid(c.pid(), chord, repeat).map_err(|e| fail(codes::INVALID_PARAMS, e))?;
@@ -1671,13 +1748,15 @@ fn type_text(c: &mut Ctx, text: &str, t: Option<&Target>) -> R<Done> {
         let n = c.fg.as_mut().unwrap().type_text(text).map_err(|m| fail(codes::POLICY, m))?;
         (n, "foreground_keys")
     } else if let Some(tgt) = c.bg_target() {
-        let n = if BgPostEngine::system().is_bg_keyboard_available() {
+        c.check_physical_modifiers()?;
+        let n = if c.allows_experimental_skylight() && BgPostEngine::system().is_bg_keyboard_available() {
             BgPostEngine::system().type_text(tgt, text).map_err(bg_err_to_fail)?
         } else {
             input::type_to_pid(c.pid(), text)
         };
         (n, "keys_to_pid")
     } else {
+        c.check_physical_modifiers()?;
         (input::type_to_pid(c.pid(), text), "keys_to_pid")
     };
     if crate::stop::stopped() {
@@ -1777,6 +1856,7 @@ fn paste(c: &mut Ctx, text: &str, t: Option<&Target>) -> R<Done> {
         }
     }
     // Read right before the clipboard path, so a change above cannot count as evidence.
+    c.require_effect(NativeEffect::PasteboardMutate)?;
     let before = focused_value(c);
     let edits0 = c.obs.as_ref().map_or(0, Observer::edits);
     let mut saved = clip::save();
@@ -1957,13 +2037,14 @@ const READ_CAP: usize = 4000;
 /// The app and this window in front for the rest of the batch; the user's front app comes back
 /// after it, unless `stay`.
 fn raise(c: &mut Ctx, stay: bool) -> R<Done> {
+    c.require_effect(NativeEffect::AxRaise)?;
     c.foreground_explicit()?;
     if let Some(fg) = c.fg.as_mut() {
         fg.keep_front |= stay;
     }
     ax::perform(&c.win, "AXRaise", None);
     let mut d = done("activate_raise");
-    d.note = if stay { "the app stays in front after the batch".into() } else { "in front until the batch ends; your front app comes back then (stay: true keeps it)".into() };
+    d.note = if stay { "the app stays in front after the batch".into() } else { "brought to front under ForegroundExplicit (no automatic host focus reactivation on release)".into() };
     Ok(d)
 }
 
@@ -2043,6 +2124,19 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     if !crate::shutdown::can_start_act_batch(crate::shutdown::is_shutting_down()) {
         return Err(RpcError { code: codes::STOPPED, message: "Axle is shutting down; nothing ran".into(), data: None });
     }
+    let host_lock = ExecutionPolicyLock::new(crate::prefs::execution_policy());
+    let policy_lock = host_lock.derive_child(p.execution_policy).map_err(|e| RpcError {
+        code: codes::POLICY,
+        message: e.to_string(),
+        data: Some(json!({
+            "reason": "policy_escalation",
+            "locked": e.locked.as_str(),
+            "requested": e.requested.as_str(),
+        })),
+    })?;
+    let mut exec_state = ExecutionStateMachine::new(policy_lock);
+    let _ = exec_state.transition(ExecutionState::Preflight);
+    let experimental_skylight = crate::prefs::experimental_skylight_enabled();
     crate::server::denied_first(&p.target)?;
     let (info, ae, win) = ax::pick(&p.target, &p.window).map_err(|f| crate::server::ax_fail(f, &p.target))?;
     policy::check_observe(&info).map_err(|m| RpcError { code: codes::POLICY, message: m, data: None })?;
@@ -2096,7 +2190,8 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     // Windows that existed before the batch: the snapshot follows focus only to a new one.
     let before: Vec<u32> = ax::children_of(ae.0, "AXWindows").iter().map(ax::window_id).collect();
     let obs = Observer::new(info.pid);
-    let mut c = Ctx { info, ae, win, fg: None, obs, notes: Default::default() };
+    let _ = exec_state.transition(ExecutionState::BackgroundExecuting);
+    let mut c = Ctx { info, ae, win, fg: None, obs, notes: Default::default(), policy_lock, exec_state, experimental_skylight };
     // Pixels: only for windows with custom-drawn regions (decision 0003 §5).
     // Reuse the initial walk as the pre-step AX baseline for verification.
     let needs_verify_walk = p.steps.iter().any(|s| !is_passive_step(s));
@@ -2119,6 +2214,10 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     let mut results = Vec::new();
     let mut probes: Vec<Option<StepProbe>> = Vec::with_capacity(p.steps.len());
     let mut stopped_at = None;
+    let mut interrupted_step: Option<InterruptedStep> = None;
+    let mut outcome = BatchOutcome::Completed;
+    let watch_fg = c.policy().allows_foreground();
+    let mut fence = BatchFence::new(stop::input_epochs(), watch_fg, watch_fg);
     let mut last_end = Instant::now();
     let n = p.steps.len();
     for (k, s) in p.steps.iter().enumerate() {
@@ -2136,17 +2235,71 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
         let wins0 = if !passive_verify && !paused_stopped { window_ids(&c.ae) } else { Vec::new() };
         let pops0 = if !passive_verify && !paused_stopped { popup_ids(&c) } else { Vec::new() };
 
+        // Unified dispatch_step fence: check monotonic epochs + kill switch before every native step.
         let t = Instant::now();
-        let r = if paused_stopped || stop::stopped() {
+        let pre_tripped = fence.evaluate(stop::input_epochs());
+        let r = if let Some(tripped) = pre_tripped {
+            interrupted_step = Some(InterruptedStep::before_dispatch(k, s.op()));
+            outcome = BatchOutcome::AbortedBeforeStep;
+            Err(fail_data(
+                codes::STOPPED,
+                format!("aborted before step {}: {} ({})", k + 1, tripped.as_str(), fence.integrity().as_str()),
+                json!({
+                    "reason": tripped.as_str(),
+                    "integrity": fence.integrity().as_str(),
+                    "phase": "preflight",
+                    "effect": "not_applied",
+                    "retry_safe": false,
+                }),
+            ))
+        } else if paused_stopped || stop::stopped() {
+            interrupted_step = Some(InterruptedStep::before_dispatch(k, s.op()));
+            outcome = BatchOutcome::AbortedBeforeStep;
             Err(stopped_fail(if paused_stopped { "stopped while paused".into() } else { "this step did not run".into() }))
         } else {
             policy::check_step(&c.info, s).map_err(|m| fail(codes::POLICY, m)).and_then(|_| run_step(&mut c, s))
         };
+        // Re-evaluate sticky fence after step execution to catch mid-step taint or monitor fault.
+        let post_tripped = if pre_tripped.is_none() { fence.evaluate(stop::input_epochs()) } else { None };
         // A stop during the step wins over whatever error it caused (a refused key, a half
         // drag): the caller sees STOPPED.
         let r = match r {
-            Err(Fail(e)) if stop::stopped() && e.code != codes::STOPPED => Err(stopped_fail(e.message)),
-            r => r,
+            Err(Fail(e)) if stop::stopped() && e.code != codes::STOPPED => {
+                if interrupted_step.is_none() {
+                    interrupted_step = Some(InterruptedStep::mid_step(k, s.op(), StepPhase::Dispatched, StepEffect::Unknown));
+                    outcome = BatchOutcome::AbortedMidStep;
+                }
+                Err(stopped_fail(e.message))
+            }
+            Ok(d) if post_tripped.is_some() => {
+                let tripped = post_tripped.unwrap();
+                interrupted_step = Some(InterruptedStep::mid_step(k, s.op(), StepPhase::Dispatched, StepEffect::Applied));
+                outcome = BatchOutcome::AbortedMidStep;
+                let _ = d;
+                Err(fail_data(
+                    codes::STOPPED,
+                    format!("aborted mid-step {}: {} ({})", k + 1, tripped.as_str(), fence.integrity().as_str()),
+                    json!({
+                        "reason": tripped.as_str(),
+                        "integrity": fence.integrity().as_str(),
+                        "phase": "dispatched",
+                        "effect": "applied",
+                        "retry_safe": false,
+                    }),
+                ))
+            }
+            Err(e) if post_tripped.is_some() => {
+                interrupted_step = Some(InterruptedStep::mid_step(k, s.op(), StepPhase::Dispatched, StepEffect::Unknown));
+                outcome = BatchOutcome::AbortedMidStep;
+                Err(e)
+            }
+            Err(e) => {
+                if outcome == BatchOutcome::Completed {
+                    outcome = BatchOutcome::Failed;
+                }
+                Err(e)
+            }
+            Ok(d) => Ok(d),
         };
         let ms = t.elapsed().as_millis() as u64;
         let ok = r.is_ok();
@@ -2245,7 +2398,28 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     });
     let popups = if ax::alive(c.win.0) { ax::popup_infos(&c.ae, c.info.pid, c.origin()) } else { vec![] };
     finalize_verifications(&c, &mut results, probes, prev_root.as_ref(), pre_drop_focus.as_ref(), snapshot.as_ref(), pixels.as_ref(), &settle, &new_windows, &popups);
-    Ok(ActResult { results, stopped_at, settle, snapshot, pixels, popups, new_windows, total_ms: total.elapsed().as_millis() as u64 })
+    let _ = fence.evaluate(stop::input_epochs());
+    let integrity: BatchIntegrity = fence.integrity();
+    let test_valid = integrity.is_clean();
+    let _ = c.exec_state.transition(if stopped_at.is_none() && test_valid {
+        ExecutionState::Completed
+    } else {
+        ExecutionState::Failed
+    });
+    Ok(ActResult {
+        results,
+        stopped_at,
+        settle,
+        snapshot,
+        pixels,
+        popups,
+        new_windows,
+        total_ms: total.elapsed().as_millis() as u64,
+        integrity,
+        outcome,
+        interrupted_step,
+        test_valid,
+    })
 }
 
 // ---------- post-step verification probes ----------
