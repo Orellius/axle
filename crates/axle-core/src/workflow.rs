@@ -252,40 +252,12 @@ pub fn sanitize_data(s: &str, max_chars: usize) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .replace('`', "'");
-    let broken = break_ui_data_tags(&collapsed);
+    let broken = crate::serialize::break_ui_data_tags(&collapsed);
     if broken.chars().count() <= max_chars {
-        broken
+        broken.into_owned()
     } else {
         broken.chars().take(max_chars).collect::<String>() + "…"
     }
-}
-
-fn break_ui_data_tags(s: &str) -> String {
-    // Case-insensitive break of `<ui-data` and `</ui-data` so hostile app titles cannot mimic tags.
-    let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'<' {
-            let rest = &s[i..];
-            if rest.len() >= 8 && rest.is_char_boundary(8) && rest[..8].eq_ignore_ascii_case("<ui-data")
-            {
-                out.push_str("<ui data");
-                i += 8;
-                continue;
-            }
-            if rest.len() >= 9 && rest.is_char_boundary(9) && rest[..9].eq_ignore_ascii_case("</ui-data")
-            {
-                out.push_str("</ui data");
-                i += 9;
-                continue;
-            }
-        }
-        let ch = s[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
 }
 
 fn clean_opt(s: &Option<String>, max_chars: usize) -> Option<String> {

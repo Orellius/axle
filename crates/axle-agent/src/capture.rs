@@ -19,18 +19,15 @@ use objc2::runtime::AnyObject;
 
 use crate::ax::{class, nsstr, CGPoint, CGRect, CGSize};
 
-pub type CGImageRef = *const c_void;
-
-#[link(name = "CoreGraphics", kind = "framework")]
-extern "C" {
-    fn CGImageGetWidth(i: CGImageRef) -> usize;
-    fn CGImageGetHeight(i: CGImageRef) -> usize;
-    fn CGImageGetBytesPerRow(i: CGImageRef) -> usize;
-    fn CGImageGetBitsPerPixel(i: CGImageRef) -> usize;
-    fn CGImageGetDataProvider(i: CGImageRef) -> *const c_void;
-    fn CGDataProviderCopyData(p: *const c_void) -> CFTypeRef;
-    fn CGImageRelease(i: CGImageRef);
-}
+pub use crate::ffi_cg::CGImageRef;
+use crate::ffi_cg::{
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpaceCreateDeviceRGB, CGColorSpaceRelease,
+    CGContextDrawImage, CGContextFillRect, CGContextRelease, CGContextSetInterpolationQuality,
+    CGContextSetRGBFillColor, CGContextSetRGBStrokeColor, CGContextStrokeRectWithWidth,
+    CGDataProviderCopyData, CGDataProviderCreateWithCFData, CGDataProviderRelease, CGImageCreate,
+    CGImageCreateWithImageInRect, CGImageGetBitsPerPixel, CGImageGetBytesPerRow, CGImageGetDataProvider,
+    CGImageGetHeight, CGImageGetWidth, CGImageRelease,
+};
 
 #[link(name = "ImageIO", kind = "framework")]
 extern "C" {
@@ -501,45 +498,6 @@ fn capture_one_shot_once(
             ms: t.elapsed().as_millis() as u64,
         })
     }
-}
-
-#[link(name = "CoreGraphics", kind = "framework")]
-extern "C" {
-    fn CGColorSpaceCreateDeviceRGB() -> *const c_void;
-    fn CGColorSpaceRelease(c: *const c_void);
-    fn CGDataProviderCreateWithCFData(data: CFTypeRef) -> *const c_void;
-    fn CGDataProviderRelease(p: *const c_void);
-    fn CGImageCreate(
-        w: usize,
-        h: usize,
-        bpc: usize,
-        bpp: usize,
-        bpr: usize,
-        cs: *const c_void,
-        info: u32,
-        provider: *const c_void,
-        decode: *const f64,
-        interpolate: bool,
-        intent: i32,
-    ) -> CGImageRef;
-    fn CGImageCreateWithImageInRect(i: CGImageRef, r: CGRect) -> CGImageRef;
-    fn CGBitmapContextCreate(
-        data: *mut c_void,
-        w: usize,
-        h: usize,
-        bpc: usize,
-        bpr: usize,
-        cs: *const c_void,
-        info: u32,
-    ) -> *mut c_void;
-    fn CGBitmapContextCreateImage(c: *mut c_void) -> CGImageRef;
-    fn CGContextRelease(c: *mut c_void);
-    fn CGContextSetInterpolationQuality(c: *mut c_void, q: i32);
-    fn CGContextDrawImage(c: *mut c_void, r: CGRect, i: CGImageRef);
-    fn CGContextSetRGBStrokeColor(c: *mut c_void, r: f64, g: f64, b: f64, a: f64);
-    fn CGContextSetRGBFillColor(c: *mut c_void, r: f64, g: f64, b: f64, a: f64);
-    fn CGContextStrokeRectWithWidth(c: *mut c_void, r: CGRect, w: f64);
-    fn CGContextFillRect(c: *mut c_void, r: CGRect);
 }
 
 /// Crop `crop_pt` (window points) from an in-RAM BGRA8 buffer (as captured by `SCStream`) and

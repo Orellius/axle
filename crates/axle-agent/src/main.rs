@@ -12,6 +12,7 @@ mod bg_input;
 mod capture;
 mod clip;
 mod drawn;
+mod ffi_cg;
 mod ghost_display;
 mod ghost_pip;
 mod incremental_ocr;

@@ -22,7 +22,7 @@ use objc2::{msg_send, sel};
 use crate::ax::class;
 use crate::logf;
 use crate::policy;
-use crate::ui::{ns, on_main, P, R, S};
+use crate::ui::{ns, on_main, CgPoint, CgRect, CgSize};
 
 static SHOWING: AtomicBool = AtomicBool::new(false);
 static ANSWER: Mutex<Option<Sender<isize>>> = Mutex::new(None);
@@ -170,7 +170,7 @@ fn target() -> *mut AnyObject {
 unsafe fn label(
     parent: *mut AnyObject,
     text: &str,
-    frame: R,
+    frame: CgRect,
     size: f64,
     bold: bool,
     color: *mut AnyObject,
@@ -188,7 +188,7 @@ unsafe fn label(
     let _: () = msg_send![parent, addSubview: l];
 }
 
-unsafe fn button(parent: *mut AnyObject, title: &str, tag: isize, frame: R) {
+unsafe fn button(parent: *mut AnyObject, title: &str, tag: isize, frame: CgRect) {
     let b: *mut AnyObject = msg_send![class(c"NSButton"), buttonWithTitle: ns(title), target: target(), action: sel!(answer:)];
     // No key equivalents: Return, Esc or any typed key must not answer the prompt.
     let _: () = msg_send![b, setKeyEquivalent: ns("")];
@@ -197,10 +197,10 @@ unsafe fn button(parent: *mut AnyObject, title: &str, tag: isize, frame: R) {
     let _: () = msg_send![parent, addSubview: b];
 }
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> R {
-    R {
-        o: P { x, y },
-        s: S { w, h },
+fn rect(x: f64, y: f64, w: f64, h: f64) -> CgRect {
+    CgRect {
+        o: CgPoint { x, y },
+        s: CgSize { w, h },
     }
 }
 

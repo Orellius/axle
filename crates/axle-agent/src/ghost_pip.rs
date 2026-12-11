@@ -29,7 +29,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{msg_send, sel};
 
 use crate::ax::class;
-use crate::ui::{ns, on_main, P, R, S};
+use crate::ui::{ns, on_main, CgPoint, CgRect, CgSize};
 use crate::{ghost_display, logf, stream_watch};
 
 // ---------- Geometry, chrome palette & safety constants ----------
@@ -81,47 +81,12 @@ const TAG_EMPTY_LABEL: isize = 305;
 const TAG_FOOTER_STATUS: isize = 306;
 const TAG_BTN_PULL_BACK: isize = 307;
 
-#[link(name = "CoreGraphics", kind = "framework")]
-extern "C" {
-    fn CGColorSpaceCreateDeviceRGB() -> *const c_void;
-    fn CGColorSpaceRelease(space: *const c_void);
-    fn CGBitmapContextCreate(
-        data: *mut c_void,
-        width: usize,
-        height: usize,
-        bits_per_component: usize,
-        bytes_per_row: usize,
-        space: *const c_void,
-        bitmap_info: u32,
-    ) -> *mut c_void;
-    fn CGBitmapContextCreateImage(ctx: *mut c_void) -> *const c_void;
-    fn CGContextRelease(ctx: *mut c_void);
-    fn CGImageRelease(img: *const c_void);
-    fn CGContextSetAllowsAntialiasing(ctx: *mut c_void, allow: bool);
-    fn CGContextSetShouldAntialias(ctx: *mut c_void, should: bool);
-    fn CGContextSetRGBFillColor(ctx: *mut c_void, r: f64, g: f64, b: f64, a: f64);
-    fn CGContextSetRGBStrokeColor(ctx: *mut c_void, r: f64, g: f64, b: f64, a: f64);
-    fn CGContextSetLineWidth(ctx: *mut c_void, w: f64);
-    fn CGContextBeginPath(ctx: *mut c_void);
-    fn CGContextMoveToPoint(ctx: *mut c_void, x: f64, y: f64);
-    fn CGContextAddLineToPoint(ctx: *mut c_void, x: f64, y: f64);
-    fn CGContextAddArcToPoint(ctx: *mut c_void, x1: f64, y1: f64, x2: f64, y2: f64, r: f64);
-    fn CGContextClosePath(ctx: *mut c_void);
-    fn CGContextAddArc(
-        ctx: *mut c_void,
-        x: f64,
-        y: f64,
-        radius: f64,
-        start: f64,
-        end: f64,
-        clockwise: i32,
-    );
-    fn CGContextFillPath(ctx: *mut c_void);
-    fn CGContextStrokePath(ctx: *mut c_void);
-}
-
-/// `kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big` (RGBA8).
-const BITMAP_INFO_RGBA: u32 = 1;
+use crate::ffi_cg::{
+    CGBitmapContextCreate, CGColorSpaceCreateDeviceRGB, CGColorSpaceRelease, CGContextAddArc,
+    CGContextBeginPath, CGContextFillPath, CGContextRelease, CGContextSetAllowsAntialiasing,
+    CGContextSetLineWidth, CGContextSetRGBFillColor, CGContextSetRGBStrokeColor,
+    CGContextSetShouldAntialias, CGContextStrokePath, BITMAP_INFO_RGBA,
+};
 
 // ---------- Pure geometry, downscaling, chrome & status helpers (100% headless-tested) ----------
 
@@ -859,10 +824,10 @@ fn pip_controller() -> *mut AnyObject {
     }) as *mut AnyObject
 }
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> R {
-    R {
-        o: P { x, y },
-        s: S { w, h },
+fn rect(x: f64, y: f64, w: f64, h: f64) -> CgRect {
+    CgRect {
+        o: CgPoint { x, y },
+        s: CgSize { w, h },
     }
 }
 
@@ -1006,14 +971,14 @@ unsafe fn ensure_panel_on_main() -> *mut AnyObject {
     // Position in bottom-right corner of main screen visibleFrame.
     let screen: *mut AnyObject = msg_send![class(c"NSScreen"), mainScreen];
     if !screen.is_null() {
-        let vf: R = msg_send![screen, visibleFrame];
+        let vf: CgRect = msg_send![screen, visibleFrame];
         let (x, y) = bottom_right_pip_origin(
             Rect::new(vf.o.x, vf.o.y, vf.s.w, vf.s.h),
             PIP_WIDTH_PT,
             PIP_HEIGHT_PT,
             PIP_MARGIN_PT,
         );
-        let _: () = msg_send![panel, setFrameOrigin: P { x, y }];
+        let _: () = msg_send![panel, setFrameOrigin: CgPoint { x, y }];
     }
 
     let wid: isize = msg_send![panel, windowNumber];
@@ -1251,7 +1216,7 @@ mod tests {
     #[test]
     fn downscale_bgra_preview_swaps_channels_letterboxes_and_handles_stride_padding() {
         // Source: 8x4 BGRA with extra 16-byte stride padding (bpr = 48 instead of 32).
-        // Color: B=10, G=120, R=230, A=128 -> output RGBA inside fitted rect MUST be [230, 120, 10, 255].
+        // Color: B=10, G=120, CgRect=230, A=128 -> output RGBA inside fitted rect MUST be [230, 120, 10, 255].
         let src_w = 8u32;
         let src_h = 4u32;
         let bpr = 48usize;

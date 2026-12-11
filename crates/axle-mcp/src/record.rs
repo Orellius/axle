@@ -5,19 +5,10 @@
 use std::path::Path;
 
 use axle_core::query::{self, norm_role, Spec};
+use axle_core::workflow::valid_slug;
 use axle_core::Flat;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-
-/// A save or replay name: it names a folder under the recordings folder, so it cannot leave it.
-pub fn valid_name(n: &str) -> bool {
-    let b = n.as_bytes();
-    !b.is_empty()
-        && b.len() <= 40
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter()
-            .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Param {
@@ -55,7 +46,7 @@ pub fn list_recordings(dir: &Path, app_filter: Option<&str>) -> Vec<RecordingSum
         let Some(name) = path.file_name().and_then(|s| s.to_str()).map(str::to_string) else {
             continue;
         };
-        if !valid_name(&name) || !path.join("replay.js").is_file() {
+        if !valid_slug(&name) || !path.join("replay.js").is_file() {
             continue;
         }
         let mut app = String::new();
@@ -550,7 +541,7 @@ mod tests {
     #[test]
     fn names_stay_inside_the_recordings_folder() {
         for ok in ["a", "rename-files", "x_1", "9lives", &"a".repeat(40)] {
-            assert!(valid_name(ok), "{ok}");
+            assert!(valid_slug(ok), "{ok}");
         }
         for bad in [
             "",
@@ -565,7 +556,7 @@ mod tests {
             &"a".repeat(41),
             "é",
         ] {
-            assert!(!valid_name(bad), "{bad}");
+            assert!(!valid_slug(bad), "{bad}");
         }
     }
 

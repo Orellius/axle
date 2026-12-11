@@ -387,22 +387,8 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
     }
 
     // Read-only / synchronization / explicit raise operations.
-    match action {
-        ActionKind::Read => return confirmed("read completed"),
-        ActionKind::WaitFor => return confirmed("wait condition met"),
-        ActionKind::Raise => return confirmed("window raised"),
-        ActionKind::Wait => {
-            return if ev.settle_capped {
-                unverified(
-                    "wait finished while UI was still busy at settle cap",
-                    "Inspect the window state or wait longer before acting.",
-                    next_state(ev, if ev.has_custom_ui { "ocr" } else { "diff" }),
-                )
-            } else {
-                confirmed("wait elapsed")
-            };
-        }
-        _ => {}
+    if let Some(v) = classify_passive_action(action, ev) {
+        return v;
     }
 
     // Explicit intentional no-op (e.g., checkbox already checked, scroll already at limit).
@@ -410,8 +396,54 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
         return confirmed("already in requested state");
     }
 
-    // Collect positive confirmation signals in priority order.
-    let mut reasons: Vec<String> = Vec::new();
+    // Positive confirmation signals in priority order.
+    let reasons = collect_positive_reasons(action, ev);
+    if !reasons.is_empty() {
+        let mut r = reasons.join(", ");
+        if ev.settle_capped {
+            r.push_str(" (settle hit cap)");
+        }
+        return confirmed(r);
+    }
+
+    // No positive effect observed. First handle settle timeout: UI may still be mid-transition.
+    if ev.settle_capped {
+        let mode = if ev.has_custom_ui || matches!(target, TargetKind::OcrText) {
+            "ocr"
+        } else {
+            "diff"
+        };
+        return unverified(
+            "settle timed out while UI was still busy; effect not confirmed",
+            "Wait briefly or inspect the current window state before retrying.",
+            next_state(ev, mode),
+        );
+    }
+
+    if let Some(v) = classify_point_or_ocr_without_signals(action, target, ev) {
+        return v;
+    }
+
+    classify_action_without_signals(action, target, ev)
+}
+
+fn classify_passive_action(action: ActionKind, ev: &StepEvidence) -> Option<StepVerification> {
+    match action {
+        ActionKind::Read => Some(confirmed("read completed")),
+        ActionKind::WaitFor => Some(confirmed("wait condition met")),
+        ActionKind::Raise => Some(confirmed("window raised")),
+        ActionKind::Wait if ev.settle_capped => Some(unverified(
+            "wait finished while UI was still busy at settle cap",
+            "Inspect the window state or wait longer before acting.",
+            next_state(ev, if ev.has_custom_ui { "ocr" } else { "diff" }),
+        )),
+        ActionKind::Wait => Some(confirmed("wait elapsed")),
+        _ => None,
+    }
+}
+
+fn collect_positive_reasons(action: ActionKind, ev: &StepEvidence) -> Vec<String> {
+    let mut reasons = Vec::new();
     if ev.window_closed {
         reasons.push("window closed".into());
     }
@@ -430,8 +462,7 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
     if ev.focus_changed == Some(true) {
         reasons.push("focus/selection changed".into());
     }
-    let ax_total = ev.ax_diff_total();
-    if ax_total > 0 {
+    if ev.ax_diff_total() > 0 {
         reasons.push(format!(
             "AX diff +{} -{} ~{}",
             ev.ax_added, ev.ax_removed, ev.ax_changed
@@ -462,290 +493,314 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
     {
         reasons.push(format!("{} AX event(s)", ev.ax_events));
     }
+    reasons
+}
 
-    if !reasons.is_empty() {
-        let mut r = reasons.join(", ");
-        if ev.settle_capped {
-            r.push_str(" (settle hit cap)");
-        }
-        return confirmed(r);
+fn classify_point_or_ocr_without_signals(
+    action: ActionKind,
+    target: TargetKind,
+    ev: &StepEvidence,
+) -> Option<StepVerification> {
+    if !matches!(target, TargetKind::Point | TargetKind::OcrText) {
+        return None;
     }
-
-    // No positive effect observed. First handle settle timeout: UI may still be mid-transition.
-    if ev.settle_capped {
-        let mode = if ev.has_custom_ui || matches!(target, TargetKind::OcrText) {
-            "ocr"
-        } else {
-            "diff"
-        };
-        return unverified(
-            "settle timed out while UI was still busy; effect not confirmed",
-            "Wait briefly or inspect the current window state before retrying.",
-            next_state(ev, mode),
-        );
-    }
-
-    let zero_pixels_proven = ev.pixel_changes == Some(0);
-    let no_pixel_check = ev.pixel_changes.is_none();
     let opaque_surface = ev.has_custom_ui || !ev.ax_tree_observed;
-
-    // Coordinate or OCR actions on custom-drawn / opaque surfaces.
-    if matches!(target, TargetKind::Point | TargetKind::OcrText) {
-        if zero_pixels_proven {
-            let next = next_zoom(ev).unwrap_or_else(|| next_state(ev, "ocr"));
-            return suspected_noop(
-                format!("{} on {} target produced no AX diff and zero pixel delta", action.as_str(), target_name(target)),
-                "No visible or AX change occurred. Zoom into the area or run OCR to verify coordinates, or raise the window first.",
-                next,
-            );
-        }
-        if no_pixel_check {
-            let next = if target == TargetKind::Point && !ev.ax_tree_observed {
-                next_zoom(ev).unwrap_or_else(|| next_state(ev, "ocr"))
-            } else if opaque_surface || target == TargetKind::OcrText {
-                next_state(ev, "ocr")
-            } else {
-                next_zoom(ev).unwrap_or_else(|| next_state(ev, "diff"))
-            };
-            let reason = if !ev.ax_tree_observed {
-                format!(
-                    "{} on {} target with no AX tree and no pixel comparison",
-                    action.as_str(),
-                    target_name(target)
-                )
-            } else {
-                format!(
-                    "{} on {} target showed no AX diff and no pixel comparison ran",
-                    action.as_str(),
-                    target_name(target)
-                )
-            };
-            return unverified(
-                reason,
-                "Inspect the target region with OCR, diff, or zoom to verify whether the action took effect.",
-                next,
-            );
-        }
+    if ev.pixel_changes == Some(0) {
+        let next = next_zoom(ev).unwrap_or_else(|| next_state(ev, "ocr"));
+        return Some(suspected_noop(
+            format!(
+                "{} on {} target produced no AX diff and zero pixel delta",
+                action.as_str(),
+                target_name(target)
+            ),
+            "No visible or AX change occurred. Zoom into the area or run OCR to verify coordinates, or raise the window first.",
+            next,
+        ));
     }
+    if ev.pixel_changes.is_some() {
+        return None;
+    }
+    let next = if target == TargetKind::Point && !ev.ax_tree_observed {
+        next_zoom(ev).unwrap_or_else(|| next_state(ev, "ocr"))
+    } else if opaque_surface || target == TargetKind::OcrText {
+        next_state(ev, "ocr")
+    } else {
+        next_zoom(ev).unwrap_or_else(|| next_state(ev, "diff"))
+    };
+    let reason = if !ev.ax_tree_observed {
+        format!(
+            "{} on {} target with no AX tree and no pixel comparison",
+            action.as_str(),
+            target_name(target)
+        )
+    } else {
+        format!(
+            "{} on {} target showed no AX diff and no pixel comparison ran",
+            action.as_str(),
+            target_name(target)
+        )
+    };
+    Some(unverified(
+        reason,
+        "Inspect the target region with OCR, diff, or zoom to verify whether the action took effect.",
+        next,
+    ))
+}
 
-    // Action-specific classification when zero positive signals were observed.
+fn classify_action_without_signals(
+    action: ActionKind,
+    target: TargetKind,
+    ev: &StepEvidence,
+) -> StepVerification {
+    let zero_pixels_proven = ev.pixel_changes == Some(0);
+    let opaque_surface = ev.has_custom_ui || !ev.ax_tree_observed;
     match action {
         ActionKind::Press | ActionKind::Action | ActionKind::Click => {
-            if zero_pixels_proven || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
-                let reason = if zero_pixels_proven {
-                    format!("{} produced zero AX diff and zero pixel delta", action.as_str())
-                } else {
-                    format!("{} produced no AX diff, focus, or window change", action.as_str())
-                };
-                if ev.in_background && matches!(action, ActionKind::Press | ActionKind::Action) {
-                    let next = match (action, ev.target_index) {
-                        (ActionKind::Press, Some(ix)) => {
-                            next_act_steps(ev, vec![json!({"op": "press", "index": ix, "front": true})])
-                        }
-                        _ => next_raise(ev),
-                    };
-                    return suspected_noop(
-                        reason,
-                        "Background AX activation may be ignored by this control. Retry with front: true or raise the window first.",
-                        next,
-                    );
-                }
-                if ev.has_custom_ui {
-                    return suspected_noop(
-                        reason,
-                        "No AX or pixel change detected. Read custom-drawn regions with OCR or zoom into the target.",
-                        next_zoom(ev).unwrap_or_else(|| next_state(ev, "ocr")),
-                    );
-                }
-                let next = match ev.target_index {
-                    Some(ix) if action == ActionKind::Press => {
-                        next_act_steps(ev, vec![json!({"op": "click", "index": ix})])
-                    }
-                    _ => next_find(ev, None),
-                };
-                return suspected_noop(
-                    reason,
-                    "No observable UI change. Verify the element with find or retry with a physical click / raised window.",
-                    next,
-                );
-            }
-            // AX events occurred or custom UI without pixel check -> cannot prove no-op.
-            let next = if opaque_surface {
-                next_state(ev, "ocr")
-            } else {
-                next_state(ev, "diff")
-            };
-            unverified(
-                format!(
-                    "{} produced no AX tree diff and no pixel confirmation",
-                    action.as_str()
-                ),
-                "Inspect the window state to verify the action took effect.",
-                next,
-            )
+            classify_press_or_click_without_signals(action, ev, zero_pixels_proven, opaque_surface)
         }
-
         ActionKind::Type | ActionKind::SetValue | ActionKind::Paste => {
-            // If value was explicitly checked unchanged, or both AX and pixel diff are 0 -> suspected_noop.
-            if ev.target_value_changed == Some(false)
-                || zero_pixels_proven
-                || (ev.ax_tree_observed
-                    && ev.ax_events == 0
-                    && !ev.has_custom_ui
-                    && target == TargetKind::AxElement)
-            {
-                let reason = if zero_pixels_proven {
-                    format!(
-                        "{} produced no value/AX change and zero pixel delta",
-                        action.as_str()
-                    )
-                } else {
-                    format!("{} produced no value or AX tree change", action.as_str())
-                };
-                let next = if ev.in_background {
-                    next_raise(ev)
-                } else if ev.target_index.is_some() {
-                    next_state(ev, "diff")
-                } else {
-                    next_find(ev, Some("textfield"))
-                };
-                return suspected_noop(
-                    reason,
-                    "The target field did not reflect the input. Focus/raise the window first or target the input explicitly with set_value or paste.",
-                    next,
-                );
-            }
-            // Custom UI or opaque focused field where AXValue is not exposed and no pixel diff ran.
-            let next = if opaque_surface {
-                next_state(ev, "ocr")
-            } else {
-                next_state(ev, "diff")
-            };
-            unverified(
-                format!(
-                    "{} could not verify a value change (no readable AXValue or pixel comparison)",
-                    action.as_str()
-                ),
-                "Inspect the field with OCR or state diff to confirm the text landed.",
-                next,
-            )
+            classify_text_input_without_signals(action, target, ev, zero_pixels_proven, opaque_surface)
         }
-
-        ActionKind::Key => {
-            let bg_pid_key = ev.in_background && ev.method.as_deref() == Some("keys_to_pid");
-            if zero_pixels_proven
-                || bg_pid_key
-                || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui)
-            {
-                let reason = if bg_pid_key {
-                    "background key sent to pid produced no observable AX or pixel change".to_string()
-                } else if zero_pixels_proven {
-                    "key chord produced zero AX diff and zero pixel delta".to_string()
-                } else {
-                    "key chord produced no AX diff, focus, or window change".to_string()
-                };
-                let next = match &ev.chord {
-                    Some(ch) if ev.in_background => {
-                        next_act_steps(ev, vec![json!({"op": "key", "chord": ch, "front": true})])
-                    }
-                    _ if ev.in_background => next_raise(ev),
-                    _ => next_state(ev, if ev.has_custom_ui { "ocr" } else { "diff" }),
-                };
-                let hint = if ev.in_background {
-                    "Background apps often ignore shortcuts sent to their pid. Retry with front: true or raise the window first."
-                } else {
-                    "Verify keyboard focus in the target window before retrying the key chord."
-                };
-                return suspected_noop(reason, hint, next);
-            }
-            unverified(
-                "key chord produced no AX diff and no pixel comparison ran",
-                "Check window state or OCR to confirm the shortcut took effect.",
-                next_state(ev, if opaque_surface { "ocr" } else { "diff" }),
-            )
-        }
-
-        ActionKind::Menu => {
-            if zero_pixels_proven || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
-                let next = if ev.in_background {
-                    next_raise(ev)
-                } else {
-                    next_state(ev, "diff")
-                };
-                return suspected_noop(
-                    "menu item produced no AX diff, window, or pixel change",
-                    "The menu action may require the window to be frontmost or have an active selection. Try raise first or inspect state.",
-                    next,
-                );
-            }
-            unverified(
-                "menu action produced no AX diff and no pixel confirmation",
-                "Inspect the window state or open windows to confirm the menu action.",
-                next_state(ev, if opaque_surface { "ocr" } else { "diff" }),
-            )
-        }
-
+        ActionKind::Key => classify_key_without_signals(ev, zero_pixels_proven, opaque_surface),
+        ActionKind::Menu => classify_menu_without_signals(ev, zero_pixels_proven, opaque_surface),
         ActionKind::Focus | ActionKind::SelectText => {
-            if ev.focus_changed == Some(false)
-                || zero_pixels_proven
-                || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui)
-            {
-                let next = match ev.target_index {
-                    Some(ix) => next_act_steps(ev, vec![json!({"op": "click", "index": ix})]),
-                    None => next_raise(ev),
-                };
-                return suspected_noop(
-                    format!("{} produced no focus, selection, or AX change", action.as_str()),
-                    "The target may refuse background focus or range selection. Try clicking it physically or raising the window.",
-                    next,
-                );
-            }
-            unverified(
-                format!("{} could not confirm focus or selection change", action.as_str()),
-                "Inspect the window diff to verify which element has focus.",
-                next_state(ev, "diff"),
-            )
+            classify_focus_without_signals(action, ev, zero_pixels_proven)
         }
-
-        ActionKind::Scroll => {
-            if zero_pixels_proven || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
-                return suspected_noop(
-                    "scroll produced no AX or pixel change",
-                    "The container may already be at its boundary or not scrollable. Inspect the view or scroll at a specific point inside the scroll area.",
-                    next_state(ev, if ev.has_custom_ui { "ocr" } else { "tree" }),
-                );
-            }
-            unverified(
-                "scroll produced no AX diff and no pixel comparison ran",
-                "Inspect the window with OCR or tree view to confirm the scroll moved.",
-                next_state(ev, if opaque_surface { "ocr" } else { "diff" }),
-            )
+        ActionKind::Scroll => classify_scroll_without_signals(ev, zero_pixels_proven, opaque_surface),
+        ActionKind::Drag => classify_drag_without_signals(ev, zero_pixels_proven, opaque_surface),
+        ActionKind::Read | ActionKind::WaitFor | ActionKind::Wait | ActionKind::Raise => {
+            confirmed("completed")
         }
-
-        ActionKind::Drag => {
-            if zero_pixels_proven || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
-                let next = if ev.in_background {
-                    next_raise(ev)
-                } else if ev.has_custom_ui {
-                    next_state(ev, "ocr")
-                } else {
-                    next_state(ev, "diff")
-                };
-                return suspected_noop(
-                    "drag produced no AX diff or pixel change",
-                    "Drag-and-drop may need the window raised first or a longer duration_ms. Inspect state before retrying.",
-                    next,
-                );
-            }
-            unverified(
-                "drag produced no AX diff and no pixel comparison ran",
-                "Inspect the window with OCR or state diff to confirm the drag landed.",
-                next_state(ev, if opaque_surface { "ocr" } else { "diff" }),
-            )
-        }
-
-        ActionKind::Read | ActionKind::WaitFor | ActionKind::Wait | ActionKind::Raise => unreachable!(),
     }
+}
+
+fn classify_press_or_click_without_signals(
+    action: ActionKind,
+    ev: &StepEvidence,
+    zero_pixels_proven: bool,
+    opaque_surface: bool,
+) -> StepVerification {
+    let quiet_ax = ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui;
+    if !zero_pixels_proven && !quiet_ax {
+        let next = next_state(ev, if opaque_surface { "ocr" } else { "diff" });
+        return unverified(
+            format!(
+                "{} produced no AX tree diff and no pixel confirmation",
+                action.as_str()
+            ),
+            "Inspect the window state to verify the action took effect.",
+            next,
+        );
+    }
+    let reason = if zero_pixels_proven {
+        format!("{} produced zero AX diff and zero pixel delta", action.as_str())
+    } else {
+        format!("{} produced no AX diff, focus, or window change", action.as_str())
+    };
+    if ev.in_background && matches!(action, ActionKind::Press | ActionKind::Action) {
+        let next = match (action, ev.target_index) {
+            (ActionKind::Press, Some(ix)) => {
+                next_act_steps(ev, vec![json!({"op": "press", "index": ix, "front": true})])
+            }
+            _ => next_raise(ev),
+        };
+        return suspected_noop(
+            reason,
+            "Background AX activation may be ignored by this control. Retry with front: true or raise the window first.",
+            next,
+        );
+    }
+    if ev.has_custom_ui {
+        return suspected_noop(
+            reason,
+            "No AX or pixel change detected. Read custom-drawn regions with OCR or zoom into the target.",
+            next_zoom(ev).unwrap_or_else(|| next_state(ev, "ocr")),
+        );
+    }
+    let next = match ev.target_index {
+        Some(ix) if action == ActionKind::Press => {
+            next_act_steps(ev, vec![json!({"op": "click", "index": ix})])
+        }
+        _ => next_find(ev, None),
+    };
+    suspected_noop(
+        reason,
+        "No observable UI change. Verify the element with find or retry with a physical click / raised window.",
+        next,
+    )
+}
+
+fn classify_text_input_without_signals(
+    action: ActionKind,
+    target: TargetKind,
+    ev: &StepEvidence,
+    zero_pixels_proven: bool,
+    opaque_surface: bool,
+) -> StepVerification {
+    let quiet_ax_target =
+        ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui && target == TargetKind::AxElement;
+    if ev.target_value_changed != Some(false) && !zero_pixels_proven && !quiet_ax_target {
+        let next = next_state(ev, if opaque_surface { "ocr" } else { "diff" });
+        return unverified(
+            format!(
+                "{} could not verify a value change (no readable AXValue or pixel comparison)",
+                action.as_str()
+            ),
+            "Inspect the field with OCR or state diff to confirm the text landed.",
+            next,
+        );
+    }
+    let reason = if zero_pixels_proven {
+        format!(
+            "{} produced no value/AX change and zero pixel delta",
+            action.as_str()
+        )
+    } else {
+        format!("{} produced no value or AX tree change", action.as_str())
+    };
+    let next = if ev.in_background {
+        next_raise(ev)
+    } else if ev.target_index.is_some() {
+        next_state(ev, "diff")
+    } else {
+        next_find(ev, Some("textfield"))
+    };
+    suspected_noop(
+        reason,
+        "The target field did not reflect the input. Focus/raise the window first or target the input explicitly with set_value or paste.",
+        next,
+    )
+}
+
+fn classify_key_without_signals(
+    ev: &StepEvidence,
+    zero_pixels_proven: bool,
+    opaque_surface: bool,
+) -> StepVerification {
+    let bg_pid_key = ev.in_background && ev.method.as_deref() == Some("keys_to_pid");
+    let quiet_ax = ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui;
+    if !zero_pixels_proven && !bg_pid_key && !quiet_ax {
+        return unverified(
+            "key chord produced no AX diff and no pixel comparison ran",
+            "Check window state or OCR to confirm the shortcut took effect.",
+            next_state(ev, if opaque_surface { "ocr" } else { "diff" }),
+        );
+    }
+    let reason = if bg_pid_key {
+        "background key sent to pid produced no observable AX or pixel change".to_string()
+    } else if zero_pixels_proven {
+        "key chord produced zero AX diff and zero pixel delta".to_string()
+    } else {
+        "key chord produced no AX diff, focus, or window change".to_string()
+    };
+    let next = match &ev.chord {
+        Some(ch) if ev.in_background => {
+            next_act_steps(ev, vec![json!({"op": "key", "chord": ch, "front": true})])
+        }
+        _ if ev.in_background => next_raise(ev),
+        _ => next_state(ev, if ev.has_custom_ui { "ocr" } else { "diff" }),
+    };
+    let hint = if ev.in_background {
+        "Background apps often ignore shortcuts sent to their pid. Retry with front: true or raise the window first."
+    } else {
+        "Verify keyboard focus in the target window before retrying the key chord."
+    };
+    suspected_noop(reason, hint, next)
+}
+
+fn classify_menu_without_signals(
+    ev: &StepEvidence,
+    zero_pixels_proven: bool,
+    opaque_surface: bool,
+) -> StepVerification {
+    if zero_pixels_proven || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
+        let next = if ev.in_background {
+            next_raise(ev)
+        } else {
+            next_state(ev, "diff")
+        };
+        return suspected_noop(
+            "menu item produced no AX diff, window, or pixel change",
+            "The menu action may require the window to be frontmost or have an active selection. Try raise first or inspect state.",
+            next,
+        );
+    }
+    unverified(
+        "menu action produced no AX diff and no pixel confirmation",
+        "Inspect the window state or open windows to confirm the menu action.",
+        next_state(ev, if opaque_surface { "ocr" } else { "diff" }),
+    )
+}
+
+fn classify_focus_without_signals(
+    action: ActionKind,
+    ev: &StepEvidence,
+    zero_pixels_proven: bool,
+) -> StepVerification {
+    if ev.focus_changed == Some(false)
+        || zero_pixels_proven
+        || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui)
+    {
+        let next = match ev.target_index {
+            Some(ix) => next_act_steps(ev, vec![json!({"op": "click", "index": ix})]),
+            None => next_raise(ev),
+        };
+        return suspected_noop(
+            format!("{} produced no focus, selection, or AX change", action.as_str()),
+            "The target may refuse background focus or range selection. Try clicking it physically or raising the window.",
+            next,
+        );
+    }
+    unverified(
+        format!("{} could not confirm focus or selection change", action.as_str()),
+        "Inspect the window diff to verify which element has focus.",
+        next_state(ev, "diff"),
+    )
+}
+
+fn classify_scroll_without_signals(
+    ev: &StepEvidence,
+    zero_pixels_proven: bool,
+    opaque_surface: bool,
+) -> StepVerification {
+    if zero_pixels_proven || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
+        return suspected_noop(
+            "scroll produced no AX or pixel change",
+            "The container may already be at its boundary or not scrollable. Inspect the view or scroll at a specific point inside the scroll area.",
+            next_state(ev, if ev.has_custom_ui { "ocr" } else { "tree" }),
+        );
+    }
+    unverified(
+        "scroll produced no AX diff and no pixel comparison ran",
+        "Inspect the window with OCR or tree view to confirm the scroll moved.",
+        next_state(ev, if opaque_surface { "ocr" } else { "diff" }),
+    )
+}
+
+fn classify_drag_without_signals(
+    ev: &StepEvidence,
+    zero_pixels_proven: bool,
+    opaque_surface: bool,
+) -> StepVerification {
+    if zero_pixels_proven || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
+        let next = if ev.in_background {
+            next_raise(ev)
+        } else if ev.has_custom_ui {
+            next_state(ev, "ocr")
+        } else {
+            next_state(ev, "diff")
+        };
+        return suspected_noop(
+            "drag produced no AX diff or pixel change",
+            "Drag-and-drop may need the window raised first or a longer duration_ms. Inspect state before retrying.",
+            next,
+        );
+    }
+    unverified(
+        "drag produced no AX diff and no pixel confirmation",
+        "Inspect the window with OCR or state diff to confirm the drag landed.",
+        next_state(ev, if opaque_surface { "ocr" } else { "diff" }),
+    )
 }
 
 fn target_name(t: TargetKind) -> &'static str {

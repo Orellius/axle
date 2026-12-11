@@ -73,6 +73,37 @@ pub fn clip(s: &str, n: usize) -> String {
     out
 }
 
+/// Break every `<ui-data` / `</ui-data` (any case) in app text so it can neither open nor close
+/// a `<ui-data>` block: `<\ui-data`, `<\/ui-data`.
+pub fn break_ui_data_tags(s: &str) -> std::borrow::Cow<'_, str> {
+    let b = s.as_bytes();
+    if !b.contains(&b'<') {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out: Option<String> = None;
+    let mut last = 0;
+    for i in 0..b.len() {
+        if b[i] != b'<' {
+            continue;
+        }
+        let rest = &b[i + 1..];
+        let rest = rest.strip_prefix(b"/").unwrap_or(rest);
+        if rest.len() >= 7 && rest[..7].eq_ignore_ascii_case(b"ui-data") {
+            let buf = out.get_or_insert_with(|| String::with_capacity(s.len() + 8));
+            buf.push_str(&s[last..=i]);
+            buf.push('\\');
+            last = i + 1;
+        }
+    }
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&s[last..]);
+            std::borrow::Cow::Owned(buf)
+        }
+        None => std::borrow::Cow::Borrowed(s),
+    }
+}
+
 fn write_quoted(out: &mut String, s: &str, max_chars: usize) {
     out.push('"');
     let mut it = s.chars();

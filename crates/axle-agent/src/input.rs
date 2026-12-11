@@ -498,46 +498,6 @@ pub fn type_to_pid(pid: i32, text: &str) -> usize {
 
 // ---------- foreground mouse ----------
 
-fn cursor() -> CgPoint {
-    CGEvent::new(src())
-        .map(|e| e.location())
-        .unwrap_or(CgPoint::new(0.0, 0.0))
-}
-
-/// Current global cursor position (top-left screen points), for `ActivationLease`.
-pub fn cursor_pos() -> (f64, f64) {
-    let p = cursor();
-    (p.x, p.y)
-}
-
-/// Phase 2 Host invariant: Axle never warps or disassociates the physical cursor on the Host.
-#[allow(dead_code)]
-pub fn restore_cursor(_pos: (f64, f64)) {}
-
-/// Restore a previously frontmost app (`AXFrontmost`, then `NSRunningApplication`).
-#[allow(dead_code)]
-pub fn restore_frontmost(pid: i32) -> bool {
-    if pid <= 0 {
-        return false;
-    }
-    if frontmost_pid() == pid {
-        return true;
-    }
-    let prev = app_element(pid);
-    set_bool(prev.0, "AXFrontmost", true);
-    let t = Instant::now();
-    while frontmost_pid() != pid && t.elapsed() < Duration::from_millis(300) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    if frontmost_pid() != pid {
-        let ra = running_app(pid);
-        if !ra.is_null() {
-            let _: bool = unsafe { msg_send![ra, activateWithOptions: 2usize] };
-        }
-    }
-    frontmost_pid() == pid
-}
-
 /// Bring `pid` to the front: AX `AXFrontmost` first (works from a background agent), then
 /// NSRunningApplication activation. True when it is frontmost.
 pub fn activate(pid: i32) -> bool {

@@ -122,14 +122,7 @@ struct State {
     last_poll: Instant,
 }
 
-fn clip(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        return s.to_string();
-    }
-    let mut t: String = s.chars().take(n).collect();
-    t.push('…');
-    t
-}
+use axle_core::serialize::clip;
 
 const PRELUDE: &str = r#"
 (function (g) {

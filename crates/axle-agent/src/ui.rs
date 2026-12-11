@@ -25,31 +25,37 @@ pub fn on_main(f: Box<dyn FnOnce() + Send>) {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct P {
+pub struct CgPoint {
     pub x: f64,
     pub y: f64,
 }
+
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct S {
+pub struct CgSize {
     pub w: f64,
     pub h: f64,
 }
+
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct R {
-    pub o: P,
-    pub s: S,
+pub struct CgRect {
+    pub o: CgPoint,
+    pub s: CgSize,
 }
-unsafe impl objc2::Encode for P {
+
+unsafe impl objc2::Encode for CgPoint {
     const ENCODING: objc2::Encoding =
         objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
 }
-unsafe impl objc2::Encode for S {
+
+unsafe impl objc2::Encode for CgSize {
     const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
 }
-unsafe impl objc2::Encode for R {
-    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGRect", &[P::ENCODING, S::ENCODING]);
+
+unsafe impl objc2::Encode for CgRect {
+    const ENCODING: objc2::Encoding =
+        objc2::Encoding::Struct("CGRect", &[CgPoint::ENCODING, CgSize::ENCODING]);
 }
 
 pub fn ns(s: &str) -> *mut AnyObject {

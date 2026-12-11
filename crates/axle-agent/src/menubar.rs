@@ -33,7 +33,7 @@ use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
 use objc2::{msg_send, sel};
 
 use crate::ax::class;
-use crate::ui::{ns, on_main, S};
+use crate::ui::{ns, on_main, CgSize};
 use crate::{
     apps, bg_input, ghost_display, logf, menubar_hooks, overlay, policy, prefs, shutdown, stop,
     stream_watch,
@@ -83,44 +83,13 @@ const SWISS_AX_POLYS: [&[(f64, f64)]; 4] = [
     &[(717.0, 276.0), (786.0, 276.0), (595.0, 635.0), (526.0, 635.0)],
 ];
 
-#[link(name = "CoreGraphics", kind = "framework")]
-extern "C" {
-    fn CGColorSpaceCreateDeviceRGB() -> *const c_void;
-    fn CGColorSpaceRelease(space: *const c_void);
-    fn CGBitmapContextCreate(
-        data: *mut c_void,
-        width: usize,
-        height: usize,
-        bits_per_component: usize,
-        bytes_per_row: usize,
-        space: *const c_void,
-        bitmap_info: u32,
-    ) -> *mut c_void;
-    fn CGBitmapContextCreateImage(ctx: *mut c_void) -> *const c_void;
-    fn CGContextRelease(ctx: *mut c_void);
-    fn CGImageRelease(img: *const c_void);
-    fn CGContextSetAllowsAntialiasing(ctx: *mut c_void, allow: bool);
-    fn CGContextSetShouldAntialias(ctx: *mut c_void, should: bool);
-    fn CGContextSetRGBFillColor(ctx: *mut c_void, r: f64, g: f64, b: f64, a: f64);
-    fn CGContextSetBlendMode(ctx: *mut c_void, mode: i32);
-    fn CGContextBeginPath(ctx: *mut c_void);
-    fn CGContextMoveToPoint(ctx: *mut c_void, x: f64, y: f64);
-    fn CGContextAddLineToPoint(ctx: *mut c_void, x: f64, y: f64);
-    fn CGContextClosePath(ctx: *mut c_void);
-    fn CGContextAddArc(
-        ctx: *mut c_void,
-        x: f64,
-        y: f64,
-        radius: f64,
-        start: f64,
-        end: f64,
-        clockwise: i32,
-    );
-    fn CGContextFillPath(ctx: *mut c_void);
-}
+use crate::ffi_cg::{
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpaceCreateDeviceRGB, CGColorSpaceRelease,
+    CGContextAddArc, CGContextAddLineToPoint, CGContextBeginPath, CGContextClosePath, CGContextFillPath,
+    CGContextMoveToPoint, CGContextRelease, CGContextSetAllowsAntialiasing, CGContextSetBlendMode,
+    CGContextSetRGBFillColor, CGContextSetShouldAntialias, CGImageRelease, BITMAP_INFO_RGBA,
+};
 
-/// `kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big` (standard RGBA8).
-const BITMAP_INFO_RGBA: u32 = 1;
 const CG_BLEND_NORMAL: i32 = 0;
 const CG_BLEND_CLEAR: i32 = 16;
 
@@ -544,7 +513,7 @@ unsafe fn build_template_nsimage(acting: bool) -> *mut AnyObject {
     }
     let img: *mut AnyObject = msg_send![class(c"NSImage"), alloc];
     let img: *mut AnyObject =
-        msg_send![img, initWithCGImage: cg_img, size: S { w: ICON_PT, h: ICON_PT }];
+        msg_send![img, initWithCGImage: cg_img, size: CgSize { w: ICON_PT, h: ICON_PT }];
     CGImageRelease(cg_img);
     if !img.is_null() {
         let _: () = msg_send![img, setTemplate: true];
@@ -1054,9 +1023,6 @@ unsafe extern "C-unwind" fn on_toggle_screen_glow(
     let next = !prefs::get().screen_glow;
     if let Err(e) = prefs::set_screen_glow(next) {
         logf!("menubar: failed to save screen_glow={next}: {e}");
-    }
-    if !next {
-        overlay::hide_glow_on_main();
     }
     unsafe { refresh_button_on_main() };
 }

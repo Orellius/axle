@@ -339,7 +339,6 @@ pub fn pause() -> bool {
     if now_paused {
         logf!("pause requested");
     }
-    crate::overlay::set_paused(now_paused);
     crate::menubar::set_paused(now_paused);
     now_paused
 }
@@ -349,7 +348,6 @@ pub fn pause() -> bool {
 pub fn resume() {
     PAUSE.resume();
     logf!("resume requested");
-    crate::overlay::set_paused(false);
     crate::menubar::set_paused(false);
 }
 
@@ -365,7 +363,6 @@ pub fn toggle_pause() -> bool {
             "resume requested (toggle)"
         }
     );
-    crate::overlay::set_paused(now_paused);
     crate::menubar::set_paused(now_paused);
     now_paused
 }
@@ -396,7 +393,6 @@ pub fn request(why: &str) -> bool {
     let was_paused = PAUSE.is_paused();
     PAUSE.wake_on_stop();
     if was_paused {
-        crate::overlay::set_paused(false);
         crate::menubar::set_paused(false);
     }
     active || script
@@ -421,7 +417,7 @@ pub fn script_begin(app_name: &str, lease_ms: u64) {
     tap_enable(true);
     let name = axle_core::serialize::clip(app_name, 40);
     crate::menubar::set_script_armed(true);
-    crate::overlay::begin_batch(&name, crate::prefs::use_mode(), esc_available(), true);
+    crate::overlay::begin_batch();
     logf!("script armed for {name}");
     // Disarm by itself when the lease lapses (the client died without `end`).
     let generation = SCRIPT_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -483,9 +479,9 @@ pub fn set_front_held(v: bool) {
     FRONT_HELD.store(v, Ordering::SeqCst);
 }
 
-/// All Axle click-through overlay window IDs (Activity Pill + Virtual Cursor), so hit tests look
+/// All Axle click-through overlay window IDs (Virtual Cursor), so hit tests look
 /// straight through them while NEVER skipping Axle's Grant Prompt.
-pub fn overlay_window_ids() -> [u32; 4] {
+pub fn overlay_window_ids() -> [u32; 1] {
     crate::overlay::overlay_window_ids()
 }
 
@@ -505,11 +501,10 @@ impl Batch {
         ACTIVE.store(true, Ordering::SeqCst);
         ensure_tap();
         tap_enable(true);
-        let esc = esc_available();
         let name = axle_core::serialize::clip(app_name, 40);
         crate::menubar::set_paused(false);
         crate::menubar::set_acting(Some(&name));
-        crate::overlay::begin_batch(&name, crate::prefs::use_mode(), esc, false);
+        crate::overlay::begin_batch();
         Batch
     }
 }
@@ -564,6 +559,102 @@ pub(crate) fn seed_last_user_ms(
     seed_now.saturating_sub(init_idle_ms).max(1)
 }
 
+/// Process a single `CGEventTap` callback event (monitor faults, idle tracking, Esc kill switch).
+fn handle_tap_event(ty: CGEventType, ev: &CGEvent, me: i64) -> CallbackResult {
+    match ty {
+        CGEventType::TapDisabledByTimeout => {
+            bump_monitor_fault("CGEventTap disabled by timeout");
+            tap_enable(true);
+            return CallbackResult::Keep;
+        }
+        CGEventType::TapDisabledByUserInput => {
+            bump_monitor_fault("CGEventTap disabled by user input");
+            tap_enable(true);
+            return CallbackResult::Keep;
+        }
+        _ => {}
+    }
+
+    let now = mono_ms_now();
+    let src_pid = ev.get_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID);
+    let user_data = ev.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA);
+    let matched_expected = expected_events()
+        .try_lock()
+        .ok()
+        .is_some_and(|mut reg| reg.consume_matching(ty as u32, user_data, now));
+    let origin = if matched_expected {
+        TapEventOrigin::Axle
+    } else {
+        classify_tap_event(src_pid, user_data, me)
+    };
+
+    match origin {
+        TapEventOrigin::HardwareUser => record_hardware_user_event(ty, ev, now),
+        TapEventOrigin::Axle | TapEventOrigin::OtherProcessSynthetic => {
+            LAST_SYNTHETIC_POST_MS.store(now, Ordering::Relaxed);
+        }
+    }
+
+    if matches!(ty, CGEventType::KeyDown) && origin != TapEventOrigin::Axle {
+        return handle_escape_key(ev);
+    }
+    CallbackResult::Keep
+}
+
+fn record_hardware_user_event(ty: CGEventType, ev: &CGEvent, now: u64) {
+    LAST_REAL_USER_INPUT_MS.store(now, Ordering::Relaxed);
+    match ty {
+        CGEventType::MouseMoved
+        | CGEventType::LeftMouseDragged
+        | CGEventType::RightMouseDragged
+        | CGEventType::OtherMouseDragged => {
+            let dx = ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X);
+            let dy = ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y);
+            // Phase 3: zero 8pt threshold — any non-zero physical motion increments epoch.
+            if dx != 0 || dy != 0 {
+                EPOCH_PHYSICAL_MOTION.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        CGEventType::ScrollWheel => {
+            let scroll_phase = ev.get_integer_value_field(FIELD_SCROLL_PHASE);
+            let momentum_phase = ev.get_integer_value_field(FIELD_MOMENTUM_PHASE);
+            let d1 = ev.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1);
+            let d2 = ev.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2);
+            if scroll_phase != 0 || momentum_phase != 0 || d1 != 0 || d2 != 0 {
+                EPOCH_EXTERNAL_INPUT.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        _ => {
+            EPOCH_EXTERNAL_INPUT.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+fn handle_escape_key(ev: &CGEvent) -> CallbackResult {
+    let active = ACTIVE.load(Ordering::SeqCst);
+    let script = script_armed();
+    if !(active || script)
+        || ev.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) != ESC_KEYCODE
+    {
+        return CallbackResult::Keep;
+    }
+    if active {
+        STOP.store(true, Ordering::SeqCst);
+    }
+    if script {
+        SCRIPT_STOP.store(true, Ordering::SeqCst);
+    }
+    // Always break any paused batch immediately on Esc.
+    PAUSE.wake_on_stop();
+    logf!("stop: Esc pressed{}", if script { " (script)" } else { "" });
+    // Swallowed only while a batch holds the target app in front.
+    if active && FRONT_HELD.load(Ordering::SeqCst) {
+        CallbackResult::Drop
+    } else {
+        CallbackResult::Keep
+    }
+}
+
 /// Create the tap once, on its own thread with its own run loop, and keep it enabled while the
 /// agent runs so both Esc abort and physical-user idle tracking are always live. Called at agent
 /// start and again per batch (a no-op once started).
@@ -602,100 +693,7 @@ pub fn ensure_tap() {
             move |_proxy: core_graphics::event::CGEventTapProxy,
                   ty: CGEventType,
                   ev: &CGEvent|
-                  -> CallbackResult {
-                match ty {
-                    CGEventType::TapDisabledByTimeout => {
-                        bump_monitor_fault("CGEventTap disabled by timeout");
-                        tap_enable(true);
-                        CallbackResult::Keep
-                    }
-                    CGEventType::TapDisabledByUserInput => {
-                        bump_monitor_fault("CGEventTap disabled by user input");
-                        tap_enable(true);
-                        CallbackResult::Keep
-                    }
-                    _ => {
-                        let now = mono_ms_now();
-                        let src_pid =
-                            ev.get_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID);
-                        let user_data = ev.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA);
-                        let matched_expected = expected_events()
-                            .try_lock()
-                            .ok()
-                            .is_some_and(|mut reg| reg.consume_matching(ty as u32, user_data, now));
-                        let origin = if matched_expected {
-                            TapEventOrigin::Axle
-                        } else {
-                            classify_tap_event(src_pid, user_data, me)
-                        };
-                        match origin {
-                            TapEventOrigin::HardwareUser => {
-                                LAST_REAL_USER_INPUT_MS.store(now, Ordering::Relaxed);
-                                match ty {
-                                    CGEventType::MouseMoved
-                                    | CGEventType::LeftMouseDragged
-                                    | CGEventType::RightMouseDragged
-                                    | CGEventType::OtherMouseDragged => {
-                                        let dx =
-                                            ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X);
-                                        let dy =
-                                            ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y);
-                                        // Phase 3: zero 8pt threshold — any non-zero physical motion increments epoch.
-                                        if dx != 0 || dy != 0 {
-                                            EPOCH_PHYSICAL_MOTION.fetch_add(1, Ordering::SeqCst);
-                                        }
-                                    }
-                                    CGEventType::ScrollWheel => {
-                                        let scroll_phase =
-                                            ev.get_integer_value_field(FIELD_SCROLL_PHASE);
-                                        let momentum_phase =
-                                            ev.get_integer_value_field(FIELD_MOMENTUM_PHASE);
-                                        let d1 = ev.get_integer_value_field(
-                                            EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1,
-                                        );
-                                        let d2 = ev.get_integer_value_field(
-                                            EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2,
-                                        );
-                                        if scroll_phase != 0 || momentum_phase != 0 || d1 != 0 || d2 != 0
-                                        {
-                                            EPOCH_EXTERNAL_INPUT.fetch_add(1, Ordering::SeqCst);
-                                        }
-                                    }
-                                    _ => {
-                                        EPOCH_EXTERNAL_INPUT.fetch_add(1, Ordering::SeqCst);
-                                    }
-                                }
-                            }
-                            TapEventOrigin::Axle | TapEventOrigin::OtherProcessSynthetic => {
-                                LAST_SYNTHETIC_POST_MS.store(now, Ordering::Relaxed);
-                            }
-                        }
-                        if matches!(ty, CGEventType::KeyDown) && origin != TapEventOrigin::Axle {
-                            let active = ACTIVE.load(Ordering::SeqCst);
-                            let script = script_armed();
-                            if (active || script)
-                                && ev.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE)
-                                    == ESC_KEYCODE
-                            {
-                                if active {
-                                    STOP.store(true, Ordering::SeqCst);
-                                }
-                                if script {
-                                    SCRIPT_STOP.store(true, Ordering::SeqCst);
-                                }
-                                // Always break any paused batch immediately on Esc.
-                                PAUSE.wake_on_stop();
-                                logf!("stop: Esc pressed{}", if script { " (script)" } else { "" });
-                                // Swallowed only while a batch holds the target app in front.
-                                if active && FRONT_HELD.load(Ordering::SeqCst) {
-                                    return CallbackResult::Drop;
-                                }
-                            }
-                        }
-                        CallbackResult::Keep
-                    }
-                }
-            }
+                  -> CallbackResult { handle_tap_event(ty, ev, me) }
         };
         // Phase 3: prefer nonblocking ListenOnly tap at kCGHIDEventTap + HeadInsertEventTap.
         // Fall back to Session + Default tap if Input Monitoring grant is not held yet.
