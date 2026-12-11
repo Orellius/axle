@@ -45,7 +45,10 @@ pub fn format_verification_tag(v: &StepVerification) -> &'static str {
 /// Concise, token-efficient verification follow-up line for `unverified` and `suspected_noop` steps.
 /// Returns `None` for `confirmed` steps so normal actions incur zero extra line overhead.
 /// Every interpolated string passes through `sanitize` to preserve `<ui-data>` hygiene.
-pub fn format_verification_detail(v: &StepVerification, sanitize: &dyn Fn(&str) -> String) -> Option<String> {
+pub fn format_verification_detail(
+    v: &StepVerification,
+    sanitize: &dyn Fn(&str) -> String,
+) -> Option<String> {
     if v.status == VerificationStatus::Confirmed {
         return None;
     }

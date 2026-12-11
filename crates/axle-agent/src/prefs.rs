@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-pub use axle_core::prefs::{Prefs, UseMode};
 use axle_core::prefs::{
     load_from_path, resolve_cursor_overlay, resolve_live_narration, resolve_screen_glow,
     resolve_smart_bg_pointer, save_to_path,
 };
+pub use axle_core::prefs::{Prefs, UseMode};
 
 use crate::logf;
 
@@ -27,7 +27,11 @@ struct FileStamp {
 
 fn stamp_of(path: &Path) -> Option<FileStamp> {
     let m = std::fs::metadata(path).ok()?;
-    Some(FileStamp { mtime: m.modified().ok(), len: m.len(), ino: m.ino() })
+    Some(FileStamp {
+        mtime: m.modified().ok(),
+        len: m.len(),
+        ino: m.ino(),
+    })
 }
 
 struct CacheEntry {
@@ -46,7 +50,9 @@ pub struct PrefsStore {
 
 impl PrefsStore {
     pub const fn new() -> Self {
-        Self { cache: Mutex::new(None) }
+        Self {
+            cache: Mutex::new(None),
+        }
     }
 
     pub fn load(&self, path: &Path) -> Prefs {
@@ -59,9 +65,16 @@ impl PrefsStore {
         }
         let loaded = load_from_path(path);
         if let Some(err) = &loaded.error {
-            logf!("prefs: {} is malformed ({err}); falling back to defaults (background, overlay=on)", path.display());
+            logf!(
+                "prefs: {} is malformed ({err}); falling back to defaults (background, overlay=on)",
+                path.display()
+            );
         }
-        *g = Some(CacheEntry { path: path.to_path_buf(), stamp, prefs: loaded.prefs });
+        *g = Some(CacheEntry {
+            path: path.to_path_buf(),
+            stamp,
+            prefs: loaded.prefs,
+        });
         loaded.prefs
     }
 
@@ -69,7 +82,11 @@ impl PrefsStore {
         save_to_path(path, &prefs)?;
         let stamp = stamp_of(path);
         let mut g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        *g = Some(CacheEntry { path: path.to_path_buf(), stamp, prefs });
+        *g = Some(CacheEntry {
+            path: path.to_path_buf(),
+            stamp,
+            prefs,
+        });
         Ok(prefs)
     }
 
@@ -138,6 +155,7 @@ pub fn smart_bg_pointer() -> bool {
 
 /// Effective Screen Edge Glow visibility (`prefs.screen_glow`, overridden by `AXLE_SCREEN_GLOW`
 /// or `AXLE_OVERLAY=0`).
+#[allow(dead_code)]
 pub fn screen_glow() -> bool {
     let env_val = std::env::var("AXLE_SCREEN_GLOW").ok();
     let overlay_val = std::env::var("AXLE_OVERLAY").ok();
@@ -148,7 +166,11 @@ pub fn screen_glow() -> bool {
 pub fn set_use_mode(mode: UseMode) -> Result<Prefs, String> {
     let p = path();
     let updated = STORE.update(&p, |prefs| prefs.use_mode = mode)?;
-    logf!("prefs: use_mode set to {} ({})", updated.use_mode.as_str(), p.display());
+    logf!(
+        "prefs: use_mode set to {} ({})",
+        updated.use_mode.as_str(),
+        p.display()
+    );
     Ok(updated)
 }
 
@@ -157,7 +179,11 @@ pub fn set_use_mode(mode: UseMode) -> Result<Prefs, String> {
 pub fn set_cursor_overlay(enabled: bool) -> Result<Prefs, String> {
     let p = path();
     let updated = STORE.update(&p, |prefs| prefs.cursor_overlay = enabled)?;
-    logf!("prefs: cursor_overlay set to {} ({})", updated.cursor_overlay, p.display());
+    logf!(
+        "prefs: cursor_overlay set to {} ({})",
+        updated.cursor_overlay,
+        p.display()
+    );
     Ok(updated)
 }
 
@@ -166,7 +192,11 @@ pub fn set_cursor_overlay(enabled: bool) -> Result<Prefs, String> {
 pub fn set_live_narration(enabled: bool) -> Result<Prefs, String> {
     let p = path();
     let updated = STORE.update(&p, |prefs| prefs.live_narration = enabled)?;
-    logf!("prefs: live_narration set to {} ({})", updated.live_narration, p.display());
+    logf!(
+        "prefs: live_narration set to {} ({})",
+        updated.live_narration,
+        p.display()
+    );
     Ok(updated)
 }
 
@@ -200,7 +230,11 @@ pub fn set_smart_bg_pointer(enabled: bool) -> Result<Prefs, String> {
     let p = path();
     let updated = STORE.update(&p, |prefs| prefs.smart_bg_pointer = enabled)?;
     crate::bg_input::set_smart_bg_pointer_pref(updated.smart_bg_pointer);
-    logf!("prefs: smart_bg_pointer set to {} ({})", updated.smart_bg_pointer, p.display());
+    logf!(
+        "prefs: smart_bg_pointer set to {} ({})",
+        updated.smart_bg_pointer,
+        p.display()
+    );
     Ok(updated)
 }
 
@@ -246,10 +280,12 @@ mod tests {
         assert_eq!(store.load(&path), Prefs::default());
 
         // Store update recovers and writes clean JSON.
-        let saved = store.update(&path, |p| {
-            p.use_mode = UseMode::Front;
-            p.smart_bg_pointer = true;
-        }).unwrap();
+        let saved = store
+            .update(&path, |p| {
+                p.use_mode = UseMode::Front;
+                p.smart_bg_pointer = true;
+            })
+            .unwrap();
         assert_eq!(
             saved,
             Prefs {
@@ -257,7 +293,7 @@ mod tests {
                 cursor_overlay: true,
                 live_narration: true,
                 smart_bg_pointer: true,
-                screen_glow: true,
+                screen_glow: false,
             }
         );
         assert_eq!(load_from_path(&path).prefs, saved);
@@ -271,7 +307,15 @@ mod tests {
         let p2 = temp_path("p2");
         let store = PrefsStore::new();
 
-        save_to_path(&p1, &Prefs { use_mode: UseMode::Front, cursor_overlay: false, ..Prefs::default() }).unwrap();
+        save_to_path(
+            &p1,
+            &Prefs {
+                use_mode: UseMode::Front,
+                cursor_overlay: false,
+                ..Prefs::default()
+            },
+        )
+        .unwrap();
         save_to_path(&p2, &Prefs::default()).unwrap();
 
         assert_eq!(store.load(&p1).use_mode, UseMode::Front);

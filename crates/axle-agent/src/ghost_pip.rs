@@ -107,7 +107,15 @@ extern "C" {
     fn CGContextAddLineToPoint(ctx: *mut c_void, x: f64, y: f64);
     fn CGContextAddArcToPoint(ctx: *mut c_void, x1: f64, y1: f64, x2: f64, y2: f64, r: f64);
     fn CGContextClosePath(ctx: *mut c_void);
-    fn CGContextAddArc(ctx: *mut c_void, x: f64, y: f64, radius: f64, start: f64, end: f64, clockwise: i32);
+    fn CGContextAddArc(
+        ctx: *mut c_void,
+        x: f64,
+        y: f64,
+        radius: f64,
+        start: f64,
+        end: f64,
+        clockwise: i32,
+    );
     fn CGContextFillPath(ctx: *mut c_void);
     fn CGContextStrokePath(ctx: *mut c_void);
 }
@@ -144,7 +152,12 @@ pub const fn pip_panel_spec() -> PipPanelSpec {
 
 /// Compute the Cocoa bottom-left origin placing a `panel_w × panel_h` panel in the bottom-right
 /// corner of `visible_frame` with `margin` points of inset (clamped safely if the screen is tiny).
-pub fn bottom_right_pip_origin(visible_frame: Rect, panel_w: f64, panel_h: f64, margin: f64) -> (f64, f64) {
+pub fn bottom_right_pip_origin(
+    visible_frame: Rect,
+    panel_w: f64,
+    panel_h: f64,
+    margin: f64,
+) -> (f64, f64) {
     let m = margin.max(0.0);
     let max_x = (visible_frame.w - panel_w).max(0.0);
     let x = visible_frame.x + (visible_frame.w - panel_w - m).clamp(0.0, max_x);
@@ -199,8 +212,8 @@ pub fn downscale_bgra_preview(
     let dw = dst_w as usize;
     let dh = dst_h as usize;
     let mut out = vec![0u8; dw * dh * 4];
-    for px in out.chunks_exact_mut(4) {
-        px.copy_from_slice(&MATTE_RGBA);
+    for px in out.as_chunks_mut::<4>().0 {
+        *px = MATTE_RGBA;
     }
 
     let sw = src_w as usize;
@@ -245,7 +258,12 @@ pub fn downscale_bgra_preview(
             let i11 = row_b + sx_b * 4;
 
             // BGRA -> RGBA with 4-tap average (rounding +2 before >> 2).
-            let b = (src_bgra[i00] as u32 + src_bgra[i10] as u32 + src_bgra[i01] as u32 + src_bgra[i11] as u32 + 2) >> 2;
+            let b = (src_bgra[i00] as u32
+                + src_bgra[i10] as u32
+                + src_bgra[i01] as u32
+                + src_bgra[i11] as u32
+                + 2)
+                >> 2;
             let g = (src_bgra[i00 + 1] as u32
                 + src_bgra[i10 + 1] as u32
                 + src_bgra[i01 + 1] as u32
@@ -277,7 +295,11 @@ pub fn format_pip_status(open: bool, attached_app: Option<&str>, attached_count:
     }
     match attached_app {
         Some(app) if attached_count > 1 => {
-            format!("PiP open · {} (+{})", axle_core::serialize::clip(app, 22), attached_count - 1)
+            format!(
+                "PiP open · {} (+{})",
+                axle_core::serialize::clip(app, 22),
+                attached_count - 1
+            )
         }
         Some(app) => format!("PiP open · {}", axle_core::serialize::clip(app, 24)),
         None => "PiP open · empty".into(),
@@ -285,7 +307,11 @@ pub fn format_pip_status(open: bool, attached_app: Option<&str>, attached_count:
 }
 
 /// Format the panel header title and footer subtitle.
-pub fn format_pip_labels(attached_app: Option<&str>, attached_count: usize, dims_pt: Option<(f64, f64)>) -> (String, String) {
+pub fn format_pip_labels(
+    attached_app: Option<&str>,
+    attached_count: usize,
+    dims_pt: Option<(f64, f64)>,
+) -> (String, String) {
     match attached_app {
         Some(app) => {
             let short = axle_core::serialize::clip(app, 26);
@@ -353,7 +379,14 @@ pub(crate) fn render_pip_chrome_rgba(live: bool) -> Vec<u8> {
             // 3. Outer steel-ice rim matching Axle's Activity Pill (#4fb3ff).
             CGContextSetRGBStrokeColor(ctx, 0.310, 0.702, 1.000, if live { 0.58 } else { 0.28 });
             CGContextSetLineWidth(ctx, 2.0);
-            add_rounded_rect(ctx, pad + 1.0, pad + 1.0, w - (pad + 1.0) * 2.0, h - (pad + 1.0) * 2.0, radius - 1.0);
+            add_rounded_rect(
+                ctx,
+                pad + 1.0,
+                pad + 1.0,
+                w - (pad + 1.0) * 2.0,
+                h - (pad + 1.0) * 2.0,
+                radius - 1.0,
+            );
             CGContextStrokePath(ctx);
 
             // 4. Header status dot (top-left, Cocoa bottom-up y = h - 30px).
@@ -510,7 +543,9 @@ pub fn show() {
             Ok(h) => *slot = Some(h),
             Err(_) => {
                 let (lock, cv) = state();
-                lock.lock().unwrap_or_else(|e| e.into_inner()).finish_worker(worker_id);
+                lock.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .finish_worker(worker_id);
                 cv.notify_all();
             }
         }
@@ -551,7 +586,9 @@ pub fn toggle() -> bool {
 
 /// True while the Ghost Display Live PiP preview panel is open.
 pub fn is_open() -> bool {
-    STATE.get().is_some_and(|(lock, _)| lock.lock().unwrap_or_else(|e| e.into_inner()).open)
+    STATE
+        .get()
+        .is_some_and(|(lock, _)| lock.lock().unwrap_or_else(|e| e.into_inner()).open)
 }
 
 /// Human-readable status string for Topbar menus and diagnostics.
@@ -722,7 +759,9 @@ fn pip_refresh_loop(my_worker_id: u64) {
                         attached_count.max(1),
                         Some((att.attached_frame.w, att.attached_frame.h)),
                     );
-                    on_main(Box::new(move || unsafe { show_connecting_on_main(epoch, title, footer) }));
+                    on_main(Box::new(move || unsafe {
+                        show_connecting_on_main(epoch, title, footer)
+                    }));
                 }
             }
         }
@@ -735,7 +774,9 @@ fn pip_refresh_loop(my_worker_id: u64) {
             return;
         }
         if st.epoch == epoch {
-            let (st2, _) = cv.wait_timeout(st, REFRESH_INTERVAL).unwrap_or_else(|e| e.into_inner());
+            let (st2, _) = cv
+                .wait_timeout(st, REFRESH_INTERVAL)
+                .unwrap_or_else(|e| e.into_inner());
             st = st2;
             if !st.open {
                 st.finish_worker(my_worker_id);
@@ -757,22 +798,24 @@ unsafe extern "C-unwind" fn pip_can_become_main(_this: *mut AnyObject, _sel: Sel
 
 fn pip_panel_class() -> &'static AnyClass {
     static CLS: OnceLock<&'static AnyClass> = OnceLock::new();
-    CLS.get_or_init(|| match ClassBuilder::new(c"AxleGhostPipPanel", class(c"NSPanel")) {
-        Some(mut b) => {
-            unsafe {
-                b.add_method(
-                    sel!(canBecomeKeyWindow),
-                    pip_can_become_key as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
-                );
-                b.add_method(
-                    sel!(canBecomeMainWindow),
-                    pip_can_become_main as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
-                );
+    CLS.get_or_init(
+        || match ClassBuilder::new(c"AxleGhostPipPanel", class(c"NSPanel")) {
+            Some(mut b) => {
+                unsafe {
+                    b.add_method(
+                        sel!(canBecomeKeyWindow),
+                        pip_can_become_key as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+                    );
+                    b.add_method(
+                        sel!(canBecomeMainWindow),
+                        pip_can_become_main as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+                    );
+                }
+                b.register()
             }
-            b.register()
-        }
-        None => class(c"AxleGhostPipPanel"),
-    })
+            None => class(c"AxleGhostPipPanel"),
+        },
+    )
 }
 
 unsafe extern "C-unwind" fn on_pull_back(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
@@ -792,29 +835,35 @@ unsafe extern "C-unwind" fn on_close_pip(_this: *mut AnyObject, _sel: Sel, _send
 fn pip_controller() -> *mut AnyObject {
     static CTRL: OnceLock<usize> = OnceLock::new();
     *CTRL.get_or_init(|| {
-        let cls: &'static AnyClass = match ClassBuilder::new(c"AxleGhostPipController", class(c"NSObject")) {
-            Some(mut b) => {
-                unsafe {
-                    b.add_method(
-                        sel!(pullBack:),
-                        on_pull_back as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
-                    );
-                    b.add_method(
-                        sel!(closePip:),
-                        on_close_pip as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
-                    );
+        let cls: &'static AnyClass =
+            match ClassBuilder::new(c"AxleGhostPipController", class(c"NSObject")) {
+                Some(mut b) => {
+                    unsafe {
+                        b.add_method(
+                            sel!(pullBack:),
+                            on_pull_back
+                                as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
+                        );
+                        b.add_method(
+                            sel!(closePip:),
+                            on_close_pip
+                                as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
+                        );
+                    }
+                    b.register()
                 }
-                b.register()
-            }
-            None => class(c"AxleGhostPipController"),
-        };
+                None => class(c"AxleGhostPipController"),
+            };
         let obj: *mut AnyObject = unsafe { msg_send![cls, new] };
         obj as usize
     }) as *mut AnyObject
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> R {
-    R { o: P { x, y }, s: S { w, h } }
+    R {
+        o: P { x, y },
+        s: S { w, h },
+    }
 }
 
 unsafe fn cached_chrome_on_main(live: bool) -> *mut AnyObject {
@@ -823,7 +872,13 @@ unsafe fn cached_chrome_on_main(live: bool) -> *mut AnyObject {
     if !existing.is_null() {
         return existing;
     }
-    let img = rgba_to_nsimage(render_pip_chrome_rgba(live), CHROME_PX_W, CHROME_PX_H, PIP_WIDTH_PT, PIP_HEIGHT_PT);
+    let img = rgba_to_nsimage(
+        render_pip_chrome_rgba(live),
+        CHROME_PX_W,
+        CHROME_PX_H,
+        PIP_WIDTH_PT,
+        PIP_HEIGHT_PT,
+    );
     if !img.is_null() {
         slot.store(img, Ordering::Relaxed);
     }
@@ -878,7 +933,8 @@ unsafe fn ensure_panel_on_main() -> *mut AnyObject {
     let ice: *mut AnyObject = msg_send![class(c"NSColor"), colorWithRed: 0.31f64, green: 0.70f64, blue: 1.00f64, alpha: 1.0f64];
 
     let title: *mut AnyObject = msg_send![class(c"NSTextField"), labelWithString: ns("Ghost Display")];
-    let title_font: *mut AnyObject = msg_send![class(c"NSFont"), systemFontOfSize: 12.0f64, weight: 0.23f64];
+    let title_font: *mut AnyObject =
+        msg_send![class(c"NSFont"), systemFontOfSize: 12.0f64, weight: 0.23f64];
     let _: () = msg_send![title, setFont: title_font];
     let _: () = msg_send![title, setTextColor: white];
     let _: () = msg_send![title, setLineBreakMode: 4isize];
@@ -913,7 +969,8 @@ unsafe fn ensure_panel_on_main() -> *mut AnyObject {
     let _: () = msg_send![content, addSubview: empty];
 
     // 5. Bottom toolbar: status subtitle + native `Pull Back` and `Close` buttons.
-    let footer: *mut AnyObject = msg_send![class(c"NSTextField"), labelWithString: ns("Attach a window to preview")];
+    let footer: *mut AnyObject =
+        msg_send![class(c"NSTextField"), labelWithString: ns("Attach a window to preview")];
     let footer_font: *mut AnyObject = msg_send![class(c"NSFont"), systemFontOfSize: 10.5f64];
     let _: () = msg_send![footer, setFont: footer_font];
     let _: () = msg_send![footer, setTextColor: slate];
@@ -1090,7 +1147,13 @@ unsafe fn update_frame_on_main(epoch: u64, rgba: Vec<u8>, title_s: String, foote
     }
     let preview: *mut AnyObject = msg_send![content, viewWithTag: TAG_PREVIEW_IMG];
     if !preview.is_null() {
-        let img = rgba_to_nsimage(rgba, PREVIEW_PX_W as usize, PREVIEW_PX_H as usize, PREVIEW_W_PT, PREVIEW_H_PT);
+        let img = rgba_to_nsimage(
+            rgba,
+            PREVIEW_PX_W as usize,
+            PREVIEW_PX_H as usize,
+            PREVIEW_W_PT,
+            PREVIEW_H_PT,
+        );
         if !img.is_null() {
             let _: () = msg_send![preview, setImage: img];
             let _: () = msg_send![img, release];
@@ -1127,8 +1190,14 @@ mod tests {
         let spec = pip_panel_spec();
         assert_eq!(spec.width_pt, 360.0);
         assert_eq!(spec.height_pt, 248.0);
-        assert_eq!(spec.sharing_type, 0, "PiP panel MUST enforce NSWindowSharingNone (0)");
-        assert_eq!(spec.window_level, 3, "PiP panel must sit at NSFloatingWindowLevel (3)");
+        assert_eq!(
+            spec.sharing_type, 0,
+            "PiP panel MUST enforce NSWindowSharingNone (0)"
+        );
+        assert_eq!(
+            spec.window_level, 3,
+            "PiP panel must sit at NSFloatingWindowLevel (3)"
+        );
         assert!(spec.non_activating, "PiP panel must be non-activating");
         assert!(spec.draggable, "PiP panel must be draggable");
     }
@@ -1235,13 +1304,22 @@ mod tests {
         let empty_rgba = render_pip_chrome_rgba(false);
         assert_eq!(live_rgba.len(), CHROME_PX_W * CHROME_PX_H * 4);
         assert_eq!(empty_rgba.len(), CHROME_PX_W * CHROME_PX_H * 4);
-        assert_ne!(live_rgba, empty_rgba, "live vs empty chrome should differ visually");
+        assert_ne!(
+            live_rgba, empty_rgba,
+            "live vs empty chrome should differ visually"
+        );
         assert!(live_rgba.iter().any(|&b| b > 0));
 
         assert_eq!(format_pip_status(false, None, 0), "PiP closed");
         assert_eq!(format_pip_status(true, None, 0), "PiP open · empty");
-        assert_eq!(format_pip_status(true, Some("RobloxStudio"), 1), "PiP open · RobloxStudio");
-        assert_eq!(format_pip_status(true, Some("RobloxStudio"), 3), "PiP open · RobloxStudio (+2)");
+        assert_eq!(
+            format_pip_status(true, Some("RobloxStudio"), 1),
+            "PiP open · RobloxStudio"
+        );
+        assert_eq!(
+            format_pip_status(true, Some("RobloxStudio"), 3),
+            "PiP open · RobloxStudio (+2)"
+        );
 
         let (t, f) = format_pip_labels(Some("Safari"), 2, Some((1440.0, 900.0)));
         assert_eq!(t, "Ghost · Safari");
@@ -1270,21 +1348,34 @@ mod tests {
         let id1 = st.claim_spawn().expect("first spawn must succeed");
         assert_eq!(id1, 1);
         assert!(st.worker_alive);
-        assert_eq!(st.claim_spawn(), None, "duplicate spawn while alive must be rejected");
+        assert_eq!(
+            st.claim_spawn(),
+            None,
+            "duplicate spawn while alive must be rejected"
+        );
 
         // Worker 1 hits loop exit under lock and calls finish_worker(1), then show() races in
         // and spawns worker 2 BEFORE Worker 1's WorkerAliveGuard::drop runs!
         st.finish_worker(id1);
         assert!(!st.worker_alive);
-        let id2 = st.claim_spawn().expect("second spawn must succeed after worker 1 exit");
+        let id2 = st
+            .claim_spawn()
+            .expect("second spawn must succeed after worker 1 exit");
         assert_eq!(id2, 2);
         assert!(st.worker_alive);
 
         // Stale WorkerAliveGuard::drop for worker 1 runs -> MUST NOT clobber worker 2!
         st.finish_worker(id1);
-        assert!(st.worker_alive, "stale worker 1 drop must never clear worker 2's worker_alive");
+        assert!(
+            st.worker_alive,
+            "stale worker 1 drop must never clear worker 2's worker_alive"
+        );
         assert_eq!(st.worker_id, id2);
-        assert_eq!(st.claim_spawn(), None, "subsequent show() must see worker 2 still alive");
+        assert_eq!(
+            st.claim_spawn(),
+            None,
+            "subsequent show() must see worker 2 still alive"
+        );
 
         // Only worker 2 finishing clears worker_alive.
         st.finish_worker(id2);

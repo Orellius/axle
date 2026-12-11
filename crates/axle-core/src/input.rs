@@ -81,11 +81,21 @@ pub fn evaluate_idle(idle_secs: f64, threshold_secs: f64) -> IdleDecision {
     if !threshold_secs.is_finite() || threshold_secs <= 0.0 {
         return IdleDecision::Bypassed;
     }
-    let clamped = if idle_secs.is_finite() && idle_secs >= 0.0 { idle_secs } else { 0.0 };
-    if clamped >= threshold_secs {
-        IdleDecision::Idle { idle_secs: clamped, threshold_secs }
+    let clamped = if idle_secs.is_finite() && idle_secs >= 0.0 {
+        idle_secs
     } else {
-        IdleDecision::UserActive { idle_secs: clamped, threshold_secs }
+        0.0
+    };
+    if clamped >= threshold_secs {
+        IdleDecision::Idle {
+            idle_secs: clamped,
+            threshold_secs,
+        }
+    } else {
+        IdleDecision::UserActive {
+            idle_secs: clamped,
+            threshold_secs,
+        }
     }
 }
 
@@ -148,7 +158,12 @@ impl InputPolicy {
     }
 
     /// Attach Spike S9b Smart Background Pointer & Ghost Display routing metadata.
-    pub fn with_smart_bg_pointer(mut self, smart_bg_pointer: bool, signed_auth_available: bool, ghost_attached: bool) -> Self {
+    pub fn with_smart_bg_pointer(
+        mut self,
+        smart_bg_pointer: bool,
+        signed_auth_available: bool,
+        ghost_attached: bool,
+    ) -> Self {
         self.smart_bg_pointer = smart_bg_pointer;
         self.signed_auth_available = signed_auth_available;
         self.ghost_attached = ghost_attached;
@@ -231,15 +246,6 @@ pub fn decide_pointer_route(ctx: PointerRouteContext) -> PointerRoute {
     PointerRoute::ForegroundLease
 }
 
-/// Verification-backed fallback decision after a [`PointerRoute::SignedBgPost`] or
-/// [`PointerRoute::GhostDisplayRoute`] pointer attempt.
-///
-/// - If delivery failed with an error, falls back to idle-gated foreground (`FallbackToForeground`)
-///   or refuses (`RefuseUserActive`) via [`decide_fallback`].
-/// - If delivery returned ok but post-step verification observed no UI/pixel change
-///   (`verification_missed == true`), also triggers idle-gated foreground fallback so hardened
-///   views that silently ignore background events still work when the user is idle without ever
-///   stealing focus from an active user.
 /// Reason string logged when a background pointer event produced no immediate AX delta.
 /// Note: lack of AX delta does NOT prove delivery failure and never triggers silent foreground fallback.
 pub const POINTER_VERIFICATION_MISSED_REASON: &str =
@@ -250,9 +256,15 @@ pub const POINTER_VERIFICATION_MISSED_REASON: &str =
 ///   delta was observed; lack of AX delta does not prove failure and must never silently escalate).
 /// - `delivery_error == Some(err)` -> `FallbackDecision::RequiresForeground` (explicit refusal,
 ///   zero silent foreground fallback).
-pub fn decide_pointer_fallback(delivery_error: Option<&str>, _verification_missed: bool, _idle: IdleDecision) -> FallbackDecision {
+pub fn decide_pointer_fallback(
+    delivery_error: Option<&str>,
+    _verification_missed: bool,
+    _idle: IdleDecision,
+) -> FallbackDecision {
     if let Some(err) = delivery_error {
-        return FallbackDecision::RequiresForeground { reason: err.to_string() };
+        return FallbackDecision::RequiresForeground {
+            reason: err.to_string(),
+        };
     }
     FallbackDecision::BackgroundSucceeded
 }
@@ -303,7 +315,9 @@ impl std::fmt::Display for PhysicalModifierConflict {
 impl std::error::Error for PhysicalModifierConflict {}
 
 /// Check whether physical hardware HID modifiers or buttons conflict with a background action.
-pub fn check_physical_modifier_conflict(state: PhysicalInputState) -> Result<(), PhysicalModifierConflict> {
+pub fn check_physical_modifier_conflict(
+    state: PhysicalInputState,
+) -> Result<(), PhysicalModifierConflict> {
     if !state.has_conflict() {
         return Ok(());
     }
@@ -359,7 +373,11 @@ pub enum FallbackDecision {
     RequiresForeground { reason: String },
     /// Background delivery failed/unavailable and user is active: refuse instead of stealing
     /// focus.
-    RefuseUserActive { reason: String, idle_secs: f64, threshold_secs: f64 },
+    RefuseUserActive {
+        reason: String,
+        idle_secs: f64,
+        threshold_secs: f64,
+    },
 }
 
 /// Decision when background delivery has already failed or was bypassed.
@@ -369,7 +387,11 @@ pub enum ForegroundFallbackDecision {
     RequiresForeground { reason: String },
     /// Foreground was explicitly authorized (`IdleDecision::Bypassed` / `ForegroundExplicit`).
     AllowExplicitForeground { reason: String },
-    RefuseUserActive { reason: String, idle_secs: f64, threshold_secs: f64 },
+    RefuseUserActive {
+        reason: String,
+        idle_secs: f64,
+        threshold_secs: f64,
+    },
 }
 
 /// Phase 2 foreground decision:
@@ -378,19 +400,20 @@ pub enum ForegroundFallbackDecision {
 /// - `IdleDecision::UserActive` -> `RefuseUserActive`
 pub fn decide_foreground_fallback(reason: &str, idle: IdleDecision) -> ForegroundFallbackDecision {
     match idle {
-        IdleDecision::Bypassed => {
-            ForegroundFallbackDecision::AllowExplicitForeground { reason: reason.to_string() }
-        }
-        IdleDecision::Idle { .. } => {
-            ForegroundFallbackDecision::RequiresForeground { reason: reason.to_string() }
-        }
-        IdleDecision::UserActive { idle_secs, threshold_secs } => {
-            ForegroundFallbackDecision::RefuseUserActive {
-                reason: reason.to_string(),
-                idle_secs,
-                threshold_secs,
-            }
-        }
+        IdleDecision::Bypassed => ForegroundFallbackDecision::AllowExplicitForeground {
+            reason: reason.to_string(),
+        },
+        IdleDecision::Idle { .. } => ForegroundFallbackDecision::RequiresForeground {
+            reason: reason.to_string(),
+        },
+        IdleDecision::UserActive {
+            idle_secs,
+            threshold_secs,
+        } => ForegroundFallbackDecision::RefuseUserActive {
+            reason: reason.to_string(),
+            idle_secs,
+            threshold_secs,
+        },
     }
 }
 
@@ -407,9 +430,15 @@ pub fn decide_fallback(bg_error: Option<&str>, idle: IdleDecision) -> FallbackDe
         | ForegroundFallbackDecision::RequiresForeground { reason } => {
             FallbackDecision::RequiresForeground { reason }
         }
-        ForegroundFallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
-            FallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs }
-        }
+        ForegroundFallbackDecision::RefuseUserActive {
+            reason,
+            idle_secs,
+            threshold_secs,
+        } => FallbackDecision::RefuseUserActive {
+            reason,
+            idle_secs,
+            threshold_secs,
+        },
     }
 }
 
@@ -423,8 +452,14 @@ pub fn plan_input(intent: &Intent, node: Option<&Node>, policy: InputPolicy) -> 
 
     let push_fg = |methods: &mut Vec<Method>, blocked: &mut Option<FallbackBlock>| match policy.idle {
         IdleDecision::Idle { .. } | IdleDecision::Bypassed => methods.push(Method::ForegroundClick),
-        IdleDecision::UserActive { idle_secs, threshold_secs } => {
-            *blocked = Some(FallbackBlock::UserActive { idle_secs, threshold_secs });
+        IdleDecision::UserActive {
+            idle_secs,
+            threshold_secs,
+        } => {
+            *blocked = Some(FallbackBlock::UserActive {
+                idle_secs,
+                threshold_secs,
+            });
         }
     };
 
@@ -483,7 +518,10 @@ pub fn plan_input(intent: &Intent, node: Option<&Node>, policy: InputPolicy) -> 
         }
     }
 
-    InputPlan { methods, foreground_blocked }
+    InputPlan {
+        methods,
+        foreground_blocked,
+    }
 }
 
 /// Legacy candidate planner (no `BgPost`, foreground permitted). Prefer [`plan_input`] when
@@ -494,7 +532,12 @@ pub fn plan(intent: &Intent, node: Option<&Node>) -> Vec<Method> {
 
 /// Convert a global screen point (Quartz/AX top-left origin) into window-local coordinates for
 /// `CGEventSetWindowLocation` (`window_local = screen_point - window_origin`).
-pub fn window_local_point(screen_x: f64, screen_y: f64, win_origin_x: f64, win_origin_y: f64) -> (f64, f64) {
+pub fn window_local_point(
+    screen_x: f64,
+    screen_y: f64,
+    win_origin_x: f64,
+    win_origin_y: f64,
+) -> (f64, f64) {
     (screen_x - win_origin_x, screen_y - win_origin_y)
 }
 
@@ -514,7 +557,11 @@ pub fn point_in_window(local_x: f64, local_y: f64, win_w: f64, win_h: f64) -> bo
 
 /// A HID click goes to whatever window is on top at that point. Allow it only when the target
 /// app is frontmost and the window under the point belongs to it.
-pub fn hid_click_allowed(target_pid: i32, frontmost_pid: i32, window_owner_at_point: Option<i32>) -> bool {
+pub fn hid_click_allowed(
+    target_pid: i32,
+    frontmost_pid: i32,
+    window_owner_at_point: Option<i32>,
+) -> bool {
     target_pid > 0 && frontmost_pid == target_pid && window_owner_at_point == Some(target_pid)
 }
 
@@ -594,36 +641,101 @@ mod tests {
 
     #[test]
     fn evaluate_idle_handles_thresholds_and_invalid_readings() {
-        assert_eq!(evaluate_idle(5.0, 3.0), IdleDecision::Idle { idle_secs: 5.0, threshold_secs: 3.0 });
-        assert_eq!(evaluate_idle(3.0, 3.0), IdleDecision::Idle { idle_secs: 3.0, threshold_secs: 3.0 });
-        assert_eq!(evaluate_idle(2.99, 3.0), IdleDecision::UserActive { idle_secs: 2.99, threshold_secs: 3.0 });
-        assert_eq!(evaluate_idle(0.0, 3.0), IdleDecision::UserActive { idle_secs: 0.0, threshold_secs: 3.0 });
+        assert_eq!(
+            evaluate_idle(5.0, 3.0),
+            IdleDecision::Idle {
+                idle_secs: 5.0,
+                threshold_secs: 3.0
+            }
+        );
+        assert_eq!(
+            evaluate_idle(3.0, 3.0),
+            IdleDecision::Idle {
+                idle_secs: 3.0,
+                threshold_secs: 3.0
+            }
+        );
+        assert_eq!(
+            evaluate_idle(2.99, 3.0),
+            IdleDecision::UserActive {
+                idle_secs: 2.99,
+                threshold_secs: 3.0
+            }
+        );
+        assert_eq!(
+            evaluate_idle(0.0, 3.0),
+            IdleDecision::UserActive {
+                idle_secs: 0.0,
+                threshold_secs: 3.0
+            }
+        );
         // Sensor glitches (NaN / negative / inf) must conservatively report active (0.0).
-        assert_eq!(evaluate_idle(f64::NAN, 3.0), IdleDecision::UserActive { idle_secs: 0.0, threshold_secs: 3.0 });
-        assert_eq!(evaluate_idle(-1.5, 3.0), IdleDecision::UserActive { idle_secs: 0.0, threshold_secs: 3.0 });
-        assert_eq!(evaluate_idle(f64::INFINITY, 3.0), IdleDecision::UserActive { idle_secs: 0.0, threshold_secs: 3.0 });
+        assert_eq!(
+            evaluate_idle(f64::NAN, 3.0),
+            IdleDecision::UserActive {
+                idle_secs: 0.0,
+                threshold_secs: 3.0
+            }
+        );
+        assert_eq!(
+            evaluate_idle(-1.5, 3.0),
+            IdleDecision::UserActive {
+                idle_secs: 0.0,
+                threshold_secs: 3.0
+            }
+        );
+        assert_eq!(
+            evaluate_idle(f64::INFINITY, 3.0),
+            IdleDecision::UserActive {
+                idle_secs: 0.0,
+                threshold_secs: 3.0
+            }
+        );
         // Non-positive threshold disables the guard explicitly.
         assert_eq!(evaluate_idle(0.1, 0.0), IdleDecision::Bypassed);
         assert_eq!(evaluate_idle(0.1, -1.0), IdleDecision::Bypassed);
-        assert!(IdleDecision::Idle { idle_secs: 3.0, threshold_secs: 3.0 }.allows_foreground());
+        assert!(IdleDecision::Idle {
+            idle_secs: 3.0,
+            threshold_secs: 3.0
+        }
+        .allows_foreground());
         assert!(IdleDecision::Bypassed.allows_foreground());
-        assert!(!IdleDecision::UserActive { idle_secs: 0.5, threshold_secs: 3.0 }.allows_foreground());
+        assert!(!IdleDecision::UserActive {
+            idle_secs: 0.5,
+            threshold_secs: 3.0
+        }
+        .allows_foreground());
     }
 
     #[test]
     fn plan_input_orders_ax_then_bg_post_then_foreground_when_idle() {
         let btn = button(true, true);
-        let p = plan_input(&Intent::Press, Some(&btn), InputPolicy::background_first(true, evaluate_idle(5.0, 3.0)));
-        assert_eq!(p.methods, vec![Method::AxPress, Method::BgPost, Method::ForegroundClick]);
+        let p = plan_input(
+            &Intent::Press,
+            Some(&btn),
+            InputPolicy::background_first(true, evaluate_idle(5.0, 3.0)),
+        );
+        assert_eq!(
+            p.methods,
+            vec![Method::AxPress, Method::BgPost, Method::ForegroundClick]
+        );
         assert_eq!(p.foreground_blocked, None);
 
         let canvas = button(false, true);
-        let p = plan_input(&Intent::Press, Some(&canvas), InputPolicy::background_first(true, evaluate_idle(5.0, 3.0)));
+        let p = plan_input(
+            &Intent::Press,
+            Some(&canvas),
+            InputPolicy::background_first(true, evaluate_idle(5.0, 3.0)),
+        );
         assert_eq!(p.methods, vec![Method::BgPost, Method::ForegroundClick]);
         assert_eq!(p.foreground_blocked, None);
 
         for intent in [Intent::ClickPoint, Intent::Drag, Intent::Scroll] {
-            let p = plan_input(&intent, None, InputPolicy::background_first(true, evaluate_idle(4.0, 3.0)));
+            let p = plan_input(
+                &intent,
+                None,
+                InputPolicy::background_first(true, evaluate_idle(4.0, 3.0)),
+            );
             assert_eq!(p.methods, vec![Method::BgPost, Method::ForegroundClick]);
             assert_eq!(p.foreground_blocked, None);
         }
@@ -633,30 +745,60 @@ mod tests {
     fn plan_input_withholds_foreground_when_user_is_active() {
         let active = evaluate_idle(0.4, 3.0);
         let btn = button(true, true);
-        let p = plan_input(&Intent::Press, Some(&btn), InputPolicy::background_first(true, active));
+        let p = plan_input(
+            &Intent::Press,
+            Some(&btn),
+            InputPolicy::background_first(true, active),
+        );
         assert_eq!(p.methods, vec![Method::AxPress, Method::BgPost]);
-        assert_eq!(p.foreground_blocked, Some(FallbackBlock::UserActive { idle_secs: 0.4, threshold_secs: 3.0 }));
+        assert_eq!(
+            p.foreground_blocked,
+            Some(FallbackBlock::UserActive {
+                idle_secs: 0.4,
+                threshold_secs: 3.0
+            })
+        );
 
         // If background symbols are unavailable AND user is active, ClickPoint yields empty methods + block.
-        let p = plan_input(&Intent::ClickPoint, None, InputPolicy::background_first(false, active));
+        let p = plan_input(
+            &Intent::ClickPoint,
+            None,
+            InputPolicy::background_first(false, active),
+        );
         assert!(p.methods.is_empty());
-        assert_eq!(p.foreground_blocked, Some(FallbackBlock::UserActive { idle_secs: 0.4, threshold_secs: 3.0 }));
+        assert_eq!(
+            p.foreground_blocked,
+            Some(FallbackBlock::UserActive {
+                idle_secs: 0.4,
+                threshold_secs: 3.0
+            })
+        );
 
         // Forced foreground still respects user-idle guard.
         let p = plan_input(&Intent::ClickPoint, None, InputPolicy::foreground_forced(active));
         assert!(p.methods.is_empty());
-        assert_eq!(p.foreground_blocked, Some(FallbackBlock::UserActive { idle_secs: 0.4, threshold_secs: 3.0 }));
+        assert_eq!(
+            p.foreground_blocked,
+            Some(FallbackBlock::UserActive {
+                idle_secs: 0.4,
+                threshold_secs: 3.0
+            })
+        );
     }
 
     #[test]
     fn decide_foreground_fallback_matrix() {
         assert_eq!(
             decide_foreground_fallback("bg failed", evaluate_idle(5.0, 3.0)),
-            ForegroundFallbackDecision::RequiresForeground { reason: "bg failed".into() }
+            ForegroundFallbackDecision::RequiresForeground {
+                reason: "bg failed".into()
+            }
         );
         assert_eq!(
             decide_foreground_fallback("bg failed", IdleDecision::Bypassed),
-            ForegroundFallbackDecision::AllowExplicitForeground { reason: "bg failed".into() }
+            ForegroundFallbackDecision::AllowExplicitForeground {
+                reason: "bg failed".into()
+            }
         );
         assert_eq!(
             decide_foreground_fallback("bg failed", evaluate_idle(0.5, 3.0)),
@@ -671,32 +813,61 @@ mod tests {
     #[test]
     fn plan_input_respects_disabled_controls_and_key_intents() {
         let disabled = button(true, false);
-        let p = plan_input(&Intent::Press, Some(&disabled), InputPolicy::background_first(true, evaluate_idle(10.0, 3.0)));
+        let p = plan_input(
+            &Intent::Press,
+            Some(&disabled),
+            InputPolicy::background_first(true, evaluate_idle(10.0, 3.0)),
+        );
         assert!(p.methods.is_empty());
         assert_eq!(p.foreground_blocked, None);
 
-        let p = plan_input(&Intent::Key, None, InputPolicy::background_first(true, evaluate_idle(10.0, 3.0)));
+        let p = plan_input(
+            &Intent::Key,
+            None,
+            InputPolicy::background_first(true, evaluate_idle(10.0, 3.0)),
+        );
         assert_eq!(p.methods, vec![Method::BgPost, Method::ForegroundClick]);
 
-        let p = plan_input(&Intent::Key, None, InputPolicy::background_first(false, evaluate_idle(0.2, 3.0)));
+        let p = plan_input(
+            &Intent::Key,
+            None,
+            InputPolicy::background_first(false, evaluate_idle(0.2, 3.0)),
+        );
         assert_eq!(p.methods, vec![Method::FocusThenKeysToPid]);
-        assert_eq!(p.foreground_blocked, Some(FallbackBlock::UserActive { idle_secs: 0.2, threshold_secs: 3.0 }));
+        assert_eq!(
+            p.foreground_blocked,
+            Some(FallbackBlock::UserActive {
+                idle_secs: 0.2,
+                threshold_secs: 3.0
+            })
+        );
     }
 
     #[test]
     fn decide_fallback_matrix() {
-        assert_eq!(decide_fallback(None, evaluate_idle(0.0, 3.0)), FallbackDecision::BackgroundSucceeded);
+        assert_eq!(
+            decide_fallback(None, evaluate_idle(0.0, 3.0)),
+            FallbackDecision::BackgroundSucceeded
+        );
         assert_eq!(
             decide_fallback(Some("symbols missing"), evaluate_idle(6.0, 3.0)),
-            FallbackDecision::RequiresForeground { reason: "symbols missing".into() }
+            FallbackDecision::RequiresForeground {
+                reason: "symbols missing".into()
+            }
         );
         assert_eq!(
             decide_fallback(Some("symbols missing"), IdleDecision::Bypassed),
-            FallbackDecision::RequiresForeground { reason: "symbols missing".into() }
+            FallbackDecision::RequiresForeground {
+                reason: "symbols missing".into()
+            }
         );
         assert_eq!(
             decide_fallback(Some("symbols missing"), evaluate_idle(1.2, 3.0)),
-            FallbackDecision::RefuseUserActive { reason: "symbols missing".into(), idle_secs: 1.2, threshold_secs: 3.0 }
+            FallbackDecision::RefuseUserActive {
+                reason: "symbols missing".into(),
+                idle_secs: 1.2,
+                threshold_secs: 3.0
+            }
         );
     }
 
@@ -714,16 +885,34 @@ mod tests {
     #[test]
     fn same_app_occlusion_detects_floating_same_app_windows_and_allows_popups() {
         // Another window of the same app covers the point -> occluded.
-        assert_eq!(same_app_occlusion_window(100, 500, Some((100, Some(501))), false), Some(501));
+        assert_eq!(
+            same_app_occlusion_window(100, 500, Some((100, Some(501))), false),
+            Some(501)
+        );
         // Own popup (menu / dropdown) of the same app -> allowed.
-        assert_eq!(same_app_occlusion_window(100, 500, Some((100, Some(501))), true), None);
+        assert_eq!(
+            same_app_occlusion_window(100, 500, Some((100, Some(501))), true),
+            None
+        );
         // Same window -> allowed.
-        assert_eq!(same_app_occlusion_window(100, 500, Some((100, Some(500))), false), None);
+        assert_eq!(
+            same_app_occlusion_window(100, 500, Some((100, Some(500))), false),
+            None
+        );
         // Different app's window -> not same-app occlusion.
-        assert_eq!(same_app_occlusion_window(100, 500, Some((200, Some(999))), false), None);
+        assert_eq!(
+            same_app_occlusion_window(100, 500, Some((200, Some(999))), false),
+            None
+        );
         // Unknown target window (0) or no window under point -> allowed.
-        assert_eq!(same_app_occlusion_window(100, 0, Some((100, Some(501))), false), None);
-        assert_eq!(same_app_occlusion_window(100, 500, Some((100, None)), false), None);
+        assert_eq!(
+            same_app_occlusion_window(100, 0, Some((100, Some(501))), false),
+            None
+        );
+        assert_eq!(
+            same_app_occlusion_window(100, 500, Some((100, None)), false),
+            None
+        );
         assert_eq!(same_app_occlusion_window(100, 500, None, false), None);
     }
 
@@ -742,45 +931,106 @@ mod tests {
         assert_eq!(decide_pointer_route(base), PointerRoute::GhostDisplayRoute);
 
         // Non-ghost window with smart_bg_pointer == false routes strictly to ForegroundLease.
-        let non_ghost_off = PointerRouteContext { ghost_attached: false, ..base };
+        let non_ghost_off = PointerRouteContext {
+            ghost_attached: false,
+            ..base
+        };
         assert_eq!(decide_pointer_route(non_ghost_off), PointerRoute::ForegroundLease);
 
         // With smart_bg_pointer == true + ghost_attached == true -> prefers GhostDisplayRoute!
-        let ghost = PointerRouteContext { smart_bg_pointer: true, ..base };
+        let ghost = PointerRouteContext {
+            smart_bg_pointer: true,
+            ..base
+        };
         assert_eq!(decide_pointer_route(ghost), PointerRoute::GhostDisplayRoute);
 
         // GhostDisplayRoute wins even if signed_auth_ok is false (window is isolated off-screen).
-        let ghost_no_sign = PointerRouteContext { signed_auth_ok: false, ..ghost };
-        assert_eq!(decide_pointer_route(ghost_no_sign), PointerRoute::GhostDisplayRoute);
+        let ghost_no_sign = PointerRouteContext {
+            signed_auth_ok: false,
+            ..ghost
+        };
+        assert_eq!(
+            decide_pointer_route(ghost_no_sign),
+            PointerRoute::GhostDisplayRoute
+        );
 
         // hold_ms > 0 MUST ALWAYS route to ForegroundLease (M4 crash-marker + SIGKILL contract).
-        assert_eq!(decide_pointer_route(PointerRouteContext { hold_ms: 1, ..ghost }), PointerRoute::ForegroundLease);
-        assert_eq!(decide_pointer_route(PointerRouteContext { hold_ms: 1500, ghost_attached: false, ..ghost }), PointerRoute::ForegroundLease);
+        assert_eq!(
+            decide_pointer_route(PointerRouteContext { hold_ms: 1, ..ghost }),
+            PointerRoute::ForegroundLease
+        );
+        assert_eq!(
+            decide_pointer_route(PointerRouteContext {
+                hold_ms: 1500,
+                ghost_attached: false,
+                ..ghost
+            }),
+            PointerRoute::ForegroundLease
+        );
 
         // force_foreground or UseMode::Front ALWAYS route to ForegroundLease.
-        assert_eq!(decide_pointer_route(PointerRouteContext { force_foreground: true, ..ghost }), PointerRoute::ForegroundLease);
-        assert_eq!(decide_pointer_route(PointerRouteContext { use_mode: UseMode::Front, ..ghost }), PointerRoute::ForegroundLease);
+        assert_eq!(
+            decide_pointer_route(PointerRouteContext {
+                force_foreground: true,
+                ..ghost
+            }),
+            PointerRoute::ForegroundLease
+        );
+        assert_eq!(
+            decide_pointer_route(PointerRouteContext {
+                use_mode: UseMode::Front,
+                ..ghost
+            }),
+            PointerRoute::ForegroundLease
+        );
 
         // Not on Ghost Display + symbols ok + signed auth ok -> SignedBgPost.
-        let signed = PointerRouteContext { ghost_attached: false, ..ghost };
+        let signed = PointerRouteContext {
+            ghost_attached: false,
+            ..ghost
+        };
         assert_eq!(decide_pointer_route(signed), PointerRoute::SignedBgPost);
 
         // Missing signing or missing bg mouse symbols -> auto-fallback to ForegroundLease.
-        assert_eq!(decide_pointer_route(PointerRouteContext { signed_auth_ok: false, ..signed }), PointerRoute::ForegroundLease);
-        assert_eq!(decide_pointer_route(PointerRouteContext { bg_mouse_symbols_ok: false, ..signed }), PointerRoute::ForegroundLease);
+        assert_eq!(
+            decide_pointer_route(PointerRouteContext {
+                signed_auth_ok: false,
+                ..signed
+            }),
+            PointerRoute::ForegroundLease
+        );
+        assert_eq!(
+            decide_pointer_route(PointerRouteContext {
+                bg_mouse_symbols_ok: false,
+                ..signed
+            }),
+            PointerRoute::ForegroundLease
+        );
 
         // InputPolicy builder + pointer_route integration:
         let idle = evaluate_idle(5.0, 3.0);
         let default_pol = InputPolicy::background_first(true, idle);
         assert!(!default_pol.smart_bg_pointer);
-        assert_eq!(default_pol.pointer_route(UseMode::Background, 0), PointerRoute::ForegroundLease);
+        assert_eq!(
+            default_pol.pointer_route(UseMode::Background, 0),
+            PointerRoute::ForegroundLease
+        );
 
         let s9b_signed = default_pol.with_smart_bg_pointer(true, true, false);
-        assert_eq!(s9b_signed.pointer_route(UseMode::Background, 0), PointerRoute::SignedBgPost);
-        assert_eq!(s9b_signed.pointer_route(UseMode::Background, 200), PointerRoute::ForegroundLease);
+        assert_eq!(
+            s9b_signed.pointer_route(UseMode::Background, 0),
+            PointerRoute::SignedBgPost
+        );
+        assert_eq!(
+            s9b_signed.pointer_route(UseMode::Background, 200),
+            PointerRoute::ForegroundLease
+        );
 
         let s9b_ghost = default_pol.with_smart_bg_pointer(true, true, true);
-        assert_eq!(s9b_ghost.pointer_route(UseMode::Background, 0), PointerRoute::GhostDisplayRoute);
+        assert_eq!(
+            s9b_ghost.pointer_route(UseMode::Background, 0),
+            PointerRoute::GhostDisplayRoute
+        );
     }
 
     #[test]
@@ -789,31 +1039,51 @@ mod tests {
         let active = evaluate_idle(0.3, 3.0);
 
         // Delivered & verified -> no fallback.
-        assert_eq!(decide_pointer_fallback(None, false, active), FallbackDecision::BackgroundSucceeded);
+        assert_eq!(
+            decide_pointer_fallback(None, false, active),
+            FallbackDecision::BackgroundSucceeded
+        );
         // Delivery error -> explicit RequiresForeground (never silent Foreground fallback).
         assert_eq!(
             decide_pointer_fallback(Some("signing null"), false, idle),
-            FallbackDecision::RequiresForeground { reason: "signing null".into() }
+            FallbackDecision::RequiresForeground {
+                reason: "signing null".into()
+            }
         );
         assert_eq!(
             decide_pointer_fallback(Some("signing null"), false, active),
-            FallbackDecision::RequiresForeground { reason: "signing null".into() }
+            FallbackDecision::RequiresForeground {
+                reason: "signing null".into()
+            }
         );
         // Lack of AX delta does NOT prove failure and MUST NOT trigger foreground fallback.
-        assert_eq!(decide_pointer_fallback(None, true, idle), FallbackDecision::BackgroundSucceeded);
-        assert_eq!(decide_pointer_fallback(None, true, active), FallbackDecision::BackgroundSucceeded);
+        assert_eq!(
+            decide_pointer_fallback(None, true, idle),
+            FallbackDecision::BackgroundSucceeded
+        );
+        assert_eq!(
+            decide_pointer_fallback(None, true, active),
+            FallbackDecision::BackgroundSucceeded
+        );
     }
 
     #[test]
     fn physical_modifier_conflict_detects_held_keys_and_buttons() {
         assert!(check_physical_modifier_conflict(PhysicalInputState::default()).is_ok());
 
-        let shift_held = PhysicalInputState { shift: true, ..Default::default() };
+        let shift_held = PhysicalInputState {
+            shift: true,
+            ..Default::default()
+        };
         let err = check_physical_modifier_conflict(shift_held).unwrap_err();
         assert_eq!(err.modifiers, vec!["shift"]);
         assert!(err.buttons.is_empty());
 
-        let combo = PhysicalInputState { command: true, left_button: true, ..Default::default() };
+        let combo = PhysicalInputState {
+            command: true,
+            left_button: true,
+            ..Default::default()
+        };
         let err = check_physical_modifier_conflict(combo).unwrap_err();
         assert_eq!(err.modifiers, vec!["cmd"]);
         assert_eq!(err.buttons, vec!["left"]);

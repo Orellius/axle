@@ -11,6 +11,10 @@ mod ax;
 mod bg_input;
 mod capture;
 mod clip;
+mod drawn;
+mod ghost_display;
+mod ghost_pip;
+mod incremental_ocr;
 mod input;
 mod log;
 mod menu;
@@ -21,16 +25,12 @@ mod overlay;
 mod peer_auth;
 mod policy;
 mod prefs;
+mod prompt;
 mod server;
 mod shutdown;
-mod drawn;
 mod stop;
-mod ui;
-mod prompt;
-mod ghost_display;
-mod ghost_pip;
-mod incremental_ocr;
 mod stream_watch;
+mod ui;
 mod watch_me;
 mod watcher;
 
@@ -46,7 +46,11 @@ fn main() {
         "grants" => println!("{}", serde_json::to_string(&ax::grants()).unwrap()),
         "request-grants" => {
             let g = ax::request_grants();
-            logf!("request-grants: accessibility={} screen_recording={}", g.accessibility, g.screen_recording);
+            logf!(
+                "request-grants: accessibility={} screen_recording={}",
+                g.accessibility,
+                g.screen_recording
+            );
         }
         "--version" => println!("axle-agent {}", env!("CARGO_PKG_VERSION")),
         other => {
@@ -62,7 +66,9 @@ fn serve() {
     logf!(
         "agent {} starting: exe={} socket={} accessibility={} screen_recording={}",
         env!("CARGO_PKG_VERSION"),
-        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+        std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
         path.display(),
         g.accessibility,
         g.screen_recording
@@ -200,7 +206,9 @@ fn hook_cancel_recording() {
     menubar::refresh_status();
 }
 
-fn saved_workflow_meta_to_menu_item(meta: watch_me::SavedWorkflowMeta) -> menubar_hooks::SavedRecordingItem {
+fn saved_workflow_meta_to_menu_item(
+    meta: watch_me::SavedWorkflowMeta,
+) -> menubar_hooks::SavedRecordingItem {
     let subtitle = if !meta.app.is_empty() && meta.step_count > 0 {
         let app = axle_core::serialize::clip(&meta.app, 18);
         Some(format!(

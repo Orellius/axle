@@ -134,7 +134,13 @@ mod tests {
         let args = build_tart_run_args("axle-macos-gate");
         assert_eq!(
             args,
-            vec!["run", "--no-graphics", "--no-clipboard", "--no-usb-accessories", "axle-macos-gate"]
+            vec![
+                "run",
+                "--no-graphics",
+                "--no-clipboard",
+                "--no-usb-accessories",
+                "axle-macos-gate"
+            ]
         );
     }
 
@@ -143,12 +149,18 @@ mod tests {
         let ok = clean_preflight();
         assert_eq!(evaluate_runner_verdict(&ok, Some(0), false), RunnerVerdict::Pass);
         assert_eq!(evaluate_runner_verdict(&ok, Some(1), false), RunnerVerdict::Fail);
-        assert_eq!(evaluate_runner_verdict(&ok, Some(0), true), RunnerVerdict::Invalid);
+        assert_eq!(
+            evaluate_runner_verdict(&ok, Some(0), true),
+            RunnerVerdict::Invalid
+        );
         assert_eq!(evaluate_runner_verdict(&ok, None, false), RunnerVerdict::Invalid);
 
         let mut bad_hash = ok.clone();
         bad_hash.binary_sha256_match = false;
         assert_eq!(bad_hash.failures(), vec!["binary_sha256_mismatch"]);
-        assert_eq!(evaluate_runner_verdict(&bad_hash, Some(0), false), RunnerVerdict::Invalid);
+        assert_eq!(
+            evaluate_runner_verdict(&bad_hash, Some(0), false),
+            RunnerVerdict::Invalid
+        );
     }
 }

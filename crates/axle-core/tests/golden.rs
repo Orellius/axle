@@ -22,18 +22,31 @@ fn check(golden: &str, actual: &str) {
         std::fs::write(&path, actual).unwrap();
         return;
     }
-    let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing golden {golden}; run with AXLE_UPDATE_GOLDEN=1"));
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("missing golden {golden}; run with AXLE_UPDATE_GOLDEN=1"));
     assert_eq!(actual, expected, "golden {golden} differs");
 }
 
 #[test]
 fn textedit_pruned() {
-    check("textedit.txt", &render(&lines(&load("textedit.json"), Options::default())));
+    check(
+        "textedit.txt",
+        &render(&lines(&load("textedit.json"), Options::default())),
+    );
 }
 
 #[test]
 fn textedit_unpruned() {
-    check("textedit.full.txt", &render(&lines(&load("textedit.json"), Options { prune: false, max_depth: None })));
+    check(
+        "textedit.full.txt",
+        &render(&lines(
+            &load("textedit.json"),
+            Options {
+                prune: false,
+                max_depth: None,
+            },
+        )),
+    );
 }
 
 #[test]
@@ -45,7 +58,10 @@ fn textedit_diff() {
 
 #[test]
 fn hebrew_escaping() {
-    check("hebrew.txt", &render(&lines(&load("hebrew.json"), Options::default())));
+    check(
+        "hebrew.txt",
+        &render(&lines(&load("hebrew.json"), Options::default())),
+    );
 }
 
 #[test]

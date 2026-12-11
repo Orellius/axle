@@ -35,7 +35,8 @@ use axle_core::workflow::{self, CompiledWorkflow, RawRecordedEvent};
 use core_foundation::base::{CFRelease, CFRetain, CFTypeRef, TCFType};
 use core_foundation::runloop::{kCFRunLoopCommonModes, kCFRunLoopDefaultMode, CFRunLoop};
 use core_graphics::event::{
-    CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, CallbackResult, EventField,
+    CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, CallbackResult,
+    EventField,
 };
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +54,12 @@ const MAX_RAW_EVENTS: usize = 10_000;
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
-    fn AXUIElementCopyElementAtPosition(app: AXUIElementRef, x: f32, y: f32, e: *mut AXUIElementRef) -> ax::AXError;
+    fn AXUIElementCopyElementAtPosition(
+        app: AXUIElementRef,
+        x: f32,
+        y: f32,
+        e: *mut AXUIElementRef,
+    ) -> ax::AXError;
     fn AXUIElementGetPid(e: AXUIElementRef, pid: *mut i32) -> ax::AXError;
     fn AXUIElementSetMessagingTimeout(e: AXUIElementRef, secs: f32) -> ax::AXError;
 }
@@ -229,7 +235,14 @@ impl MacOsSampleResolver {
         }
     }
 
-    fn resolve_click_ax(&self, gx: f64, gy: f64, button: &'static str, count: u32, flags: u64) -> Option<RawRecordedEvent> {
+    fn resolve_click_ax(
+        &self,
+        gx: f64,
+        gy: f64,
+        button: &'static str,
+        count: u32,
+        flags: u64,
+    ) -> Option<RawRecordedEvent> {
         let sys = Ax(unsafe { AXUIElementCreateSystemWide() });
         unsafe { AXUIElementSetMessagingTimeout(sys.0, 0.25) };
         let mut raw_el: AXUIElementRef = null();
@@ -249,7 +262,8 @@ impl MacOsSampleResolver {
                     return None;
                 }
                 // Never read AXValue: only semantic identity attributes.
-                let label = ax::attr_str(el.0, "AXTitle").or_else(|| ax::attr_str(el.0, "AXDescription"));
+                let label =
+                    ax::attr_str(el.0, "AXTitle").or_else(|| ax::attr_str(el.0, "AXDescription"));
                 let identifier = ax::attr_str(el.0, "AXIdentifier");
                 let win = if role.as_deref() == Some("AXWindow") {
                     Some(Ax::retain(el.0 as CFTypeRef))
@@ -329,9 +343,14 @@ impl MacOsSampleResolver {
             return Err(());
         }
         // Never read AXValue!
-        let label = ax::attr_str(focused.0, "AXTitle").or_else(|| ax::attr_str(focused.0, "AXDescription"));
+        let label =
+            ax::attr_str(focused.0, "AXTitle").or_else(|| ax::attr_str(focused.0, "AXDescription"));
         let identifier = ax::attr_str(focused.0, "AXIdentifier");
-        Ok(FocusedFieldMeta { role, label, identifier })
+        Ok(FocusedFieldMeta {
+            role,
+            label,
+            identifier,
+        })
     }
 
     fn resolve_printable(&self) -> Option<RawRecordedEvent> {
@@ -381,10 +400,11 @@ impl MacOsSampleResolver {
         if workflow::is_hard_denied(&info.name, info.bundle_id.as_deref()) {
             return None;
         }
-        let (lx, ly) = match win_id.and_then(|wid| apps::window_list(true).into_iter().find(|w| w.id == wid)) {
-            Some(w) => (gx - w.frame.x, gy - w.frame.y),
-            None => (gx, gy),
-        };
+        let (lx, ly) =
+            match win_id.and_then(|wid| apps::window_list(true).into_iter().find(|w| w.id == wid)) {
+                Some(w) => (gx - w.frame.x, gy - w.frame.y),
+                None => (gx, gy),
+            };
         Some(RawRecordedEvent::Scroll {
             app: info.name,
             bundle_id: info.bundle_id,
@@ -398,7 +418,13 @@ impl MacOsSampleResolver {
 impl SampleResolver for MacOsSampleResolver {
     fn resolve(&self, sample: TapSample) -> Option<RawRecordedEvent> {
         match sample {
-            TapSample::Click { x, y, button, count, flags } => self.resolve_click_ax(x, y, button, count, flags),
+            TapSample::Click {
+                x,
+                y,
+                button,
+                count,
+                flags,
+            } => self.resolve_click_ax(x, y, button, count, flags),
             TapSample::PrintableKey => self.resolve_printable(),
             TapSample::KeyChord { chord } => self.resolve_chord(chord),
             TapSample::Scroll { x, y, dy } => self.resolve_scroll(x, y, dy),
@@ -445,7 +471,11 @@ impl Drop for RunLoopStopper {
 /// if stopped prior to entering the mode, the loop exits cleanly in ≤ 100 ms.
 fn run_loop_until_inactive(active: &AtomicBool) {
     while active.load(Ordering::Acquire) {
-        let _ = CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, Duration::from_millis(100), false);
+        let _ = CFRunLoop::run_in_mode(
+            unsafe { kCFRunLoopDefaultMode },
+            Duration::from_millis(100),
+            false,
+        );
     }
 }
 
@@ -736,7 +766,9 @@ pub fn stop_and_save(name: Option<&str>) -> Result<SavedWorkflow, String> {
     // SESSION) so a rapid stop->start cannot overlap two live CGEventTaps or clobber counters.
     let events = {
         let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-        let sess = guard.take().ok_or_else(|| "no Watch Me recording is active".to_string())?;
+        let sess = guard
+            .take()
+            .ok_or_else(|| "no Watch Me recording is active".to_string())?;
         ACTIVE_SESSION_ID.store(0, Ordering::Release);
         RECORDING.store(false, Ordering::Release);
         RECORDED_COUNT.store(0, Ordering::Relaxed);
@@ -775,17 +807,30 @@ fn default_auto_slug(events: &[RawRecordedEvent]) -> String {
     let first_app = events
         .iter()
         .find_map(|e| match e {
-            RawRecordedEvent::Click { app, bundle_id, role, secure, .. }
-                if !workflow::is_hard_denied(app, bundle_id.as_deref()) && !workflow::is_secure_field(role.as_deref(), *secure) =>
+            RawRecordedEvent::Click {
+                app,
+                bundle_id,
+                role,
+                secure,
+                ..
+            } if !workflow::is_hard_denied(app, bundle_id.as_deref())
+                && !workflow::is_secure_field(role.as_deref(), *secure) =>
             {
                 Some(app.as_str())
             }
-            RawRecordedEvent::TextBurst { app, bundle_id, role, secure, .. }
-                if !workflow::is_hard_denied(app, bundle_id.as_deref()) && !workflow::is_secure_field(role.as_deref(), *secure) =>
+            RawRecordedEvent::TextBurst {
+                app,
+                bundle_id,
+                role,
+                secure,
+                ..
+            } if !workflow::is_hard_denied(app, bundle_id.as_deref())
+                && !workflow::is_secure_field(role.as_deref(), *secure) =>
             {
                 Some(app.as_str())
             }
-            RawRecordedEvent::KeyChord { app, bundle_id, .. } | RawRecordedEvent::Scroll { app, bundle_id, .. }
+            RawRecordedEvent::KeyChord { app, bundle_id, .. }
+            | RawRecordedEvent::Scroll { app, bundle_id, .. }
                 if !workflow::is_hard_denied(app, bundle_id.as_deref()) =>
             {
                 Some(app.as_str())
@@ -795,7 +840,10 @@ fn default_auto_slug(events: &[RawRecordedEvent]) -> String {
         .unwrap_or("workflow");
     let app_part = workflow::slugify(first_app);
     let app_short: String = app_part.chars().take(18).collect();
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     workflow::slugify(&format!("watch-{app_short}-{secs}"))
 }
 
@@ -840,9 +888,12 @@ pub fn save_workflow_to_dir(
     let skill_md_path = dir.join("SKILL.md");
     let recording_json_path = dir.join("recording.json");
 
-    std::fs::write(&replay_js_path, rendered.replay_js.as_bytes()).map_err(|e| format!("{}: {e}", replay_js_path.display()))?;
-    std::fs::write(&skill_md_path, rendered.skill_md.as_bytes()).map_err(|e| format!("{}: {e}", skill_md_path.display()))?;
-    std::fs::write(&recording_json_path, rendered.recording_json.as_bytes()).map_err(|e| format!("{}: {e}", recording_json_path.display()))?;
+    std::fs::write(&replay_js_path, rendered.replay_js.as_bytes())
+        .map_err(|e| format!("{}: {e}", replay_js_path.display()))?;
+    std::fs::write(&skill_md_path, rendered.skill_md.as_bytes())
+        .map_err(|e| format!("{}: {e}", skill_md_path.display()))?;
+    std::fs::write(&recording_json_path, rendered.recording_json.as_bytes())
+        .map_err(|e| format!("{}: {e}", recording_json_path.display()))?;
 
     logf!(
         "watch_me: saved {:?} ({} steps, {} params, {} redacted)",
@@ -891,10 +942,11 @@ pub fn list_recordings_in_dir(base_dir: &Path) -> Vec<SavedWorkflowMeta> {
         if !has_replay_js && !rec_path.is_file() {
             continue;
         }
-        let (app, description, step_count, param_count, source) = match std::fs::read_to_string(&rec_path) {
-            Ok(raw) => parse_recording_meta(&raw),
-            Err(_) => (String::new(), String::new(), 0, 0, "unknown".into()),
-        };
+        let (app, description, step_count, param_count, source) =
+            match std::fs::read_to_string(&rec_path) {
+                Ok(raw) => parse_recording_meta(&raw),
+                Err(_) => (String::new(), String::new(), 0, 0, "unknown".into()),
+            };
         out.push(SavedWorkflowMeta {
             name,
             dir: path,
@@ -945,7 +997,11 @@ mod tests {
 
     fn temp_recordings_dir(tag: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let p = std::env::temp_dir().join(format!("axle-watch-me-test-{}-{}-{nanos}", std::process::id(), tag));
+        let p = std::env::temp_dir().join(format!(
+            "axle-watch-me-test-{}-{}-{nanos}",
+            std::process::id(),
+            tag
+        ));
         std::fs::create_dir_all(&p).unwrap();
         p
     }
@@ -967,14 +1023,40 @@ mod tests {
     fn key_classifier_strips_raw_text_keycodes_and_blocks_system_chords() {
         // Printable keys drop their keycode completely into anonymous PrintableKey!
         for code in [0u16, 1, 12, 18, 29, 49] {
-            assert_eq!(classify_key_sample(code, 0), Some(TapSample::PrintableKey), "code {code}");
-            assert_eq!(classify_key_sample(code, FLAG_SHIFT), Some(TapSample::PrintableKey), "shift+code {code}");
+            assert_eq!(
+                classify_key_sample(code, 0),
+                Some(TapSample::PrintableKey),
+                "code {code}"
+            );
+            assert_eq!(
+                classify_key_sample(code, FLAG_SHIFT),
+                Some(TapSample::PrintableKey),
+                "shift+code {code}"
+            );
         }
         // Genuine command shortcuts & navigation keys become KeyChords.
-        assert_eq!(classify_key_sample(1, FLAG_CMD), Some(TapSample::KeyChord { chord: "cmd+s".into() }));
-        assert_eq!(classify_key_sample(36, 0), Some(TapSample::KeyChord { chord: "return".into() }));
-        assert_eq!(classify_key_sample(48, FLAG_SHIFT), Some(TapSample::KeyChord { chord: "shift+tab".into() }));
-        assert_eq!(classify_key_sample(125, 0), Some(TapSample::KeyChord { chord: "down".into() }));
+        assert_eq!(
+            classify_key_sample(1, FLAG_CMD),
+            Some(TapSample::KeyChord {
+                chord: "cmd+s".into()
+            })
+        );
+        assert_eq!(
+            classify_key_sample(36, 0),
+            Some(TapSample::KeyChord {
+                chord: "return".into()
+            })
+        );
+        assert_eq!(
+            classify_key_sample(48, FLAG_SHIFT),
+            Some(TapSample::KeyChord {
+                chord: "shift+tab".into()
+            })
+        );
+        assert_eq!(
+            classify_key_sample(125, 0),
+            Some(TapSample::KeyChord { chord: "down".into() })
+        );
         // System chords (cmd+tab, cmd+space, cmd+shift+4, ctrl+cmd+q) are dropped!
         assert_eq!(classify_key_sample(48, FLAG_CMD), None);
         assert_eq!(classify_key_sample(49, FLAG_CMD), None);
@@ -988,7 +1070,13 @@ mod tests {
         impl SampleResolver for MockResolver {
             fn resolve(&self, sample: TapSample) -> Option<RawRecordedEvent> {
                 match sample {
-                    TapSample::Click { x, y, button, count, flags } if x < 0.0 => {
+                    TapSample::Click {
+                        x,
+                        y,
+                        button,
+                        count,
+                        flags,
+                    } if x < 0.0 => {
                         // Simulate click inside 1Password (HARD_DENY)
                         Some(RawRecordedEvent::Click {
                             app: "1Password".into(),
@@ -1005,7 +1093,13 @@ mod tests {
                             secure: false,
                         })
                     }
-                    TapSample::Click { x, y, button, count, flags } if x > 900.0 => {
+                    TapSample::Click {
+                        x,
+                        y,
+                        button,
+                        count,
+                        flags,
+                    } if x > 900.0 => {
                         // Simulate click on AXSecureTextField
                         Some(RawRecordedEvent::Click {
                             app: "Safari".into(),
@@ -1022,7 +1116,13 @@ mod tests {
                             secure: true,
                         })
                     }
-                    TapSample::Click { x, y, button, count, flags } => Some(RawRecordedEvent::Click {
+                    TapSample::Click {
+                        x,
+                        y,
+                        button,
+                        count,
+                        flags,
+                    } => Some(RawRecordedEvent::Click {
                         app: "Notes".into(),
                         bundle_id: Some("com.apple.Notes".into()),
                         window_title: Some("Scratchpad".into()),
@@ -1065,18 +1165,53 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(64);
         let events = Arc::new(Mutex::new(Vec::new()));
         let count = Arc::new(AtomicUsize::new(0));
-        let worker = RecordingSession::spawn_worker(rx, MockResolver, Arc::clone(&events), Arc::clone(&count), None);
+        let worker = RecordingSession::spawn_worker(
+            rx,
+            MockResolver,
+            Arc::clone(&events),
+            Arc::clone(&count),
+            None,
+        );
 
         // Feed HARD_DENY click, AXSecureTextField click, legit click, 5 anonymous typed keys, cmd+s, scroll.
-        tx.send(TapSample::Click { x: -10.0, y: 10.0, button: "left", count: 1, flags: 0 }).unwrap();
-        tx.send(TapSample::Click { x: 950.0, y: 10.0, button: "left", count: 1, flags: 0 }).unwrap();
-        tx.send(TapSample::Click { x: 120.0, y: 40.0, button: "left", count: 1, flags: 0 }).unwrap();
+        tx.send(TapSample::Click {
+            x: -10.0,
+            y: 10.0,
+            button: "left",
+            count: 1,
+            flags: 0,
+        })
+        .unwrap();
+        tx.send(TapSample::Click {
+            x: 950.0,
+            y: 10.0,
+            button: "left",
+            count: 1,
+            flags: 0,
+        })
+        .unwrap();
+        tx.send(TapSample::Click {
+            x: 120.0,
+            y: 40.0,
+            button: "left",
+            count: 1,
+            flags: 0,
+        })
+        .unwrap();
         for _ in 0..5 {
             // Even though the user typed "s3cr3", PrintableKey never carries the characters!
             tx.send(TapSample::PrintableKey).unwrap();
         }
-        tx.send(TapSample::KeyChord { chord: "cmd+s".into() }).unwrap();
-        tx.send(TapSample::Scroll { x: 200.0, y: 200.0, dy: -180 }).unwrap();
+        tx.send(TapSample::KeyChord {
+            chord: "cmd+s".into(),
+        })
+        .unwrap();
+        tx.send(TapSample::Scroll {
+            x: 200.0,
+            y: 200.0,
+            dy: -180,
+        })
+        .unwrap();
         drop(tx);
         worker.join().unwrap();
 
@@ -1084,7 +1219,8 @@ mod tests {
         assert_eq!(captured.len(), 10);
 
         let dir = temp_recordings_dir("privacy");
-        let saved = save_workflow_to_dir(&dir, Some("My Note Flow"), Some("Title and save"), &captured).unwrap();
+        let saved =
+            save_workflow_to_dir(&dir, Some("My Note Flow"), Some("Title and save"), &captured).unwrap();
         assert_eq!(saved.name, "my-note-flow");
         assert_eq!(saved.app, "Notes");
         assert_eq!(saved.param_count, 1);
@@ -1099,7 +1235,15 @@ mod tests {
         let rec = std::fs::read_to_string(&saved.recording_json_path).unwrap();
 
         for body in [&replay, &skill, &rec] {
-            for forbidden in ["1Password", "Master Vault", "RevealSecret", "AXSecureTextField", "PasswordBox", "s3cr3", "Antigravity"] {
+            for forbidden in [
+                "1Password",
+                "Master Vault",
+                "RevealSecret",
+                "AXSecureTextField",
+                "PasswordBox",
+                "s3cr3",
+                "Antigravity",
+            ] {
                 assert!(!body.contains(forbidden), "leaked {forbidden:?} in:\n{body}");
             }
         }
@@ -1143,7 +1287,10 @@ mod tests {
         let second = save_workflow_to_dir(&dir, None, None, &evs).unwrap();
         assert!(workflow::valid_slug(&first.name));
         assert!(workflow::valid_slug(&second.name));
-        assert_ne!(first.name, second.name, "back-to-back auto saves must not collide");
+        assert_ne!(
+            first.name, second.name,
+            "back-to-back auto saves must not collide"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1184,12 +1331,19 @@ mod tests {
             Arc::clone(&count),
             Some((1, &TEST_ACTIVE_ID, &TEST_COUNT)),
         );
-        tx.send(TapSample::KeyChord { chord: "cmd+s".into() }).unwrap();
+        tx.send(TapSample::KeyChord {
+            chord: "cmd+s".into(),
+        })
+        .unwrap();
         drop(tx);
         worker.join().unwrap();
 
         assert_eq!(count.load(Ordering::Relaxed), 1, "local session count updates");
-        assert_eq!(TEST_COUNT.load(Ordering::Relaxed), 99, "stale worker must not overwrite newer session counter");
+        assert_eq!(
+            TEST_COUNT.load(Ordering::Relaxed),
+            99,
+            "stale worker must not overwrite newer session counter"
+        );
     }
 
     #[test]
@@ -1237,6 +1391,9 @@ mod tests {
         let t0 = std::time::Instant::now();
         handle.join().unwrap();
         drop(stopper);
-        assert!(t0.elapsed() < Duration::from_secs(1), "bounded run_in_mode loop must exit promptly without deadlock");
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "bounded run_in_mode loop must exit promptly without deadlock"
+        );
     }
 }

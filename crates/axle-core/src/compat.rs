@@ -80,7 +80,8 @@ impl CompatRegistry {
                     backend: BackgroundBackend::PublicPidEvents,
                 },
                 capability: CompatCapability::Degraded {
-                    note: "Finder rename/drag shortcuts require explicit foreground on some views".into(),
+                    note: "Finder rename/drag shortcuts require explicit foreground on some views"
+                        .into(),
                 },
             },
             CompatProfile {
@@ -91,7 +92,8 @@ impl CompatRegistry {
                     backend: BackgroundBackend::PublicPidEvents,
                 },
                 capability: CompatCapability::RequiresForeground {
-                    reason: "Qt custom-drawn viewport panels ignore background PID pointer events".into(),
+                    reason: "Qt custom-drawn viewport panels ignore background PID pointer events"
+                        .into(),
                 },
             },
             CompatProfile {
@@ -143,7 +145,8 @@ impl CompatRegistry {
                 CompatCapability::Supported
             }
             BackgroundBackend::ExperimentalSkyLight => CompatCapability::RequiresForeground {
-                reason: "experimental SkyLight backend has no verified profile for this app/OS build".into(),
+                reason: "experimental SkyLight backend has no verified profile for this app/OS build"
+                    .into(),
             },
         }
     }
@@ -163,26 +166,50 @@ mod tests {
                 os_build: Some("26A100".into()),
                 backend: BackgroundBackend::PublicPidEvents,
             },
-            capability: CompatCapability::Degraded { note: "version-pinned override".into() },
+            capability: CompatCapability::Degraded {
+                note: "version-pinned override".into(),
+            },
         });
 
         // Exact version + OS build wins over bundle wildcard.
         assert_eq!(
-            reg.resolve("com.roblox.RobloxStudio", Some("0.650"), Some("26A100"), BackgroundBackend::PublicPidEvents),
-            CompatCapability::Degraded { note: "version-pinned override".into() }
+            reg.resolve(
+                "com.roblox.RobloxStudio",
+                Some("0.650"),
+                Some("26A100"),
+                BackgroundBackend::PublicPidEvents
+            ),
+            CompatCapability::Degraded {
+                note: "version-pinned override".into()
+            }
         );
         // Different build falls back to bundle wildcard.
         assert!(matches!(
-            reg.resolve("com.roblox.RobloxStudio", Some("0.651"), Some("26A100"), BackgroundBackend::PublicPidEvents),
+            reg.resolve(
+                "com.roblox.RobloxStudio",
+                Some("0.651"),
+                Some("26A100"),
+                BackgroundBackend::PublicPidEvents
+            ),
             CompatCapability::RequiresForeground { .. }
         ));
         // Unknown app defaults to Supported for Accessibility, RequiresForeground for ExperimentalSkyLight.
         assert_eq!(
-            reg.resolve("com.example.Unknown", None, None, BackgroundBackend::Accessibility),
+            reg.resolve(
+                "com.example.Unknown",
+                None,
+                None,
+                BackgroundBackend::Accessibility
+            ),
             CompatCapability::Supported
         );
         assert!(matches!(
-            reg.resolve("com.example.Unknown", None, None, BackgroundBackend::ExperimentalSkyLight),
+            reg.resolve(
+                "com.example.Unknown",
+                None,
+                None,
+                BackgroundBackend::ExperimentalSkyLight
+            ),
             CompatCapability::RequiresForeground { .. }
         ));
     }

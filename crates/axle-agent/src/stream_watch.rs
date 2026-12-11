@@ -57,7 +57,10 @@ const SC_FRAME_STATUS_STOPPED: i64 = 5;
 
 #[link(name = "CoreMedia", kind = "framework")]
 extern "C" {
-    fn CMSampleBufferGetSampleAttachmentsArray(sbuf: *const c_void, create_if_necessary: u8) -> CFArrayRef;
+    fn CMSampleBufferGetSampleAttachmentsArray(
+        sbuf: *const c_void,
+        create_if_necessary: u8,
+    ) -> CFArrayRef;
     fn CMSampleBufferGetImageBuffer(sbuf: *const c_void) -> *mut c_void;
 }
 
@@ -99,12 +102,18 @@ pub struct CMTime {
 
 impl CMTime {
     pub const fn make(value: i64, timescale: i32) -> Self {
-        CMTime { value, timescale, flags: 1 /* kCMTimeFlags_Valid */, epoch: 0 }
+        CMTime {
+            value,
+            timescale,
+            flags: 1, /* kCMTimeFlags_Valid */
+            epoch: 0,
+        }
     }
 }
 
 unsafe impl Encode for CMTime {
-    const ENCODING: Encoding = Encoding::Struct("?", &[i64::ENCODING, i32::ENCODING, u32::ENCODING, i64::ENCODING]);
+    const ENCODING: Encoding =
+        Encoding::Struct("?", &[i64::ENCODING, i32::ENCODING, u32::ENCODING, i64::ENCODING]);
 }
 
 /// How the dirty rectangles for a frame were determined.
@@ -285,13 +294,17 @@ impl WindowStreamState {
         let scale = (width_px as f64 / w_pt).clamp(0.1, 8.0);
         let bpr = width_px as usize * 4;
         let bounds = Rect::new(0.0, 0.0, w_pt, h_pt);
-        let (curr_hashes, curr_cols) = ocr_cache::hash_rgba_tiles(&bgra, width_px, height_px, bpr, DEFAULT_DIFF_TILE_PX);
+        let (curr_hashes, curr_cols) =
+            ocr_cache::hash_rgba_tiles(&bgra, width_px, height_px, bpr, DEFAULT_DIFF_TILE_PX);
 
         let mut g = self.inner.lock().unwrap();
         let now = Instant::now();
         let first_frame = g.prev_dims.is_none();
-        let resized = g.prev_dims.is_some_and(|(pw, ph)| pw != width_px || ph != height_px)
-            || (g.generation > 0 && ((g.width_pt - w_pt).abs() > 0.5 || (g.height_pt - h_pt).abs() > 0.5));
+        let resized = g
+            .prev_dims
+            .is_some_and(|(pw, ph)| pw != width_px || ph != height_px)
+            || (g.generation > 0
+                && ((g.width_pt - w_pt).abs() > 0.5 || (g.height_pt - h_pt).abs() > 0.5));
 
         let (dirty_rects, source, visual_change) = if first_frame || resized {
             (vec![bounds], DirtySource::InitialFrame, true)
@@ -352,7 +365,11 @@ impl WindowStreamState {
                         g.min_retained_gen = g.min_retained_gen.max(evicted.generation);
                     }
                 }
-                g.history.push_back(DirtyEvent { generation, rects: dirty_rects.clone(), source });
+                g.history.push_back(DirtyEvent {
+                    generation,
+                    rects: dirty_rects.clone(),
+                    source,
+                });
             }
             g.last_change_at = Some(now);
             g.latest = Some(Arc::new(StreamFrame {
@@ -418,7 +435,10 @@ impl WindowStreamState {
     }
 
     /// Wait up to `timeout` for at least one frame and return it with its freshness timestamp.
-    pub fn wait_for_first_frame_with_freshness(&self, timeout: Duration) -> Option<(Arc<StreamFrame>, Instant)> {
+    pub fn wait_for_first_frame_with_freshness(
+        &self,
+        timeout: Duration,
+    ) -> Option<(Arc<StreamFrame>, Instant)> {
         let deadline = Instant::now() + timeout;
         let mut g = self.inner.lock().unwrap();
         loop {
@@ -429,9 +449,7 @@ impl WindowStreamState {
             if g.stopped {
                 return None;
             }
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return None;
-            };
+            let rem = deadline.checked_duration_since(Instant::now())?;
             let (ng, res) = self.cv.wait_timeout(g, rem).unwrap();
             g = ng;
             if res.timed_out() {
@@ -466,13 +484,21 @@ impl WindowStreamState {
 
         // `since_gen > g.generation` can only happen if a caller held a generation from a
         // different epoch/watcher; always treat it as full invalidation instead of a clean hit.
-        if since_gen == 0 || since_gen > g.generation || since_gen < g.last_resize_gen || since_gen < g.min_retained_gen {
+        if since_gen == 0
+            || since_gen > g.generation
+            || since_gen < g.last_resize_gen
+            || since_gen < g.min_retained_gen
+        {
             return DirtyPoll {
                 window_id: self.window_id,
                 generation: g.generation,
                 dirty_rects: vec![Rect::new(0.0, 0.0, g.width_pt, g.height_pt)],
                 full_invalidated: true,
-                source: if since_gen == 0 { DirtySource::InitialFrame } else { DirtySource::FullInvalidated },
+                source: if since_gen == 0 {
+                    DirtySource::InitialFrame
+                } else {
+                    DirtySource::FullInvalidated
+                },
                 frame_size_pt,
                 px_per_pt,
                 active,
@@ -516,7 +542,11 @@ impl WindowStreamState {
 
     /// Wait up to `timeout` for at least one frame, then return `(frame, poll)` atomically under
     /// the same lock.
-    pub fn wait_snapshot_and_poll(&self, since_gen: u64, timeout: Duration) -> Option<(Arc<StreamFrame>, DirtyPoll)> {
+    pub fn wait_snapshot_and_poll(
+        &self,
+        since_gen: u64,
+        timeout: Duration,
+    ) -> Option<(Arc<StreamFrame>, DirtyPoll)> {
         let deadline = Instant::now() + timeout;
         let mut g = self.inner.lock().unwrap();
         loop {
@@ -527,9 +557,7 @@ impl WindowStreamState {
             if g.stopped {
                 return None;
             }
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return None;
-            };
+            let rem = deadline.checked_duration_since(Instant::now())?;
             let (ng, res) = self.cv.wait_timeout(g, rem).unwrap();
             g = ng;
             if res.timed_out() {
@@ -551,9 +579,7 @@ impl WindowStreamState {
             if g.stopped {
                 return None;
             }
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return None;
-            };
+            let rem = deadline.checked_duration_since(Instant::now())?;
             let (ng, res) = self.cv.wait_timeout(g, rem).unwrap();
             g = ng;
             if res.timed_out() {
@@ -630,22 +656,29 @@ fn sc_frame_info_key(sym: &CStr) -> Option<*const c_void> {
         return None;
     }
     let cf_ptr = unsafe { *(addr as *const *const c_void) };
-    if cf_ptr.is_null() { None } else { Some(cf_ptr) }
+    if cf_ptr.is_null() {
+        None
+    } else {
+        Some(cf_ptr)
+    }
 }
 
 fn key_status() -> Option<*const c_void> {
     static K: OnceLock<Option<usize>> = OnceLock::new();
-    (*K.get_or_init(|| sc_frame_info_key(c"SCStreamFrameInfoStatus").map(|p| p as usize))).map(|u| u as *const c_void)
+    (*K.get_or_init(|| sc_frame_info_key(c"SCStreamFrameInfoStatus").map(|p| p as usize)))
+        .map(|u| u as *const c_void)
 }
 
 fn key_dirty_rects() -> Option<*const c_void> {
     static K: OnceLock<Option<usize>> = OnceLock::new();
-    (*K.get_or_init(|| sc_frame_info_key(c"SCStreamFrameInfoDirtyRects").map(|p| p as usize))).map(|u| u as *const c_void)
+    (*K.get_or_init(|| sc_frame_info_key(c"SCStreamFrameInfoDirtyRects").map(|p| p as usize)))
+        .map(|u| u as *const c_void)
 }
 
 fn key_content_rect() -> Option<*const c_void> {
     static K: OnceLock<Option<usize>> = OnceLock::new();
-    (*K.get_or_init(|| sc_frame_info_key(c"SCStreamFrameInfoContentRect").map(|p| p as usize))).map(|u| u as *const c_void)
+    (*K.get_or_init(|| sc_frame_info_key(c"SCStreamFrameInfoContentRect").map(|p| p as usize)))
+        .map(|u| u as *const c_void)
 }
 
 /// Extract `SCStreamFrameInfoDirtyRects` from the first sample attachment dictionary, converting
@@ -809,7 +842,11 @@ unsafe fn on_sample_buffer_inner(this: *mut AnyObject, sample_buffer: *const c_v
         configured
     };
     let px_per_pt = (w as f64 / w_pt.max(1.0)).clamp(0.1, 8.0);
-    let sck_dirty = if !att_dict.is_null() { extract_dirty_rects(att_dict, px_per_pt) } else { None };
+    let sck_dirty = if !att_dict.is_null() {
+        extract_dirty_rects(att_dict, px_per_pt)
+    } else {
+        None
+    };
 
     FRAMES_RECEIVED.fetch_add(1, Ordering::Relaxed);
     let (_gen, source, count) = state.ingest_frame(w as u32, h as u32, w_pt, h_pt, bgra, sck_dirty);
@@ -827,14 +864,23 @@ unsafe fn on_sample_buffer_inner(this: *mut AnyObject, sample_buffer: *const c_v
     }
 }
 
-unsafe extern "C-unwind" fn on_stream_stopped(this: *mut AnyObject, _sel: Sel, _stream: *mut AnyObject, error: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_stream_stopped(
+    this: *mut AnyObject,
+    _sel: Sel,
+    _stream: *mut AnyObject,
+    error: *mut AnyObject,
+) {
     objc2::rc::autoreleasepool(|_| {
         let state = {
             let map = delegates().lock().unwrap();
             map.get(&(this as usize)).cloned()
         };
         if let Some(state) = state {
-            let msg = if error.is_null() { None } else { nsstr(msg_send![error, localizedDescription]) };
+            let msg = if error.is_null() {
+                None
+            } else {
+                nsstr(msg_send![error, localizedDescription])
+            };
             state.mark_stopped(msg);
         }
     });
@@ -842,22 +888,37 @@ unsafe extern "C-unwind" fn on_stream_stopped(this: *mut AnyObject, _sel: Sel, _
 
 fn delegate_class() -> &'static AnyClass {
     static CLS: OnceLock<&'static AnyClass> = OnceLock::new();
-    CLS.get_or_init(|| match ClassBuilder::new(c"AxleStreamDelegate", class(c"NSObject")) {
-        Some(mut b) => {
-            unsafe {
-                b.add_method(
-                    sel!(stream:didOutputSampleBuffer:ofType:),
-                    on_sample_buffer as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *const c_void, isize),
-                );
-                b.add_method(
-                    sel!(stream:didStopWithError:),
-                    on_stream_stopped as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject),
-                );
+    CLS.get_or_init(
+        || match ClassBuilder::new(c"AxleStreamDelegate", class(c"NSObject")) {
+            Some(mut b) => {
+                unsafe {
+                    b.add_method(
+                        sel!(stream:didOutputSampleBuffer:ofType:),
+                        on_sample_buffer
+                            as unsafe extern "C-unwind" fn(
+                                *mut AnyObject,
+                                Sel,
+                                *mut AnyObject,
+                                *const c_void,
+                                isize,
+                            ),
+                    );
+                    b.add_method(
+                        sel!(stream:didStopWithError:),
+                        on_stream_stopped
+                            as unsafe extern "C-unwind" fn(
+                                *mut AnyObject,
+                                Sel,
+                                *mut AnyObject,
+                                *mut AnyObject,
+                            ),
+                    );
+                }
+                b.register()
             }
-            b.register()
-        }
-        None => class(c"AxleStreamDelegate"),
-    })
+            None => class(c"AxleStreamDelegate"),
+        },
+    )
 }
 
 // ---------- Active watcher & lazy manager ----------
@@ -885,7 +946,8 @@ impl ActiveWatcher {
         let (sc_win, _content, _frame) = crate::capture::find_sc_window(window_id)?;
         unsafe {
             let filter: *mut AnyObject = msg_send![class(c"SCContentFilter"), alloc];
-            let filter: *mut AnyObject = msg_send![filter, initWithDesktopIndependentWindow: sc_win.as_ptr()];
+            let filter: *mut AnyObject =
+                msg_send![filter, initWithDesktopIndependentWindow: sc_win.as_ptr()];
             if filter.is_null() {
                 return Err(format!("SCContentFilter failed for window {window_id}"));
             }
@@ -914,10 +976,14 @@ impl ActiveWatcher {
 
             let delegate: *mut AnyObject = msg_send![delegate_class(), new];
             let state = Arc::new(WindowStreamState::new(window_id, w_pt, h_pt, scale));
-            delegates().lock().unwrap().insert(delegate as usize, Arc::clone(&state));
+            delegates()
+                .lock()
+                .unwrap()
+                .insert(delegate as usize, Arc::clone(&state));
 
             let stream: *mut AnyObject = msg_send![class(c"SCStream"), alloc];
-            let stream: *mut AnyObject = msg_send![stream, initWithFilter: filter, configuration: cfg, delegate: delegate];
+            let stream: *mut AnyObject =
+                msg_send![stream, initWithFilter: filter, configuration: cfg, delegate: delegate];
             let _: () = msg_send![filter, release];
             let _: () = msg_send![cfg, release];
             if stream.is_null() {
@@ -932,7 +998,11 @@ impl ActiveWatcher {
             let mut add_err: *mut AnyObject = null_mut();
             let added: bool = msg_send![stream, addStreamOutput: delegate, type: SC_OUTPUT_TYPE_SCREEN, sampleHandlerQueue: queue, error: &mut add_err];
             if !added {
-                let msg = if add_err.is_null() { String::new() } else { nsstr(msg_send![add_err, localizedDescription]).unwrap_or_default() };
+                let msg = if add_err.is_null() {
+                    String::new()
+                } else {
+                    nsstr(msg_send![add_err, localizedDescription]).unwrap_or_default()
+                };
                 delegates().lock().unwrap().remove(&(delegate as usize));
                 let _: () = msg_send![stream, release];
                 let _: () = msg_send![delegate, release];
@@ -945,14 +1015,26 @@ impl ActiveWatcher {
             let (tx, rx) = mpsc::channel::<Option<String>>();
             let tx = Mutex::new(tx);
             let block = RcBlock::new(move |err: *mut AnyObject| {
-                let msg = if err.is_null() { None } else { nsstr(msg_send![err, localizedDescription]) };
+                let msg = if err.is_null() {
+                    None
+                } else {
+                    nsstr(msg_send![err, localizedDescription])
+                };
                 let _ = tx.lock().unwrap().send(msg);
             });
             let _: () = msg_send![stream, startCaptureWithCompletionHandler: &*block];
             match rx.recv_timeout(Duration::from_secs(5)) {
                 Ok(None) => {
                     logf!("stream_watch: started SCStream for window {window_id} ({pw}x{ph} px, scale {:.2})", scale);
-                    Ok(ActiveWatcher { window_id, state, last_accessed: Instant::now(), registered: false, stream, delegate, queue })
+                    Ok(ActiveWatcher {
+                        window_id,
+                        state,
+                        last_accessed: Instant::now(),
+                        registered: false,
+                        stream,
+                        delegate,
+                        queue,
+                    })
                 }
                 Ok(Some(msg)) => {
                     delegates().lock().unwrap().remove(&(delegate as usize));
@@ -1036,7 +1118,12 @@ fn configured_idle_ttl() -> Duration {
 }
 
 fn registry() -> &'static Mutex<Registry> {
-    REGISTRY.get_or_init(|| Mutex::new(Registry { watchers: HashMap::new(), idle_ttl: configured_idle_ttl() }))
+    REGISTRY.get_or_init(|| {
+        Mutex::new(Registry {
+            watchers: HashMap::new(),
+            idle_ttl: configured_idle_ttl(),
+        })
+    })
 }
 
 /// Start the idle reaper thread if not already running (caller must hold `registry()` lock or
@@ -1179,7 +1266,11 @@ pub fn is_watching(window_id: u32) -> bool {
         return false;
     }
     let Some(reg) = REGISTRY.get() else { return false };
-    reg.lock().unwrap().watchers.get(&window_id).is_some_and(|w| !w.state.is_stopped())
+    reg.lock()
+        .unwrap()
+        .watchers
+        .get(&window_id)
+        .is_some_and(|w| !w.state.is_stopped())
 }
 
 /// Outcome of querying an already-active stream watcher for a capture frame without bumping TTL.
@@ -1187,7 +1278,10 @@ pub enum ActiveFrameLookup {
     /// No active watcher exists for `window_id`.
     NoWatcher,
     /// Active watcher has a frame plus its latest verification time (`max(captured_at, last_idle_at)`).
-    Frame { frame: Arc<StreamFrame>, verified_at: Instant },
+    Frame {
+        frame: Arc<StreamFrame>,
+        verified_at: Instant,
+    },
     /// Watcher is active but produced no frame within `wait_timeout`.
     TimedOut,
 }
@@ -1236,7 +1330,11 @@ pub fn snapshot_and_poll(window_id: u32, since_gen: u64) -> Option<(Arc<StreamFr
 }
 
 /// Wait up to `timeout` for the first frame and atomically return `(frame, poll)` under one lock.
-pub fn wait_snapshot_and_poll(window_id: u32, since_gen: u64, timeout: Duration) -> Option<(Arc<StreamFrame>, DirtyPoll)> {
+pub fn wait_snapshot_and_poll(
+    window_id: u32,
+    since_gen: u64,
+    timeout: Duration,
+) -> Option<(Arc<StreamFrame>, DirtyPoll)> {
     let st = state_for(window_id)?;
     st.wait_snapshot_and_poll(since_gen, timeout)
 }
@@ -1251,7 +1349,12 @@ pub fn wait_for_first_frame(window_id: u32, timeout: Duration) -> Option<Arc<Str
 /// Fast `SCStream`-backed pixel settle for `window_id`. Returns `Some((waited_ms, settled))`
 /// when a watcher is active, or `None` if no stream watcher is running (caller falls back to
 /// legacy capture-poll settle).
-pub fn wait_for_quiet(window_id: u32, regions: &[Rect], quiet: Duration, cap: Duration) -> Option<(u64, bool)> {
+pub fn wait_for_quiet(
+    window_id: u32,
+    regions: &[Rect],
+    quiet: Duration,
+    cap: Duration,
+) -> Option<(u64, bool)> {
     let st = state_for(window_id)?;
     Some(st.wait_for_quiet(regions, quiet, cap))
 }
@@ -1312,12 +1415,26 @@ mod tests {
         assert!(st.latest_frame().is_some());
 
         // Frame 2: SCK provides a clean partial dirty rect.
-        let (g2, s2, n2) = st.ingest_frame(128, 128, 64.0, 64.0, f1.clone(), Some(vec![Rect::new(10.0, 12.0, 20.0, 8.0)]));
+        let (g2, s2, n2) = st.ingest_frame(
+            128,
+            128,
+            64.0,
+            64.0,
+            f1.clone(),
+            Some(vec![Rect::new(10.0, 12.0, 20.0, 8.0)]),
+        );
         assert_eq!((s2, n2), (DirtySource::StreamMetadata, 1));
         assert!(g2 > g1);
 
         // Frame 3: Metal swapchain reports full-frame dirty rect, but pixels did NOT change -> 0 dirty!
-        let (g3, s3, n3) = st.ingest_frame(128, 128, 64.0, 64.0, f1.clone(), Some(vec![Rect::new(0.0, 0.0, 64.0, 64.0)]));
+        let (g3, s3, n3) = st.ingest_frame(
+            128,
+            128,
+            64.0,
+            64.0,
+            f1.clone(),
+            Some(vec![Rect::new(0.0, 0.0, 64.0, 64.0)]),
+        );
         assert_eq!((g3, s3, n3), (g2, DirtySource::PixelDiffFallback, 0));
 
         // Frame 4: Metal window omits dirty rects (`None`), but one localized tile changes!
@@ -1349,8 +1466,22 @@ mod tests {
         // Watcher epoch 1 emits 3 frames.
         let st1 = WindowStreamState::new(404, 100.0, 100.0, 1.0);
         let (g1, _, _) = st1.ingest_frame(100, 100, 100.0, 100.0, f.clone(), None);
-        let (g2, _, _) = st1.ingest_frame(100, 100, 100.0, 100.0, f.clone(), Some(vec![Rect::new(5.0, 5.0, 10.0, 10.0)]));
-        let (g3, _, _) = st1.ingest_frame(100, 100, 100.0, 100.0, f.clone(), Some(vec![Rect::new(20.0, 5.0, 10.0, 10.0)]));
+        let (g2, _, _) = st1.ingest_frame(
+            100,
+            100,
+            100.0,
+            100.0,
+            f.clone(),
+            Some(vec![Rect::new(5.0, 5.0, 10.0, 10.0)]),
+        );
+        let (g3, _, _) = st1.ingest_frame(
+            100,
+            100,
+            100.0,
+            100.0,
+            f.clone(),
+            Some(vec![Rect::new(20.0, 5.0, 10.0, 10.0)]),
+        );
         assert!(g1 < g2 && g2 < g3);
         drop(st1); // simulated idle teardown / eviction
 
@@ -1361,7 +1492,10 @@ mod tests {
         let (g4, _, _) = st2.ingest_frame(100, 100, 100.0, 100.0, f.clone(), None);
         assert!(g4 > g3, "monotonic generation must exceed prior watcher epoch");
         let after_restart = st2.poll_dirty(g3);
-        assert!(after_restart.full_invalidated, "stale gen from pre-teardown watcher must full-invalidate");
+        assert!(
+            after_restart.full_invalidated,
+            "stale gen from pre-teardown watcher must full-invalidate"
+        );
         assert_eq!(after_restart.source, DirtySource::FullInvalidated);
 
         // Even if a caller somehow passed a future/higher gen than current, it must NOT be a clean hit.
@@ -1369,7 +1503,14 @@ mod tests {
         assert!(future_gen.full_invalidated);
 
         // Once synced to g4, incremental dirty rects work normally while pre-teardown g3 still invalidates.
-        let (g5, _, _) = st2.ingest_frame(100, 100, 100.0, 100.0, f, Some(vec![Rect::new(10.0, 10.0, 12.0, 12.0)]));
+        let (g5, _, _) = st2.ingest_frame(
+            100,
+            100,
+            100.0,
+            100.0,
+            f,
+            Some(vec![Rect::new(10.0, 10.0, 12.0, 12.0)]),
+        );
         let inc = st2.poll_dirty(g4);
         assert!(!inc.full_invalidated);
         assert_eq!(inc.generation, g5);
@@ -1380,13 +1521,28 @@ mod tests {
     #[test]
     fn content_rect_reconfigure_detects_letterboxing_and_resize() {
         let cfg = (1200.0, 800.0);
-        assert!(!needs_reconfigure_for_content_rect(cfg, Rect::new(0.0, 0.0, 1200.0, 800.0)));
-        assert!(!needs_reconfigure_for_content_rect(cfg, Rect::new(0.25, 0.25, 1200.4, 799.6)));
+        assert!(!needs_reconfigure_for_content_rect(
+            cfg,
+            Rect::new(0.0, 0.0, 1200.0, 800.0)
+        ));
+        assert!(!needs_reconfigure_for_content_rect(
+            cfg,
+            Rect::new(0.25, 0.25, 1200.4, 799.6)
+        ));
         // Letterbox / pillarbox offset from aspect-preserved SCStream scaling -> reconfigure!
-        assert!(needs_reconfigure_for_content_rect(cfg, Rect::new(40.0, 0.0, 1120.0, 800.0)));
-        assert!(needs_reconfigure_for_content_rect(cfg, Rect::new(0.0, 24.0, 1200.0, 752.0)));
+        assert!(needs_reconfigure_for_content_rect(
+            cfg,
+            Rect::new(40.0, 0.0, 1120.0, 800.0)
+        ));
+        assert!(needs_reconfigure_for_content_rect(
+            cfg,
+            Rect::new(0.0, 24.0, 1200.0, 752.0)
+        ));
         // Same origin, changed window size -> reconfigure!
-        assert!(needs_reconfigure_for_content_rect(cfg, Rect::new(0.0, 0.0, 1400.0, 800.0)));
+        assert!(needs_reconfigure_for_content_rect(
+            cfg,
+            Rect::new(0.0, 0.0, 1400.0, 800.0)
+        ));
     }
 
     #[test]
@@ -1397,12 +1553,22 @@ mod tests {
         let st_writer = Arc::clone(&st);
         let writer = std::thread::spawn(move || {
             for k in 0..80 {
-                st_writer.ingest_frame(100, 100, 100.0, 100.0, f.clone(), Some(vec![Rect::new((k % 20) as f64, 0.0, 10.0, 10.0)]));
+                st_writer.ingest_frame(
+                    100,
+                    100,
+                    100.0,
+                    100.0,
+                    f.clone(),
+                    Some(vec![Rect::new((k % 20) as f64, 0.0, 10.0, 10.0)]),
+                );
             }
         });
         for _ in 0..80 {
             if let Some((frame, poll)) = st.snapshot_and_poll(since) {
-                assert_eq!(frame.generation, poll.generation, "atomic snapshot_and_poll must never tear frame vs poll generation");
+                assert_eq!(
+                    frame.generation, poll.generation,
+                    "atomic snapshot_and_poll must never tear frame vs poll generation"
+                );
                 since = poll.generation;
             }
         }
@@ -1416,7 +1582,14 @@ mod tests {
         let (g_init, _, _) = st.ingest_frame(100, 100, 100.0, 100.0, f.clone(), None);
         // Push > MAX_HISTORY_EVENTS dirty frames.
         for k in 0..(MAX_HISTORY_EVENTS + 5) {
-            st.ingest_frame(100, 100, 100.0, 100.0, f.clone(), Some(vec![Rect::new((k % 10) as f64, 0.0, 10.0, 10.0)]));
+            st.ingest_frame(
+                100,
+                100,
+                100.0,
+                100.0,
+                f.clone(),
+                Some(vec![Rect::new((k % 10) as f64, 0.0, 10.0, 10.0)]),
+            );
         }
         let stale = st.poll_dirty(g_init);
         assert!(stale.full_invalidated);
@@ -1441,12 +1614,23 @@ mod tests {
         let st2 = Arc::clone(&st);
         let t = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(15));
-            st2.ingest_frame(200, 200, 200.0, 200.0, f, Some(vec![Rect::new(160.0, 160.0, 20.0, 20.0)]));
+            st2.ingest_frame(
+                200,
+                200,
+                200.0,
+                200.0,
+                f,
+                Some(vec![Rect::new(160.0, 160.0, 20.0, 20.0)]),
+            );
         });
         let region = vec![Rect::new(0.0, 0.0, 80.0, 80.0)];
-        let (ms, settled) = st.wait_for_quiet(&region, Duration::from_millis(40), Duration::from_millis(300));
+        let (ms, settled) =
+            st.wait_for_quiet(&region, Duration::from_millis(40), Duration::from_millis(300));
         t.join().unwrap();
-        assert!(settled, "should settle quickly when dirty rects are outside region");
+        assert!(
+            settled,
+            "should settle quickly when dirty rects are outside region"
+        );
         assert!(ms < 250, "waited too long: {ms}ms");
     }
 
@@ -1456,7 +1640,10 @@ mod tests {
         assert_eq!(CMTime::make(1, 10).flags, 1);
         // On macOS 12.3+, ScreenCaptureKit exports these frame info keys.
         assert!(key_status().is_some(), "SCStreamFrameInfoStatus should resolve");
-        assert!(key_dirty_rects().is_some(), "SCStreamFrameInfoDirtyRects should resolve");
+        assert!(
+            key_dirty_rects().is_some(),
+            "SCStreamFrameInfoDirtyRects should resolve"
+        );
         // Verify SCStreamConfiguration accepts our CMTime encoding & struct ABI headlessly.
         if let Some(cls) = AnyClass::get(c"SCStreamConfiguration") {
             objc2::rc::autoreleasepool(|_| unsafe {
@@ -1487,6 +1674,9 @@ mod tests {
         st.record_idle();
         let (frame1, ts1) = st.latest_frame_with_freshness().unwrap();
         assert_eq!(frame1.generation, frame0.generation);
-        assert!(ts1 > ts0, "SC_FRAME_STATUS_IDLE must advance freshness timestamp beyond captured_at");
+        assert!(
+            ts1 > ts0,
+            "SC_FRAME_STATUS_IDLE must advance freshness timestamp beyond captured_at"
+        );
     }
 }

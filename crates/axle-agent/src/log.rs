@@ -8,7 +8,10 @@ static LOCK: Mutex<()> = Mutex::new(());
 
 /// Local time as `2026-11-25 23:50:51.123`.
 pub fn timestamp() -> String {
-    let mut tv = libc::timeval { tv_sec: 0, tv_usec: 0 };
+    let mut tv = libc::timeval {
+        tv_sec: 0,
+        tv_usec: 0,
+    };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe {
         libc::gettimeofday(&mut tv, std::ptr::null_mut());
@@ -32,7 +35,11 @@ pub fn log(msg: &str) {
     let _g = LOCK.lock();
     let dir = axle_proto::paths::log_dir();
     let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(dir.join("agent.log")) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("agent.log"))
+    {
         let _ = f.write_all(line.as_bytes());
     }
     eprint!("{line}");

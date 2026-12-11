@@ -15,14 +15,18 @@
 use std::time::{Duration, Instant};
 
 use axle_proto::Button;
-use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit};
+use core_graphics::event::{
+    CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit,
+};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint as CgPoint;
 use objc2::msg_send;
 
 use crate::apps::window_owner_at;
 use crate::ax::{app_element, attr_bool, frontmost_pid, perform, running_app, set_bool, Ax};
-use crate::bg_input::{ActivationLease, AppKitActivationBackend, BgInputError, SkyLightSymbols, UserIdleGuard};
+use crate::bg_input::{
+    ActivationLease, AppKitActivationBackend, BgInputError, SkyLightSymbols, UserIdleGuard,
+};
 use crate::logf;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -77,12 +81,16 @@ fn post_pid(e: &CGEvent, pid: i32) {
     let ptr = e.as_ptr() as *mut std::ffi::c_void;
     let policy = crate::prefs::execution_policy();
     let exp = crate::prefs::experimental_skylight_enabled();
-    let backend = if axle_core::execution::BackgroundBackend::ExperimentalSkyLight.is_allowed(policy, exp) {
-        axle_core::execution::BackgroundBackend::ExperimentalSkyLight
-    } else {
-        axle_core::execution::BackgroundBackend::PublicPidEvents
-    };
-    if SkyLightSymbols::load().post_to_pid_with_backend(pid, ptr, backend).is_err() {
+    let backend =
+        if axle_core::execution::BackgroundBackend::ExperimentalSkyLight.is_allowed(policy, exp) {
+            axle_core::execution::BackgroundBackend::ExperimentalSkyLight
+        } else {
+            axle_core::execution::BackgroundBackend::PublicPidEvents
+        };
+    if SkyLightSymbols::load()
+        .post_to_pid_with_backend(pid, ptr, backend)
+        .is_err()
+    {
         unsafe { CGEventPostToPid(pid, ptr) }
     }
 }
@@ -109,7 +117,11 @@ pub fn modifier(name: &str) -> Option<(u64, u16)> {
 }
 
 pub fn flags_of(mods: &[String]) -> Result<u64, String> {
-    mods.iter().try_fold(0u64, |f, m| modifier(m).map(|(b, _)| f | b).ok_or_else(|| format!("unknown modifier {m:?}")))
+    mods.iter().try_fold(0u64, |f, m| {
+        modifier(m)
+            .map(|(b, _)| f | b)
+            .ok_or_else(|| format!("unknown modifier {m:?}"))
+    })
 }
 
 /// US-layout virtual key code for a key name or a single character; `true` if it needs shift.
@@ -187,11 +199,54 @@ pub fn keycode(name: &str) -> Option<(u16, bool)> {
     }
     let shifted = c.is_ascii_uppercase();
     let code = match c.to_ascii_lowercase() {
-        'a' => 0, 's' => 1, 'd' => 2, 'f' => 3, 'h' => 4, 'g' => 5, 'z' => 6, 'x' => 7, 'c' => 8, 'v' => 9, 'b' => 11, 'q' => 12,
-        'w' => 13, 'e' => 14, 'r' => 15, 'y' => 16, 't' => 17, '1' => 18, '2' => 19, '3' => 20, '4' => 21, '6' => 22, '5' => 23,
-        '=' => 24, '9' => 25, '7' => 26, '-' => 27, '8' => 28, '0' => 29, ']' => 30, 'o' => 31, 'u' => 32, '[' => 33, 'i' => 34,
-        'p' => 35, 'l' => 37, 'j' => 38, '\'' => 39, 'k' => 40, ';' => 41, '\\' => 42, ',' => 43, '/' => 44, 'n' => 45, 'm' => 46,
-        '.' => 47, '`' => 50, ' ' => 49,
+        'a' => 0,
+        's' => 1,
+        'd' => 2,
+        'f' => 3,
+        'h' => 4,
+        'g' => 5,
+        'z' => 6,
+        'x' => 7,
+        'c' => 8,
+        'v' => 9,
+        'b' => 11,
+        'q' => 12,
+        'w' => 13,
+        'e' => 14,
+        'r' => 15,
+        'y' => 16,
+        't' => 17,
+        '1' => 18,
+        '2' => 19,
+        '3' => 20,
+        '4' => 21,
+        '6' => 22,
+        '5' => 23,
+        '=' => 24,
+        '9' => 25,
+        '7' => 26,
+        '-' => 27,
+        '8' => 28,
+        '0' => 29,
+        ']' => 30,
+        'o' => 31,
+        'u' => 32,
+        '[' => 33,
+        'i' => 34,
+        'p' => 35,
+        'l' => 37,
+        'j' => 38,
+        '\'' => 39,
+        'k' => 40,
+        ';' => 41,
+        '\\' => 42,
+        ',' => 43,
+        '/' => 44,
+        'n' => 45,
+        'm' => 46,
+        '.' => 47,
+        '`' => 50,
+        ' ' => 49,
         _ => return None,
     };
     Some((code, shifted))
@@ -199,7 +254,11 @@ pub fn keycode(name: &str) -> Option<(u16, bool)> {
 
 /// `cmd+shift+s` → (flags, keycode, modifier keycodes in press order).
 pub fn parse_chord(chord: &str) -> Result<(u64, u16, Vec<u16>), String> {
-    let parts: Vec<&str> = if chord == "+" { vec!["+"] } else { chord.split('+').filter(|p| !p.is_empty()).collect() };
+    let parts: Vec<&str> = if chord == "+" {
+        vec!["+"]
+    } else {
+        chord.split('+').filter(|p| !p.is_empty()).collect()
+    };
     let (key, mods) = parts.split_last().ok_or("empty chord")?;
     let mut flags = 0;
     let mut codes = Vec::new();
@@ -218,7 +277,12 @@ pub fn parse_chord(chord: &str) -> Result<(u64, u16, Vec<u16>), String> {
 
 /// The modifiers in CG flags, for `axle_core::input::system_chord`.
 pub fn mods_of(flags: u64) -> axle_core::input::Mods {
-    axle_core::input::Mods { cmd: flags & FLAG_CMD != 0, shift: flags & FLAG_SHIFT != 0, opt: flags & FLAG_OPT != 0, ctrl: flags & FLAG_CTRL != 0 }
+    axle_core::input::Mods {
+        cmd: flags & FLAG_CMD != 0,
+        shift: flags & FLAG_SHIFT != 0,
+        opt: flags & FLAG_OPT != 0,
+        ctrl: flags & FLAG_CTRL != 0,
+    }
 }
 
 /// Reverse lookup from a US-layout macOS virtual key code (`kVK_*`) to its canonical Axle key
@@ -227,19 +291,101 @@ pub fn mods_of(flags: u64) -> axle_core::input::Mods {
 #[allow(dead_code)]
 pub fn keycode_name(code: u16) -> Option<&'static str> {
     Some(match code {
-        0 => "a", 1 => "s", 2 => "d", 3 => "f", 4 => "h", 5 => "g", 6 => "z", 7 => "x", 8 => "c", 9 => "v", 11 => "b", 12 => "q",
-        13 => "w", 14 => "e", 15 => "r", 16 => "y", 17 => "t", 18 => "1", 19 => "2", 20 => "3", 21 => "4", 22 => "6", 23 => "5",
-        24 => "equal", 25 => "9", 26 => "7", 27 => "minus", 28 => "8", 29 => "0", 30 => "bracketright", 31 => "o", 32 => "u",
-        33 => "bracketleft", 34 => "i", 35 => "p", 36 => "return", 37 => "l", 38 => "j", 39 => "apostrophe", 40 => "k",
-        41 => "semicolon", 42 => "backslash", 43 => "comma", 44 => "slash", 45 => "n", 46 => "m", 47 => "period", 48 => "tab",
-        49 => "space", 50 => "grave", 51 => "backspace", 53 => "escape",
-        65 => "kp_decimal", 67 => "kp_multiply", 69 => "kp_add", 71 => "kp_clear", 75 => "kp_divide", 76 => "kp_enter",
-        78 => "kp_subtract", 81 => "kp_equal", 82 => "kp_0", 83 => "kp_1", 84 => "kp_2", 85 => "kp_3", 86 => "kp_4", 87 => "kp_5",
-        88 => "kp_6", 89 => "kp_7", 91 => "kp_8", 92 => "kp_9",
-        96 => "f5", 97 => "f6", 98 => "f7", 99 => "f3", 100 => "f8", 101 => "f9", 103 => "f11", 105 => "f13", 107 => "f14",
-        109 => "f10", 111 => "f12", 113 => "f15", 114 => "help", 115 => "home", 116 => "page_up", 117 => "forward_delete",
-        118 => "f4", 119 => "end", 120 => "f2", 121 => "page_down", 122 => "f1",
-        123 => "left", 124 => "right", 125 => "down", 126 => "up",
+        0 => "a",
+        1 => "s",
+        2 => "d",
+        3 => "f",
+        4 => "h",
+        5 => "g",
+        6 => "z",
+        7 => "x",
+        8 => "c",
+        9 => "v",
+        11 => "b",
+        12 => "q",
+        13 => "w",
+        14 => "e",
+        15 => "r",
+        16 => "y",
+        17 => "t",
+        18 => "1",
+        19 => "2",
+        20 => "3",
+        21 => "4",
+        22 => "6",
+        23 => "5",
+        24 => "equal",
+        25 => "9",
+        26 => "7",
+        27 => "minus",
+        28 => "8",
+        29 => "0",
+        30 => "bracketright",
+        31 => "o",
+        32 => "u",
+        33 => "bracketleft",
+        34 => "i",
+        35 => "p",
+        36 => "return",
+        37 => "l",
+        38 => "j",
+        39 => "apostrophe",
+        40 => "k",
+        41 => "semicolon",
+        42 => "backslash",
+        43 => "comma",
+        44 => "slash",
+        45 => "n",
+        46 => "m",
+        47 => "period",
+        48 => "tab",
+        49 => "space",
+        50 => "grave",
+        51 => "backspace",
+        53 => "escape",
+        65 => "kp_decimal",
+        67 => "kp_multiply",
+        69 => "kp_add",
+        71 => "kp_clear",
+        75 => "kp_divide",
+        76 => "kp_enter",
+        78 => "kp_subtract",
+        81 => "kp_equal",
+        82 => "kp_0",
+        83 => "kp_1",
+        84 => "kp_2",
+        85 => "kp_3",
+        86 => "kp_4",
+        87 => "kp_5",
+        88 => "kp_6",
+        89 => "kp_7",
+        91 => "kp_8",
+        92 => "kp_9",
+        96 => "f5",
+        97 => "f6",
+        98 => "f7",
+        99 => "f3",
+        100 => "f8",
+        101 => "f9",
+        103 => "f11",
+        105 => "f13",
+        107 => "f14",
+        109 => "f10",
+        111 => "f12",
+        113 => "f15",
+        114 => "help",
+        115 => "home",
+        116 => "page_up",
+        117 => "forward_delete",
+        118 => "f4",
+        119 => "end",
+        120 => "f2",
+        121 => "page_down",
+        122 => "f1",
+        123 => "left",
+        124 => "right",
+        125 => "down",
+        126 => "up",
         _ => return None,
     })
 }
@@ -353,7 +499,9 @@ pub fn type_to_pid(pid: i32, text: &str) -> usize {
 // ---------- foreground mouse ----------
 
 fn cursor() -> CgPoint {
-    CGEvent::new(src()).map(|e| e.location()).unwrap_or(CgPoint::new(0.0, 0.0))
+    CGEvent::new(src())
+        .map(|e| e.location())
+        .unwrap_or(CgPoint::new(0.0, 0.0))
 }
 
 /// Current global cursor position (top-left screen points), for `ActivationLease`.
@@ -461,7 +609,9 @@ pub fn release_held(flags: u64, button: Option<(Button, f64, f64)>) {
     if let Some((b, x, y)) = button {
         let at = CgPoint::new(x, y);
         if b == Button::Left {
-            if let Ok(e) = CGEvent::new_mouse_event(src(), CGEventType::LeftMouseDragged, at, CGMouseButton::Left) {
+            if let Ok(e) =
+                CGEvent::new_mouse_event(src(), CGEventType::LeftMouseDragged, at, CGMouseButton::Left)
+            {
                 crate::stop::tag_axle_event(&e);
                 e.post(CGEventTapLocation::HID);
             }
@@ -474,7 +624,12 @@ pub fn release_held(flags: u64, button: Option<(Button, f64, f64)>) {
         }
     }
     let mut held = flags;
-    for (bit, code) in [(FLAG_CTRL, 59u16), (FLAG_OPT, 58), (FLAG_SHIFT, 56), (FLAG_CMD, 55)] {
+    for (bit, code) in [
+        (FLAG_CTRL, 59u16),
+        (FLAG_OPT, 58),
+        (FLAG_SHIFT, 56),
+        (FLAG_CMD, 55),
+    ] {
         if flags & bit != 0 {
             held &= !bit;
             if let Ok(e) = CGEvent::new_keyboard_event(src(), code, false) {
@@ -503,7 +658,15 @@ pub struct Foreground {
 
 impl Foreground {
     pub fn new(pid: i32) -> Foreground {
-        Foreground { pid, lease: None, held_flags: 0, held_button: None, win_id: 0, keep_front: false, away_ms: 0 }
+        Foreground {
+            pid,
+            lease: None,
+            held_flags: 0,
+            held_button: None,
+            win_id: 0,
+            keep_front: false,
+            away_ms: 0,
+        }
     }
 
     /// True once this guard holds an active [`ActivationLease`].
@@ -516,11 +679,17 @@ impl Foreground {
     pub fn enter_guarded(&mut self, win: &Ax, idle_guard: &UserIdleGuard) -> Result<(), BgInputError> {
         let fresh = self.lease.is_none();
         if fresh {
-            let lease = ActivationLease::acquire_foreground_system(self.pid, idle_guard, self.keep_front, "foreground fallback")?;
+            let lease = ActivationLease::acquire_foreground_system(
+                self.pid,
+                idle_guard,
+                self.keep_front,
+                "foreground fallback",
+            )?;
             self.lease = Some(lease);
         }
         self.win_id = crate::ax::window_id(win);
-        let raised = should_raise_window(fresh, attr_bool(win.0, "AXMain"), attr_bool(win.0, "AXFocused"));
+        let raised =
+            should_raise_window(fresh, attr_bool(win.0, "AXMain"), attr_bool(win.0, "AXFocused"));
         if raised {
             set_bool(win.0, "AXMain", true);
             perform(win, "AXRaise", None);
@@ -536,16 +705,26 @@ impl Foreground {
     /// most 400 ms) until the target window owns the point at its center. If something else
     /// stays there (another app's floating panel), go on: `check_hit` decides per point.
     fn wait_on_top(&self, win: &Ax) {
-        let Some(f) = crate::ax::screen_frame(win.0) else { return };
+        let Some(f) = crate::ax::screen_frame(win.0) else {
+            return;
+        };
         let (cx, cy) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
         let t = Instant::now();
         while t.elapsed() < Duration::from_millis(400) {
             match window_owner_at(cx, cy, &crate::stop::overlay_window_ids()) {
-                Some((pid, w)) if pid == self.pid && (self.win_id == 0 || w.is_none_or(|w| w == self.win_id)) => return,
+                Some((pid, w))
+                    if pid == self.pid && (self.win_id == 0 || w.is_none_or(|w| w == self.win_id)) =>
+                {
+                    return
+                }
                 _ => std::thread::sleep(Duration::from_millis(15)),
             }
         }
-        logf!("foreground: window {} of pid {} not on top at its center after 400 ms", self.win_id, self.pid);
+        logf!(
+            "foreground: window {} of pid {} not on top at its center after 400 ms",
+            self.win_id,
+            self.pid
+        );
     }
 
     /// Refuse unless what is under the global point is the target window (or a menu of the
@@ -559,7 +738,9 @@ impl Foreground {
         let under = hit.and_then(|h| h.1);
         // The target app's own pop-up (a menu, a Qt drop-down it opened) is part of the target.
         let own_popup = under.is_some_and(|u| u != self.win_id && crate::apps::is_popup_of(self.pid, u));
-        if let Some(u) = axle_core::input::same_app_occlusion_window(self.pid, self.win_id, hit, own_popup) {
+        if let Some(u) =
+            axle_core::input::same_app_occlusion_window(self.pid, self.win_id, hit, own_popup)
+        {
             return Err(format!(
                 "refused: window {u} of the same app covers {x:.0},{y:.0}, not the target window {}; act on that window instead",
                 self.win_id
@@ -568,7 +749,15 @@ impl Foreground {
         Ok(())
     }
 
-    fn mouse(&self, ty: CGEventType, x: f64, y: f64, button: CGMouseButton, flags: u64, click_state: i64) {
+    fn mouse(
+        &self,
+        ty: CGEventType,
+        x: f64,
+        y: f64,
+        button: CGMouseButton,
+        flags: u64,
+        click_state: i64,
+    ) {
         if let Ok(e) = CGEvent::new_mouse_event(src(), ty, CgPoint::new(x, y), button) {
             e.set_flags(CGEventFlags::from_bits_retain(flags));
             if click_state > 0 {
@@ -589,7 +778,12 @@ impl Foreground {
     }
 
     fn hold_modifiers(&mut self, flags: u64) {
-        for (bit, code) in [(FLAG_CMD, 55u16), (FLAG_SHIFT, 56), (FLAG_OPT, 58), (FLAG_CTRL, 59)] {
+        for (bit, code) in [
+            (FLAG_CMD, 55u16),
+            (FLAG_SHIFT, 56),
+            (FLAG_OPT, 58),
+            (FLAG_CTRL, 59),
+        ] {
             if flags & bit != 0 && self.held_flags & bit == 0 {
                 self.held_flags |= bit;
                 crate::stop::mark_held(self.held_flags, self.held_button);
@@ -604,7 +798,12 @@ impl Foreground {
 
     fn release_modifiers(&mut self) {
         let had = self.held_flags;
-        for (bit, code) in [(FLAG_CTRL, 59u16), (FLAG_OPT, 58), (FLAG_SHIFT, 56), (FLAG_CMD, 55)] {
+        for (bit, code) in [
+            (FLAG_CTRL, 59u16),
+            (FLAG_OPT, 58),
+            (FLAG_SHIFT, 56),
+            (FLAG_CMD, 55),
+        ] {
             if self.held_flags & bit != 0 {
                 self.held_flags &= !bit;
                 if let Ok(e) = CGEvent::new_keyboard_event(src(), code, false) {
@@ -643,7 +842,11 @@ impl Foreground {
                 return Err(crate::stop::STOPPED_MSG.into());
             }
             if frontmost_pid() != self.pid {
-                return Err(format!("refused: pid {} is in front, not the target {}", frontmost_pid(), self.pid));
+                return Err(format!(
+                    "refused: pid {} is in front, not the target {}",
+                    frontmost_pid(),
+                    self.pid
+                ));
             }
             self.hold_modifiers(flags);
             for down in [true, false] {
@@ -670,7 +873,11 @@ impl Foreground {
                 return Ok(typed);
             }
             if frontmost_pid() != self.pid {
-                return Err(format!("refused: pid {} is in front, not the target {} (typed {typed} chars)", frontmost_pid(), self.pid));
+                return Err(format!(
+                    "refused: pid {} is in front, not the target {} (typed {typed} chars)",
+                    frontmost_pid(),
+                    self.pid
+                ));
             }
             let code = match ch {
                 '\n' | '\r' => Some(36u16),
@@ -695,7 +902,15 @@ impl Foreground {
     }
 
     /// A click at a global point. The caller has called `enter`.
-    pub fn click(&mut self, x: f64, y: f64, button: Button, count: u32, flags: u64, hold_ms: u64) -> Result<(), String> {
+    pub fn click(
+        &mut self,
+        x: f64,
+        y: f64,
+        button: Button,
+        count: u32,
+        flags: u64,
+        hold_ms: u64,
+    ) -> Result<(), String> {
         self.check_hit(x, y)?;
         self.hold_modifiers(flags);
         self.hover(x, y, flags);
@@ -750,7 +965,14 @@ impl Foreground {
             if idx % 3 == 0 || idx + 1 == samples.len() {
                 crate::overlay::move_to(*x, *y);
             }
-            self.mouse(CGEventType::LeftMouseDragged, *x, *y, CGMouseButton::Left, flags, 1);
+            self.mouse(
+                CGEventType::LeftMouseDragged,
+                *x,
+                *y,
+                CGMouseButton::Left,
+                flags,
+                1,
+            );
             at = (*x, *y);
             std::thread::sleep(per);
         }
@@ -829,10 +1051,33 @@ mod tests {
 
     #[test]
     fn system_chord_aliases_cannot_slip_through() {
-        for c in ["cmd+tab", "command+tab", "⌘+tab", "super+Tab", "cmd+ ", "cmd+space", "ctrl+space", "cmd+$", "cmd+shift+4", "control+command+q", "alt+cmd+escape", "ctrl+up", "f11", "cmd+f5"] {
+        for c in [
+            "cmd+tab",
+            "command+tab",
+            "⌘+tab",
+            "super+Tab",
+            "cmd+ ",
+            "cmd+space",
+            "ctrl+space",
+            "cmd+$",
+            "cmd+shift+4",
+            "control+command+q",
+            "alt+cmd+escape",
+            "ctrl+up",
+            "f11",
+            "cmd+f5",
+        ] {
             assert!(refused(c), "{c:?} should be refused");
         }
-        for c in ["cmd+s", "cmd+q", "opt+left", "return", "cmd+shift+s", "a", "cmd+shift+a"] {
+        for c in [
+            "cmd+s",
+            "cmd+q",
+            "opt+left",
+            "return",
+            "cmd+shift+s",
+            "a",
+            "cmd+shift+a",
+        ] {
             assert!(!refused(c), "{c:?} should pass");
         }
     }
@@ -855,11 +1100,20 @@ mod tests {
 
     #[test]
     fn keycode_name_and_format_chord_round_trip() {
-        for code in [0u16, 1, 8, 9, 18, 36, 48, 49, 51, 53, 115, 116, 117, 119, 121, 122, 123, 124, 125, 126] {
+        for code in [
+            0u16, 1, 8, 9, 18, 36, 48, 49, 51, 53, 115, 116, 117, 119, 121, 122, 123, 124, 125, 126,
+        ] {
             let name = keycode_name(code).expect("known keycode");
-            assert_eq!(keycode(name), Some((code, false)), "round-trip failed for {code} -> {name}");
+            assert_eq!(
+                keycode(name),
+                Some((code, false)),
+                "round-trip failed for {code} -> {name}"
+            );
         }
-        assert_eq!(format_chord(FLAG_CMD | FLAG_SHIFT, 1).as_deref(), Some("cmd+shift+s"));
+        assert_eq!(
+            format_chord(FLAG_CMD | FLAG_SHIFT, 1).as_deref(),
+            Some("cmd+shift+s")
+        );
         assert_eq!(format_chord(0, 36).as_deref(), Some("return"));
         assert_eq!(format_chord(FLAG_OPT, 123).as_deref(), Some("opt+left"));
         assert!(is_navigation_or_action_keycode(36));

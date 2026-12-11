@@ -11,7 +11,10 @@ use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
-use core_graphics::window::{copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll, kCGWindowListOptionOnScreenOnly};
+use core_graphics::window::{
+    copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll,
+    kCGWindowListOptionOnScreenOnly,
+};
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
 
@@ -32,15 +35,24 @@ pub struct CgWin {
 }
 
 fn dict_num(d: &CFDictionary<CFString, CFType>, k: &CFString) -> Option<f64> {
-    d.find(k).and_then(|v| v.downcast::<CFNumber>()).and_then(|n| n.to_f64())
+    d.find(k)
+        .and_then(|v| v.downcast::<CFNumber>())
+        .and_then(|n| n.to_f64())
 }
 
 /// All windows the window server knows (front to back). `on_screen_only` skips minimized and
 /// other-Space windows.
 pub fn window_list(on_screen_only: bool) -> Vec<CgWin> {
-    let opt = if on_screen_only { kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements } else { kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements };
-    let Some(arr) = copy_window_info(opt, kCGNullWindowID) else { return vec![] };
-    let arr: CFArray<CFDictionary<CFString, CFType>> = unsafe { CFArray::wrap_under_get_rule(arr.as_concrete_TypeRef()) };
+    let opt = if on_screen_only {
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
+    } else {
+        kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements
+    };
+    let Some(arr) = copy_window_info(opt, kCGNullWindowID) else {
+        return vec![];
+    };
+    let arr: CFArray<CFDictionary<CFString, CFType>> =
+        unsafe { CFArray::wrap_under_get_rule(arr.as_concrete_TypeRef()) };
     let k_bounds = CFString::from_static_string("kCGWindowBounds");
     let k_x = CFString::from_static_string("X");
     let k_y = CFString::from_static_string("Y");
@@ -57,8 +69,14 @@ pub fn window_list(on_screen_only: bool) -> Vec<CgWin> {
         let bounds = d.find(&k_bounds).and_then(|v| v.downcast::<CFDictionary>());
         let frame = bounds
             .map(|b| {
-                let b: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(b.as_concrete_TypeRef()) };
-                Rect::new(dict_num(&b, &k_x).unwrap_or(0.0), dict_num(&b, &k_y).unwrap_or(0.0), dict_num(&b, &k_w).unwrap_or(0.0), dict_num(&b, &k_h).unwrap_or(0.0))
+                let b: CFDictionary<CFString, CFType> =
+                    unsafe { CFDictionary::wrap_under_get_rule(b.as_concrete_TypeRef()) };
+                Rect::new(
+                    dict_num(&b, &k_x).unwrap_or(0.0),
+                    dict_num(&b, &k_y).unwrap_or(0.0),
+                    dict_num(&b, &k_w).unwrap_or(0.0),
+                    dict_num(&b, &k_h).unwrap_or(0.0),
+                )
             })
             .unwrap_or_default();
         out.push(CgWin {
@@ -66,9 +84,17 @@ pub fn window_list(on_screen_only: bool) -> Vec<CgWin> {
             pid: dict_num(&d, &k_pid).unwrap_or(0.0) as i32,
             layer: dict_num(&d, &k_layer).unwrap_or(0.0) as i64,
             alpha: dict_num(&d, &k_alpha).unwrap_or(1.0),
-            on_screen: d.find(&k_onscreen).and_then(|v| v.downcast::<CFBoolean>()).map(bool::from).unwrap_or(false),
+            on_screen: d
+                .find(&k_onscreen)
+                .and_then(|v| v.downcast::<CFBoolean>())
+                .map(bool::from)
+                .unwrap_or(false),
             frame,
-            title: d.find(&k_name).and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string()).unwrap_or_default(),
+            title: d
+                .find(&k_name)
+                .and_then(|v| v.downcast::<CFString>())
+                .map(|s| s.to_string())
+                .unwrap_or_default(),
         });
     }
     out
@@ -84,7 +110,8 @@ pub(crate) fn is_ignored_overlay_window(win_id: u32, ignore_wins: &[u32]) -> boo
 /// `window_owner_at` must look straight through (while NEVER looking through Axle's level-8
 /// Grant Prompt window).
 pub(crate) fn should_ignore_ax_hit(hit: (i32, Option<u32>), own_pid: i32, ignore_wins: &[u32]) -> bool {
-    hit.1.is_some_and(|id| is_ignored_overlay_window(id, ignore_wins)) || (hit.0 == own_pid && hit.1.is_none())
+    hit.1.is_some_and(|id| is_ignored_overlay_window(id, ignore_wins))
+        || (hit.0 == own_pid && hit.1.is_none())
 }
 
 /// The pid and window under a global point. Axle's own click-through overlays (`ignore_wins`:
@@ -100,9 +127,13 @@ pub fn window_owner_at(x: f64, y: f64, ignore_wins: &[u32]) -> Option<(i32, Opti
     let ds = displays();
     window_list(true)
         .into_iter()
-        .filter(|w| !is_ignored_overlay_window(w.id, ignore_wins) && w.alpha > 0.01 && !w.frame.is_empty())
+        .filter(|w| {
+            !is_ignored_overlay_window(w.id, ignore_wins) && w.alpha > 0.01 && !w.frame.is_empty()
+        })
         .filter(|w| !(w.layer > 0 && ds.iter().any(|d| w.frame.near(&d.frame, 1.0))))
-        .find(|w| x >= w.frame.x && x < w.frame.x + w.frame.w && y >= w.frame.y && y < w.frame.y + w.frame.h)
+        .find(|w| {
+            x >= w.frame.x && x < w.frame.x + w.frame.w && y >= w.frame.y && y < w.frame.y + w.frame.h
+        })
         .map(|w| (w.pid, Some(w.id)))
 }
 
@@ -143,7 +174,12 @@ pub fn displays() -> Vec<Display> {
             let scale: f64 = msg_send![s, backingScaleFactor];
             // Cocoa screens count from the bottom-left of the main screen; convert to top-left.
             let y = main_h - (f.origin.y + f.size.height);
-            out.push(Display { index: i as u32, frame: Rect::new(f.origin.x, y, f.size.width, f.size.height), scale, main: i == 0 });
+            out.push(Display {
+                index: i as u32,
+                frame: Rect::new(f.origin.x, y, f.size.width, f.size.height),
+                scale,
+                main: i == 0,
+            });
         }
         out
     }
@@ -151,7 +187,14 @@ pub fn displays() -> Vec<Display> {
 
 fn display_of(r: &Rect, ds: &[Display]) -> u32 {
     let (cx, cy) = r.center();
-    ds.iter().find(|d| cx >= d.frame.x && cx < d.frame.x + d.frame.w && cy >= d.frame.y && cy < d.frame.y + d.frame.h).map_or(0, |d| d.index)
+    ds.iter()
+        .find(|d| {
+            cx >= d.frame.x
+                && cx < d.frame.x + d.frame.w
+                && cy >= d.frame.y
+                && cy < d.frame.y + d.frame.h
+        })
+        .map_or(0, |d| d.index)
 }
 
 /// Regular (Dock) apps with their layer-0 windows.
@@ -175,13 +218,29 @@ pub fn apps() -> AppsResult {
             let windows = wins
                 .iter()
                 .filter(|w| w.pid == info.pid && w.layer == 0 && w.frame.w >= 40.0 && w.frame.h >= 40.0)
-                .map(|w| AppWindow { cg_window_id: w.id, title: w.title.clone(), frame: w.frame, on_screen: w.on_screen, display: display_of(&w.frame, &ds) })
+                .map(|w| AppWindow {
+                    cg_window_id: w.id,
+                    title: w.title.clone(),
+                    frame: w.frame,
+                    on_screen: w.on_screen,
+                    display: display_of(&w.frame, &ds),
+                })
                 .collect();
             let mode = policy::mode_for(&info).as_str().to_string();
-            out.push(AppEntry { app: info, active, hidden, windows, mode });
+            out.push(AppEntry {
+                app: info,
+                active,
+                hidden,
+                windows,
+                mode,
+            });
         }
     }
-    AppsResult { apps: out, displays: ds, frontmost_pid: frontmost_pid() }
+    AppsResult {
+        apps: out,
+        displays: ds,
+        frontmost_pid: frontmost_pid(),
+    }
 }
 
 /// Launch or reveal with LaunchServices (`open`), in the background unless `activate`.
@@ -195,9 +254,17 @@ pub fn default_handler(path: &str) -> Option<AppInfo> {
             return None;
         }
         let bundle: *mut AnyObject = msg_send![class(c"NSBundle"), bundleWithURL: app_url];
-        let bundle_id = if bundle.is_null() { None } else { crate::ax::nsstr(msg_send![bundle, bundleIdentifier]) };
+        let bundle_id = if bundle.is_null() {
+            None
+        } else {
+            crate::ax::nsstr(msg_send![bundle, bundleIdentifier])
+        };
         let name = crate::ax::nsstr(msg_send![app_url, lastPathComponent]).unwrap_or_default();
-        Some(AppInfo { name: name.trim_end_matches(".app").to_string(), pid: 0, bundle_id })
+        Some(AppInfo {
+            name: name.trim_end_matches(".app").to_string(),
+            pid: 0,
+            bundle_id,
+        })
     }
 }
 
@@ -208,7 +275,11 @@ pub fn open(p: &OpenParams) -> Result<OpenResult, String> {
         cmd.arg("-g");
     }
     let looks_like_path = p.what.starts_with('/') || p.what.starts_with('~');
-    let what = if let Some(rest) = p.what.strip_prefix("~/") { format!("{}/{}", std::env::var("HOME").unwrap_or_default(), rest) } else { p.what.clone() };
+    let what = if let Some(rest) = p.what.strip_prefix("~/") {
+        format!("{}/{}", std::env::var("HOME").unwrap_or_default(), rest)
+    } else {
+        p.what.clone()
+    };
     if let Some(app) = &p.with {
         if app.contains('.') && !app.contains(' ') && !app.ends_with(".app") {
             cmd.args(["-b", app]);
@@ -225,26 +296,45 @@ pub fn open(p: &OpenParams) -> Result<OpenResult, String> {
     }
     let out = cmd.output().map_err(|e| e.to_string())?;
     if !out.status.success() {
-        return Err(format!("open failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "open failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     // Which app to wait for: `with`, an .app path's name, or an app name/bundle id. A document
     // or folder opened with its default app names none; LaunchServices picks it.
     let key = match &p.with {
         Some(w) => Some(w.clone()),
-        None if p.what.trim_end_matches('/').ends_with(".app") => {
-            Some(p.what.trim_end_matches('/').rsplit('/').next().unwrap_or(&p.what).trim_end_matches(".app").to_string())
-        }
+        None if p.what.trim_end_matches('/').ends_with(".app") => Some(
+            p.what
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or(&p.what)
+                .trim_end_matches(".app")
+                .to_string(),
+        ),
         None if looks_like_path => None,
         None => Some(p.what.clone()),
     };
     let Some(key) = key else {
         std::thread::sleep(Duration::from_millis(300));
-        return Ok(OpenResult { launched: false, app: AppInfo { name: String::new(), pid: 0, bundle_id: None } });
+        return Ok(OpenResult {
+            launched: false,
+            app: AppInfo {
+                name: String::new(),
+                pid: 0,
+                bundle_id: None,
+            },
+        });
     };
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(8) {
         if let Some(app) = resolve_app(&key) {
-            return Ok(OpenResult { launched: before.is_none(), app });
+            return Ok(OpenResult {
+                launched: before.is_none(),
+                app,
+            });
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -269,17 +359,29 @@ mod tests {
         assert!(is_ignored_overlay_window(pill_id, &overlays));
         assert!(is_ignored_overlay_window(cursor_id, &overlays));
         assert!(should_ignore_ax_hit((own_pid, Some(pill_id)), own_pid, &overlays));
-        assert!(should_ignore_ax_hit((own_pid, Some(cursor_id)), own_pid, &overlays));
+        assert!(should_ignore_ax_hit(
+            (own_pid, Some(cursor_id)),
+            own_pid,
+            &overlays
+        ));
 
         // Zero ID never matches (uninitialized window ID slot).
         assert!(!is_ignored_overlay_window(0, &[0, 0]));
 
         // Axle's Grant Prompt is NOT in `overlays` -> MUST NOT be ignored (M4 safety invariant!).
         assert!(!is_ignored_overlay_window(prompt_id, &overlays));
-        assert!(!should_ignore_ax_hit((own_pid, Some(prompt_id)), own_pid, &overlays));
+        assert!(!should_ignore_ax_hit(
+            (own_pid, Some(prompt_id)),
+            own_pid,
+            &overlays
+        ));
 
         // Target app window is never ignored.
         assert!(!is_ignored_overlay_window(target_win, &overlays));
-        assert!(!should_ignore_ax_hit((target_pid, Some(target_win)), own_pid, &overlays));
+        assert!(!should_ignore_ax_hit(
+            (target_pid, Some(target_win)),
+            own_pid,
+            &overlays
+        ));
     }
 }

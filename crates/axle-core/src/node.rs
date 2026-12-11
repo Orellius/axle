@@ -75,7 +75,11 @@ pub struct Node {
 
 impl Node {
     pub fn new(role: &str) -> Self {
-        Node { role: role.into(), enabled: true, ..Default::default() }
+        Node {
+            role: role.into(),
+            enabled: true,
+            ..Default::default()
+        }
     }
 
     /// The stable name of a node: title, else description, else identifier. Never the value,
@@ -106,7 +110,10 @@ impl Node {
     /// action's name), case-insensitive.
     pub fn action_named(&self, want: &str) -> Option<&str> {
         let w = want.strip_prefix("AX").unwrap_or(want);
-        self.actions.iter().map(|s| s.as_str()).find(|a| action_label_str(a).is_some_and(|l| l.eq_ignore_ascii_case(w)) || a.eq_ignore_ascii_case(want))
+        self.actions.iter().map(|s| s.as_str()).find(|a| {
+            action_label_str(a).is_some_and(|l| l.eq_ignore_ascii_case(w))
+                || a.eq_ignore_ascii_case(want)
+        })
     }
 
     pub fn count(&self) -> usize {
@@ -115,7 +122,12 @@ impl Node {
 }
 
 /// Toolbar customization actions every toolbar item carries; they say nothing.
-const NOISE_ACTIONS: &[&str] = &["AXScrollToVisible", "Move next", "Move previous", "Remove from toolbar"];
+const NOISE_ACTIONS: &[&str] = &[
+    "AXScrollToVisible",
+    "Move next",
+    "Move previous",
+    "Remove from toolbar",
+];
 
 /// Zero-allocation short label for an action name, or `None` for noise. Standard actions lose the
 /// `AX` prefix; custom actions (`Name:Archive\nTarget:0x0\nSelector:(null)`) become their name.
@@ -148,7 +160,12 @@ pub struct Flat<'a> {
 pub fn flatten(root: &Node) -> Vec<Flat<'_>> {
     fn go<'a>(n: &'a Node, depth: usize, parent: Option<usize>, out: &mut Vec<Flat<'a>>) {
         let index = out.len();
-        out.push(Flat { index, depth, parent, node: n });
+        out.push(Flat {
+            index,
+            depth,
+            parent,
+            node: n,
+        });
         for c in &n.children {
             go(c, depth + 1, Some(index), out);
         }

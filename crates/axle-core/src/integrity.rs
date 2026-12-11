@@ -37,9 +37,13 @@ pub enum FenceTripped {
 impl FenceTripped {
     pub const fn integrity(self) -> BatchIntegrity {
         match self {
-            FenceTripped::ExternalInput | FenceTripped::PhysicalMotion => BatchIntegrity::TaintedByUserInput,
+            FenceTripped::ExternalInput | FenceTripped::PhysicalMotion => {
+                BatchIntegrity::TaintedByUserInput
+            }
             FenceTripped::MonitorFault => BatchIntegrity::MonitoringLost,
-            FenceTripped::FocusChange | FenceTripped::DisplayChange => BatchIntegrity::ExternalStateConflict,
+            FenceTripped::FocusChange | FenceTripped::DisplayChange => {
+                BatchIntegrity::ExternalStateConflict
+            }
         }
     }
 
@@ -69,7 +73,12 @@ pub struct BatchFence {
 
 impl BatchFence {
     pub const fn new(baseline: InputEpochsSnapshot, watch_motion: bool, watch_focus: bool) -> Self {
-        Self { baseline, tripped: None, watch_motion, watch_focus }
+        Self {
+            baseline,
+            tripped: None,
+            watch_motion,
+            watch_focus,
+        }
     }
 
     pub const fn baseline(&self) -> InputEpochsSnapshot {
@@ -106,7 +115,8 @@ impl BatchFence {
     }
 
     pub fn integrity(&self) -> BatchIntegrity {
-        self.tripped.map_or(BatchIntegrity::Clean, FenceTripped::integrity)
+        self.tripped
+            .map_or(BatchIntegrity::Clean, FenceTripped::integrity)
     }
 }
 
@@ -153,7 +163,11 @@ impl ExpectedEventRegistry {
         while self.entries.len() >= self.max_entries {
             self.entries.pop_front();
         }
-        self.entries.push_back(ExpectedEvent { event_type, tag, posted_ms: now_ms });
+        self.entries.push_back(ExpectedEvent {
+            event_type,
+            tag,
+            posted_ms: now_ms,
+        });
     }
 
     /// Consume a matching expected synthetic event within TTL. Returns `true` if the observed
@@ -381,7 +395,10 @@ mod tests {
         assert_eq!(fence.integrity(), BatchIntegrity::Clean);
 
         // Any non-zero physical motion trips the fence immediately (zero 8pt threshold).
-        let moved = InputEpochsSnapshot { physical_motion: 21, ..base };
+        let moved = InputEpochsSnapshot {
+            physical_motion: 21,
+            ..base
+        };
         assert_eq!(fence.evaluate(moved), Some(FenceTripped::PhysicalMotion));
         assert_eq!(fence.integrity(), BatchIntegrity::TaintedByUserInput);
         // Sticky: even if evaluated with baseline again, remains tripped.
@@ -389,7 +406,11 @@ mod tests {
 
         // Monitor fault maps to MonitoringLost and takes priority over external input.
         let mut fence2 = BatchFence::new(base, true, true);
-        let both = InputEpochsSnapshot { external_input: 11, monitor_fault: 1, ..base };
+        let both = InputEpochsSnapshot {
+            external_input: 11,
+            monitor_fault: 1,
+            ..base
+        };
         assert_eq!(fence2.evaluate(both), Some(FenceTripped::MonitorFault));
         assert_eq!(fence2.integrity(), BatchIntegrity::MonitoringLost);
     }
@@ -418,7 +439,10 @@ mod tests {
         ledger.begin_drag(0);
         let plan = ledger.drain_abort_release_plan();
         assert_eq!(plan.release_modifier_keycodes, vec![56, 55]);
-        assert!(plan.release_buttons.is_empty(), "must not release drag button to avoid accidental drop commit");
+        assert!(
+            plan.release_buttons.is_empty(),
+            "must not release drag button to avoid accidental drop commit"
+        );
         assert!(plan.drag_aborted_without_commit);
 
         // Non-drag button hold releases normally.

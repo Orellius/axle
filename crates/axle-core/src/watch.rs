@@ -73,13 +73,17 @@ impl WatchKind {
             }
             WatchKind::PixelsIdle { quiet_ms } => {
                 if *quiet_ms == 0 || *quiet_ms > MAX_QUIET_MS {
-                    return Err(format!("pixels_idle `quiet_ms` must be in 1..={MAX_QUIET_MS} (got {quiet_ms})"));
+                    return Err(format!(
+                        "pixels_idle `quiet_ms` must be in 1..={MAX_QUIET_MS} (got {quiet_ms})"
+                    ));
                 }
                 Ok(())
             }
             WatchKind::PixelsChanged { min_area_ratio } => {
                 if !min_area_ratio.is_finite() || *min_area_ratio <= 0.0 || *min_area_ratio > 1.0 {
-                    return Err(format!("pixels_changed `min_area_ratio` must be in (0.0, 1.0] (got {min_area_ratio})"));
+                    return Err(format!(
+                        "pixels_changed `min_area_ratio` must be in (0.0, 1.0] (got {min_area_ratio})"
+                    ));
                 }
                 Ok(())
             }
@@ -105,7 +109,10 @@ impl WatchKind {
 
     /// True if this watch condition evaluates incremental Vision OCR lines.
     pub fn uses_ocr(&self) -> bool {
-        matches!(self, WatchKind::TextAppear { .. } | WatchKind::TextDisappear { .. })
+        matches!(
+            self,
+            WatchKind::TextAppear { .. } | WatchKind::TextDisappear { .. }
+        )
     }
 
     /// Human-readable description for Topbar menus and step notes (clipped).
@@ -125,9 +132,13 @@ impl WatchKind {
     pub fn log_safe_description(&self) -> String {
         match self {
             WatchKind::TextAppear { text } => format!("text_appear({} chars)", text.chars().count()),
-            WatchKind::TextDisappear { text } => format!("text_disappear({} chars)", text.chars().count()),
+            WatchKind::TextDisappear { text } => {
+                format!("text_disappear({} chars)", text.chars().count())
+            }
             WatchKind::PixelsIdle { quiet_ms } => format!("pixels_idle({quiet_ms}ms)"),
-            WatchKind::PixelsChanged { min_area_ratio } => format!("pixels_changed({:.4})", min_area_ratio),
+            WatchKind::PixelsChanged { min_area_ratio } => {
+                format!("pixels_changed({:.4})", min_area_ratio)
+            }
             WatchKind::AxChanged => "ax_changed".into(),
         }
     }
@@ -293,7 +304,11 @@ impl WatchState {
                     if text_present_in_lines(text, lines) {
                         self.saw_text_once = true;
                     } else {
-                        let verb = if self.saw_text_once { "disappeared" } else { "not present" };
+                        let verb = if self.saw_text_once {
+                            "disappeared"
+                        } else {
+                            "not present"
+                        };
                         return WatchDecision::Matched {
                             elapsed_ms: now_ms,
                             reason: format!("text {:?} {verb}", clip(text.trim(), 48)),
@@ -321,7 +336,9 @@ impl WatchState {
                         self.accumulated_dirty = coalesce_overlapping(&self.accumulated_dirty);
                         if self.accumulated_dirty.len() > MAX_ACCUMULATED_RECTS {
                             self.accumulated_dirty.sort_by(|a, b| {
-                                (b.w * b.h).partial_cmp(&(a.w * a.h)).unwrap_or(std::cmp::Ordering::Equal)
+                                (b.w * b.h)
+                                    .partial_cmp(&(a.w * a.h))
+                                    .unwrap_or(std::cmp::Ordering::Equal)
                             });
                             self.accumulated_dirty.truncate(MAX_ACCUMULATED_RECTS);
                         }
@@ -345,7 +362,11 @@ impl WatchState {
             }
             WatchKind::AxChanged => {
                 if sample.ax_events_delta > 0 {
-                    let noun = if sample.ax_events_delta == 1 { "event" } else { "events" };
+                    let noun = if sample.ax_events_delta == 1 {
+                        "event"
+                    } else {
+                        "events"
+                    };
                     return WatchDecision::Matched {
                         elapsed_ms: now_ms,
                         reason: format!("AX changed ({} {noun})", sample.ax_events_delta),
@@ -357,13 +378,24 @@ impl WatchState {
         if now_ms >= self.timeout_ms {
             let reason = match &self.kind {
                 WatchKind::TextAppear { text } => {
-                    format!("text_appear ({} chars) did not appear within {} ms", text.chars().count(), self.timeout_ms)
+                    format!(
+                        "text_appear ({} chars) did not appear within {} ms",
+                        text.chars().count(),
+                        self.timeout_ms
+                    )
                 }
                 WatchKind::TextDisappear { text } => {
-                    format!("text_disappear ({} chars) still present after {} ms", text.chars().count(), self.timeout_ms)
+                    format!(
+                        "text_disappear ({} chars) still present after {} ms",
+                        text.chars().count(),
+                        self.timeout_ms
+                    )
                 }
                 WatchKind::PixelsIdle { quiet_ms } => {
-                    format!("pixels never stayed idle for {quiet_ms} ms within {} ms", self.timeout_ms)
+                    format!(
+                        "pixels never stayed idle for {quiet_ms} ms within {} ms",
+                        self.timeout_ms
+                    )
                 }
                 WatchKind::PixelsChanged { min_area_ratio } => {
                     format!(
@@ -374,7 +406,10 @@ impl WatchState {
                 }
                 WatchKind::AxChanged => format!("no AX change observed within {} ms", self.timeout_ms),
             };
-            return WatchDecision::TimedOut { elapsed_ms: now_ms, reason };
+            return WatchDecision::TimedOut {
+                elapsed_ms: now_ms,
+                reason,
+            };
         }
 
         WatchDecision::Pending
@@ -455,10 +490,26 @@ mod tests {
     #[test]
     fn watch_kind_serde_roundtrip_and_validation() {
         let cases = vec![
-            (WatchKind::TextAppear { text: "Build Succeeded".into() }, r#"{"kind":"text_appear","text":"Build Succeeded"}"#),
-            (WatchKind::TextDisappear { text: "Exporting...".into() }, r#"{"kind":"text_disappear","text":"Exporting..."}"#),
-            (WatchKind::PixelsIdle { quiet_ms: 750 }, r#"{"kind":"pixels_idle","quiet_ms":750}"#),
-            (WatchKind::PixelsChanged { min_area_ratio: 0.05 }, r#"{"kind":"pixels_changed","min_area_ratio":0.05}"#),
+            (
+                WatchKind::TextAppear {
+                    text: "Build Succeeded".into(),
+                },
+                r#"{"kind":"text_appear","text":"Build Succeeded"}"#,
+            ),
+            (
+                WatchKind::TextDisappear {
+                    text: "Exporting...".into(),
+                },
+                r#"{"kind":"text_disappear","text":"Exporting..."}"#,
+            ),
+            (
+                WatchKind::PixelsIdle { quiet_ms: 750 },
+                r#"{"kind":"pixels_idle","quiet_ms":750}"#,
+            ),
+            (
+                WatchKind::PixelsChanged { min_area_ratio: 0.05 },
+                r#"{"kind":"pixels_changed","min_area_ratio":0.05}"#,
+            ),
             (WatchKind::AxChanged, r#"{"kind":"ax_changed"}"#),
         ];
         for (kind, expected_json) in cases {
@@ -471,19 +522,43 @@ mod tests {
 
         // Defaults fill in when optional numeric fields are omitted.
         let def_idle: WatchKind = serde_json::from_str(r#"{"kind":"pixels_idle"}"#).unwrap();
-        assert_eq!(def_idle, WatchKind::PixelsIdle { quiet_ms: DEFAULT_QUIET_MS });
+        assert_eq!(
+            def_idle,
+            WatchKind::PixelsIdle {
+                quiet_ms: DEFAULT_QUIET_MS
+            }
+        );
         let def_chg: WatchKind = serde_json::from_str(r#"{"kind":"pixels_changed"}"#).unwrap();
-        assert_eq!(def_chg, WatchKind::PixelsChanged { min_area_ratio: DEFAULT_MIN_AREA_RATIO });
+        assert_eq!(
+            def_chg,
+            WatchKind::PixelsChanged {
+                min_area_ratio: DEFAULT_MIN_AREA_RATIO
+            }
+        );
 
         // Validation rejects degenerate parameters.
         assert!(WatchKind::TextAppear { text: "   ".into() }.validate().is_err());
         assert!(WatchKind::TextDisappear { text: "".into() }.validate().is_err());
         assert!(WatchKind::PixelsIdle { quiet_ms: 0 }.validate().is_err());
-        assert!(WatchKind::PixelsIdle { quiet_ms: MAX_QUIET_MS + 1 }.validate().is_err());
-        assert!(WatchKind::PixelsChanged { min_area_ratio: 0.0 }.validate().is_err());
-        assert!(WatchKind::PixelsChanged { min_area_ratio: -0.1 }.validate().is_err());
-        assert!(WatchKind::PixelsChanged { min_area_ratio: 1.5 }.validate().is_err());
-        assert!(WatchKind::PixelsChanged { min_area_ratio: f64::NAN }.validate().is_err());
+        assert!(WatchKind::PixelsIdle {
+            quiet_ms: MAX_QUIET_MS + 1
+        }
+        .validate()
+        .is_err());
+        assert!(WatchKind::PixelsChanged { min_area_ratio: 0.0 }
+            .validate()
+            .is_err());
+        assert!(WatchKind::PixelsChanged { min_area_ratio: -0.1 }
+            .validate()
+            .is_err());
+        assert!(WatchKind::PixelsChanged { min_area_ratio: 1.5 }
+            .validate()
+            .is_err());
+        assert!(WatchKind::PixelsChanged {
+            min_area_ratio: f64::NAN
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]
@@ -502,15 +577,30 @@ mod tests {
 
     #[test]
     fn text_appear_and_disappear_state_machine() {
-        let mut appear = WatchState::new(WatchKind::TextAppear { text: "Done".into() }, Some(5000)).unwrap();
+        let mut appear =
+            WatchState::new(WatchKind::TextAppear { text: "Done".into() }, Some(5000)).unwrap();
         let l0 = vec!["Working...".to_string()];
         assert_eq!(
-            appear.evaluate(&WatchSample { now_ms: 0, dirty_rects: &[], window_bounds: bounds(), full_invalidated: false, ocr_lines: Some(&l0), ax_events_delta: 0 }),
+            appear.evaluate(&WatchSample {
+                now_ms: 0,
+                dirty_rects: &[],
+                window_bounds: bounds(),
+                full_invalidated: false,
+                ocr_lines: Some(&l0),
+                ax_events_delta: 0
+            }),
             WatchDecision::Pending
         );
         // Clean frame (no OCR re-run) stays pending.
         assert_eq!(
-            appear.evaluate(&WatchSample { now_ms: 200, dirty_rects: &[], window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }),
+            appear.evaluate(&WatchSample {
+                now_ms: 200,
+                dirty_rects: &[],
+                window_bounds: bounds(),
+                full_invalidated: false,
+                ocr_lines: None,
+                ax_events_delta: 0
+            }),
             WatchDecision::Pending
         );
         // Dirty frame triggers OCR -> text appears!
@@ -531,14 +621,34 @@ mod tests {
         }
 
         // TextDisappear: present at t=0 -> vanishes at t=900.
-        let mut disappear = WatchState::new(WatchKind::TextDisappear { text: "Building...".into() }, Some(5000)).unwrap();
+        let mut disappear = WatchState::new(
+            WatchKind::TextDisappear {
+                text: "Building...".into(),
+            },
+            Some(5000),
+        )
+        .unwrap();
         let b0 = vec!["Building... 40%".to_string()];
         assert_eq!(
-            disappear.evaluate(&WatchSample { now_ms: 0, dirty_rects: &[], window_bounds: bounds(), full_invalidated: false, ocr_lines: Some(&b0), ax_events_delta: 0 }),
+            disappear.evaluate(&WatchSample {
+                now_ms: 0,
+                dirty_rects: &[],
+                window_bounds: bounds(),
+                full_invalidated: false,
+                ocr_lines: Some(&b0),
+                ax_events_delta: 0
+            }),
             WatchDecision::Pending
         );
         let b1 = vec!["Ready".to_string()];
-        match disappear.evaluate(&WatchSample { now_ms: 900, dirty_rects: &[Rect::new(0.0, 0.0, 100.0, 20.0)], window_bounds: bounds(), full_invalidated: false, ocr_lines: Some(&b1), ax_events_delta: 0 }) {
+        match disappear.evaluate(&WatchSample {
+            now_ms: 900,
+            dirty_rects: &[Rect::new(0.0, 0.0, 100.0, 20.0)],
+            window_bounds: bounds(),
+            full_invalidated: false,
+            ocr_lines: Some(&b1),
+            ax_events_delta: 0,
+        }) {
             WatchDecision::Matched { elapsed_ms, reason } => {
                 assert_eq!(elapsed_ms, 900);
                 assert!(reason.contains("disappeared"), "{reason}");
@@ -547,8 +657,21 @@ mod tests {
         }
 
         // TextDisappear already gone at t=0 matches immediately without stalling!
-        let mut already_gone = WatchState::new(WatchKind::TextDisappear { text: "Building...".into() }, Some(5000)).unwrap();
-        match already_gone.evaluate(&WatchSample { now_ms: 0, dirty_rects: &[], window_bounds: bounds(), full_invalidated: false, ocr_lines: Some(&b1), ax_events_delta: 0 }) {
+        let mut already_gone = WatchState::new(
+            WatchKind::TextDisappear {
+                text: "Building...".into(),
+            },
+            Some(5000),
+        )
+        .unwrap();
+        match already_gone.evaluate(&WatchSample {
+            now_ms: 0,
+            dirty_rects: &[],
+            window_bounds: bounds(),
+            full_invalidated: false,
+            ocr_lines: Some(&b1),
+            ax_events_delta: 0,
+        }) {
             WatchDecision::Matched { elapsed_ms, reason } => {
                 assert_eq!(elapsed_ms, 0);
                 assert!(reason.contains("not present"), "{reason}");
@@ -562,7 +685,14 @@ mod tests {
         let mut st = WatchState::new(WatchKind::PixelsIdle { quiet_ms: 500 }, Some(2000)).unwrap();
         // t=300: still 200ms short of 500ms quiet.
         assert_eq!(
-            st.evaluate(&WatchSample { now_ms: 300, dirty_rects: &[], window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }),
+            st.evaluate(&WatchSample {
+                now_ms: 300,
+                dirty_rects: &[],
+                window_bounds: bounds(),
+                full_invalidated: false,
+                ocr_lines: None,
+                ax_events_delta: 0
+            }),
             WatchDecision::Pending
         );
         assert_eq!(st.next_quiet_wake_ms(300), Some(200));
@@ -583,7 +713,14 @@ mod tests {
         assert_eq!(st.next_quiet_wake_ms(700), Some(250));
 
         // t=950: 500ms quiet since 450 -> matched!
-        match st.evaluate(&WatchSample { now_ms: 950, dirty_rects: &[], window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }) {
+        match st.evaluate(&WatchSample {
+            now_ms: 950,
+            dirty_rects: &[],
+            window_bounds: bounds(),
+            full_invalidated: false,
+            ocr_lines: None,
+            ax_events_delta: 0,
+        }) {
             WatchDecision::Matched { elapsed_ms, reason } => {
                 assert_eq!(elapsed_ms, 950);
                 assert!(reason.contains("pixels idle"), "{reason}");
@@ -596,12 +733,26 @@ mod tests {
         let d = [Rect::new(0.0, 0.0, 10.0, 10.0)];
         for t in [200, 600, 900] {
             assert_eq!(
-                busy.evaluate(&WatchSample { now_ms: t, dirty_rects: &d, window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }),
+                busy.evaluate(&WatchSample {
+                    now_ms: t,
+                    dirty_rects: &d,
+                    window_bounds: bounds(),
+                    full_invalidated: false,
+                    ocr_lines: None,
+                    ax_events_delta: 0
+                }),
                 WatchDecision::Pending
             );
         }
         assert!(matches!(
-            busy.evaluate(&WatchSample { now_ms: 1000, dirty_rects: &d, window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }),
+            busy.evaluate(&WatchSample {
+                now_ms: 1000,
+                dirty_rects: &d,
+                window_bounds: bounds(),
+                full_invalidated: false,
+                ocr_lines: None,
+                ax_events_delta: 0
+            }),
             WatchDecision::TimedOut { elapsed_ms: 1000, .. }
         ));
     }
@@ -609,21 +760,43 @@ mod tests {
     #[test]
     fn pixels_changed_accumulates_union_area_without_double_counting() {
         // Window is 1000x800 = 800_000 pt^2; 5% threshold = 40_000 pt^2.
-        let mut st = WatchState::new(WatchKind::PixelsChanged { min_area_ratio: 0.05 }, Some(3000)).unwrap();
+        let mut st =
+            WatchState::new(WatchKind::PixelsChanged { min_area_ratio: 0.05 }, Some(3000)).unwrap();
         // Same 100x200 (= 20_000 = 2.5%) rect arriving twice MUST NOT double-count to 5%!
         let r1 = [Rect::new(0.0, 0.0, 100.0, 200.0)];
         assert_eq!(
-            st.evaluate(&WatchSample { now_ms: 100, dirty_rects: &r1, window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }),
+            st.evaluate(&WatchSample {
+                now_ms: 100,
+                dirty_rects: &r1,
+                window_bounds: bounds(),
+                full_invalidated: false,
+                ocr_lines: None,
+                ax_events_delta: 0
+            }),
             WatchDecision::Pending
         );
         assert_eq!(
-            st.evaluate(&WatchSample { now_ms: 200, dirty_rects: &r1, window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }),
+            st.evaluate(&WatchSample {
+                now_ms: 200,
+                dirty_rects: &r1,
+                window_bounds: bounds(),
+                full_invalidated: false,
+                ocr_lines: None,
+                ax_events_delta: 0
+            }),
             WatchDecision::Pending
         );
 
         // Disjoint second 100x200 rect brings union coverage to 40_000 / 800_000 = 5.0% -> Matched!
         let r2 = [Rect::new(200.0, 0.0, 100.0, 200.0)];
-        match st.evaluate(&WatchSample { now_ms: 350, dirty_rects: &r2, window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }) {
+        match st.evaluate(&WatchSample {
+            now_ms: 350,
+            dirty_rects: &r2,
+            window_bounds: bounds(),
+            full_invalidated: false,
+            ocr_lines: None,
+            ax_events_delta: 0,
+        }) {
             WatchDecision::Matched { elapsed_ms, reason } => {
                 assert_eq!(elapsed_ms, 350);
                 assert!(reason.contains("5.0%"), "{reason}");
@@ -636,10 +809,24 @@ mod tests {
     fn ax_changed_wakes_on_first_event_and_times_out_when_silent() {
         let mut st = WatchState::new(WatchKind::AxChanged, Some(1500)).unwrap();
         assert_eq!(
-            st.evaluate(&WatchSample { now_ms: 100, dirty_rects: &[], window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }),
+            st.evaluate(&WatchSample {
+                now_ms: 100,
+                dirty_rects: &[],
+                window_bounds: bounds(),
+                full_invalidated: false,
+                ocr_lines: None,
+                ax_events_delta: 0
+            }),
             WatchDecision::Pending
         );
-        match st.evaluate(&WatchSample { now_ms: 240, dirty_rects: &[], window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 2 }) {
+        match st.evaluate(&WatchSample {
+            now_ms: 240,
+            dirty_rects: &[],
+            window_bounds: bounds(),
+            full_invalidated: false,
+            ocr_lines: None,
+            ax_events_delta: 2,
+        }) {
             WatchDecision::Matched { elapsed_ms, reason } => {
                 assert_eq!(elapsed_ms, 240);
                 assert!(reason.contains("2 events"), "{reason}");
@@ -649,7 +836,14 @@ mod tests {
 
         let mut silent = WatchState::new(WatchKind::AxChanged, Some(800)).unwrap();
         assert!(matches!(
-            silent.evaluate(&WatchSample { now_ms: 800, dirty_rects: &[], window_bounds: bounds(), full_invalidated: false, ocr_lines: None, ax_events_delta: 0 }),
+            silent.evaluate(&WatchSample {
+                now_ms: 800,
+                dirty_rects: &[],
+                window_bounds: bounds(),
+                full_invalidated: false,
+                ocr_lines: None,
+                ax_events_delta: 0
+            }),
             WatchDecision::TimedOut { elapsed_ms: 800, .. }
         ));
     }
@@ -659,7 +853,10 @@ mod tests {
         let secret = "SuperSecretToken-9942";
         let kind = WatchKind::TextAppear { text: secret.into() };
         let safe = kind.log_safe_description();
-        assert!(!safe.contains(secret), "log_safe_description must never include raw text: {safe}");
+        assert!(
+            !safe.contains(secret),
+            "log_safe_description must never include raw text: {safe}"
+        );
         assert!(safe.contains("21 chars"), "{safe}");
 
         // TimedOut reason also never leaks raw watched text (it flows into agent.log on error).
@@ -674,7 +871,10 @@ mod tests {
             ax_events_delta: 0,
         }) {
             WatchDecision::TimedOut { reason, .. } => {
-                assert!(!reason.contains(secret), "TimedOut reason must never leak raw watched text: {reason}");
+                assert!(
+                    !reason.contains(secret),
+                    "TimedOut reason must never leak raw watched text: {reason}"
+                );
                 assert!(reason.contains("21 chars"), "{reason}");
             }
             other => panic!("expected TimedOut, got {other:?}"),
@@ -690,11 +890,16 @@ mod tests {
             id: 7,
             app_name: "Xcode".into(),
             window_id: 123,
-            kind: WatchKind::TextDisappear { text: "Building...".into() },
+            kind: WatchKind::TextDisappear {
+                text: "Building...".into(),
+            },
             description: "text disappear \"Building...\"".into(),
             elapsed_ms: 4200,
             timeout_ms: 30_000,
         };
-        assert_eq!(summary.format_menu_line(), "Xcode · text disappear \"Building...\" (4s / 30s)");
+        assert_eq!(
+            summary.format_menu_line(),
+            "Xcode · text disappear \"Building...\" (4s / 30s)"
+        );
     }
 }

@@ -49,7 +49,10 @@ pub struct NextCall {
 
 impl NextCall {
     pub fn new(tool: impl Into<String>, args: Value) -> Self {
-        NextCall { tool: tool.into(), args }
+        NextCall {
+            tool: tool.into(),
+            args,
+        }
     }
 }
 
@@ -287,7 +290,11 @@ fn confirmed(reason: impl Into<String>) -> StepVerification {
     }
 }
 
-fn unverified(reason: impl Into<String>, hint: impl Into<String>, next_call: NextCall) -> StepVerification {
+fn unverified(
+    reason: impl Into<String>,
+    hint: impl Into<String>,
+    next_call: NextCall,
+) -> StepVerification {
     StepVerification {
         status: VerificationStatus::Unverified,
         reason: reason.into(),
@@ -296,7 +303,11 @@ fn unverified(reason: impl Into<String>, hint: impl Into<String>, next_call: Nex
     }
 }
 
-fn suspected_noop(reason: impl Into<String>, hint: impl Into<String>, next_call: NextCall) -> StepVerification {
+fn suspected_noop(
+    reason: impl Into<String>,
+    hint: impl Into<String>,
+    next_call: NextCall,
+) -> StepVerification {
     StepVerification {
         status: VerificationStatus::SuspectedNoop,
         reason: reason.into(),
@@ -329,7 +340,12 @@ fn next_find(ev: &StepEvidence, role: Option<&str>) -> NextCall {
 fn next_zoom(ev: &StepEvidence) -> Option<NextCall> {
     let rect = if let Some(r) = ev.target_rect.filter(|r| !r.is_empty()) {
         let pad = 24.0;
-        Rect::new((r.x - pad).max(0.0), (r.y - pad).max(0.0), (r.w + pad * 2.0).max(80.0), (r.h + pad * 2.0).max(60.0))
+        Rect::new(
+            (r.x - pad).max(0.0),
+            (r.y - pad).max(0.0),
+            (r.w + pad * 2.0).max(80.0),
+            (r.h + pad * 2.0).max(60.0),
+        )
     } else if let Some((x, y)) = ev.target_point {
         let w = 240.0;
         let h = 160.0;
@@ -416,15 +432,34 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
     }
     let ax_total = ev.ax_diff_total();
     if ax_total > 0 {
-        reasons.push(format!("AX diff +{} -{} ~{}", ev.ax_added, ev.ax_removed, ev.ax_changed));
+        reasons.push(format!(
+            "AX diff +{} -{} ~{}",
+            ev.ax_added, ev.ax_removed, ev.ax_changed
+        ));
     }
     if let Some(px) = ev.pixel_changes.filter(|&n| n > 0) {
         reasons.push(format!("{px} pixel region(s) changed"));
     }
-    if reasons.is_empty() && ev.ax_edits > 0 && matches!(action, ActionKind::Type | ActionKind::Paste | ActionKind::SetValue | ActionKind::SelectText | ActionKind::Key) {
+    if reasons.is_empty()
+        && ev.ax_edits > 0
+        && matches!(
+            action,
+            ActionKind::Type
+                | ActionKind::Paste
+                | ActionKind::SetValue
+                | ActionKind::SelectText
+                | ActionKind::Key
+        )
+    {
         reasons.push(format!("{} AX edit notification(s)", ev.ax_edits));
     }
-    if reasons.is_empty() && ev.ax_events > 0 && (matches!(action, ActionKind::Scroll | ActionKind::SelectText | ActionKind::Focus) || (!ev.ax_tree_observed && matches!(action, ActionKind::Press | ActionKind::Menu))) {
+    if reasons.is_empty()
+        && ev.ax_events > 0
+        && (matches!(
+            action,
+            ActionKind::Scroll | ActionKind::SelectText | ActionKind::Focus
+        ) || (!ev.ax_tree_observed && matches!(action, ActionKind::Press | ActionKind::Menu)))
+    {
         reasons.push(format!("{} AX event(s)", ev.ax_events));
     }
 
@@ -438,7 +473,11 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
 
     // No positive effect observed. First handle settle timeout: UI may still be mid-transition.
     if ev.settle_capped {
-        let mode = if ev.has_custom_ui || matches!(target, TargetKind::OcrText) { "ocr" } else { "diff" };
+        let mode = if ev.has_custom_ui || matches!(target, TargetKind::OcrText) {
+            "ocr"
+        } else {
+            "diff"
+        };
         return unverified(
             "settle timed out while UI was still busy; effect not confirmed",
             "Wait briefly or inspect the current window state before retrying.",
@@ -469,9 +508,17 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
                 next_zoom(ev).unwrap_or_else(|| next_state(ev, "diff"))
             };
             let reason = if !ev.ax_tree_observed {
-                format!("{} on {} target with no AX tree and no pixel comparison", action.as_str(), target_name(target))
+                format!(
+                    "{} on {} target with no AX tree and no pixel comparison",
+                    action.as_str(),
+                    target_name(target)
+                )
             } else {
-                format!("{} on {} target showed no AX diff and no pixel comparison ran", action.as_str(), target_name(target))
+                format!(
+                    "{} on {} target showed no AX diff and no pixel comparison ran",
+                    action.as_str(),
+                    target_name(target)
+                )
             };
             return unverified(
                 reason,
@@ -492,7 +539,9 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
                 };
                 if ev.in_background && matches!(action, ActionKind::Press | ActionKind::Action) {
                     let next = match (action, ev.target_index) {
-                        (ActionKind::Press, Some(ix)) => next_act_steps(ev, vec![json!({"op": "press", "index": ix, "front": true})]),
+                        (ActionKind::Press, Some(ix)) => {
+                            next_act_steps(ev, vec![json!({"op": "press", "index": ix, "front": true})])
+                        }
                         _ => next_raise(ev),
                     };
                     return suspected_noop(
@@ -509,7 +558,9 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
                     );
                 }
                 let next = match ev.target_index {
-                    Some(ix) if action == ActionKind::Press => next_act_steps(ev, vec![json!({"op": "click", "index": ix})]),
+                    Some(ix) if action == ActionKind::Press => {
+                        next_act_steps(ev, vec![json!({"op": "click", "index": ix})])
+                    }
                     _ => next_find(ev, None),
                 };
                 return suspected_noop(
@@ -519,9 +570,16 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
                 );
             }
             // AX events occurred or custom UI without pixel check -> cannot prove no-op.
-            let next = if opaque_surface { next_state(ev, "ocr") } else { next_state(ev, "diff") };
+            let next = if opaque_surface {
+                next_state(ev, "ocr")
+            } else {
+                next_state(ev, "diff")
+            };
             unverified(
-                format!("{} produced no AX tree diff and no pixel confirmation", action.as_str()),
+                format!(
+                    "{} produced no AX tree diff and no pixel confirmation",
+                    action.as_str()
+                ),
                 "Inspect the window state to verify the action took effect.",
                 next,
             )
@@ -531,10 +589,16 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
             // If value was explicitly checked unchanged, or both AX and pixel diff are 0 -> suspected_noop.
             if ev.target_value_changed == Some(false)
                 || zero_pixels_proven
-                || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui && target == TargetKind::AxElement)
+                || (ev.ax_tree_observed
+                    && ev.ax_events == 0
+                    && !ev.has_custom_ui
+                    && target == TargetKind::AxElement)
             {
                 let reason = if zero_pixels_proven {
-                    format!("{} produced no value/AX change and zero pixel delta", action.as_str())
+                    format!(
+                        "{} produced no value/AX change and zero pixel delta",
+                        action.as_str()
+                    )
                 } else {
                     format!("{} produced no value or AX tree change", action.as_str())
                 };
@@ -552,9 +616,16 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
                 );
             }
             // Custom UI or opaque focused field where AXValue is not exposed and no pixel diff ran.
-            let next = if opaque_surface { next_state(ev, "ocr") } else { next_state(ev, "diff") };
+            let next = if opaque_surface {
+                next_state(ev, "ocr")
+            } else {
+                next_state(ev, "diff")
+            };
             unverified(
-                format!("{} could not verify a value change (no readable AXValue or pixel comparison)", action.as_str()),
+                format!(
+                    "{} could not verify a value change (no readable AXValue or pixel comparison)",
+                    action.as_str()
+                ),
                 "Inspect the field with OCR or state diff to confirm the text landed.",
                 next,
             )
@@ -562,7 +633,10 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
 
         ActionKind::Key => {
             let bg_pid_key = ev.in_background && ev.method.as_deref() == Some("keys_to_pid");
-            if zero_pixels_proven || bg_pid_key || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
+            if zero_pixels_proven
+                || bg_pid_key
+                || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui)
+            {
                 let reason = if bg_pid_key {
                     "background key sent to pid produced no observable AX or pixel change".to_string()
                 } else if zero_pixels_proven {
@@ -571,7 +645,9 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
                     "key chord produced no AX diff, focus, or window change".to_string()
                 };
                 let next = match &ev.chord {
-                    Some(ch) if ev.in_background => next_act_steps(ev, vec![json!({"op": "key", "chord": ch, "front": true})]),
+                    Some(ch) if ev.in_background => {
+                        next_act_steps(ev, vec![json!({"op": "key", "chord": ch, "front": true})])
+                    }
                     _ if ev.in_background => next_raise(ev),
                     _ => next_state(ev, if ev.has_custom_ui { "ocr" } else { "diff" }),
                 };
@@ -591,7 +667,11 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
 
         ActionKind::Menu => {
             if zero_pixels_proven || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
-                let next = if ev.in_background { next_raise(ev) } else { next_state(ev, "diff") };
+                let next = if ev.in_background {
+                    next_raise(ev)
+                } else {
+                    next_state(ev, "diff")
+                };
                 return suspected_noop(
                     "menu item produced no AX diff, window, or pixel change",
                     "The menu action may require the window to be frontmost or have an active selection. Try raise first or inspect state.",
@@ -606,7 +686,10 @@ pub fn classify_step(action: ActionKind, target: TargetKind, ev: &StepEvidence) 
         }
 
         ActionKind::Focus | ActionKind::SelectText => {
-            if ev.focus_changed == Some(false) || zero_pixels_proven || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui) {
+            if ev.focus_changed == Some(false)
+                || zero_pixels_proven
+                || (ev.ax_tree_observed && ev.ax_events == 0 && !ev.has_custom_ui)
+            {
                 let next = match ev.target_index {
                     Some(ix) => next_act_steps(ev, vec![json!({"op": "click", "index": ix})]),
                     None => next_raise(ev),
@@ -856,10 +939,22 @@ mod tests {
     #[test]
     fn read_wait_raise_and_intentional_noop_confirm_cleanly() {
         let ev = StepEvidence::default();
-        assert_eq!(classify_step(ActionKind::Read, TargetKind::AxElement, &ev).status, VerificationStatus::Confirmed);
-        assert_eq!(classify_step(ActionKind::WaitFor, TargetKind::AxElement, &ev).status, VerificationStatus::Confirmed);
-        assert_eq!(classify_step(ActionKind::Wait, TargetKind::WindowOrFocus, &ev).status, VerificationStatus::Confirmed);
-        assert_eq!(classify_step(ActionKind::Raise, TargetKind::WindowOrFocus, &ev).status, VerificationStatus::Confirmed);
+        assert_eq!(
+            classify_step(ActionKind::Read, TargetKind::AxElement, &ev).status,
+            VerificationStatus::Confirmed
+        );
+        assert_eq!(
+            classify_step(ActionKind::WaitFor, TargetKind::AxElement, &ev).status,
+            VerificationStatus::Confirmed
+        );
+        assert_eq!(
+            classify_step(ActionKind::Wait, TargetKind::WindowOrFocus, &ev).status,
+            VerificationStatus::Confirmed
+        );
+        assert_eq!(
+            classify_step(ActionKind::Raise, TargetKind::WindowOrFocus, &ev).status,
+            VerificationStatus::Confirmed
+        );
 
         let mut noop_ev = base_ax_evidence();
         noop_ev.intentional_noop = true;
@@ -913,14 +1008,22 @@ mod tests {
         assert!(!s.contains("\"next_call\""), "{s}");
         assert_eq!(serde_json::from_str::<StepVerification>(&s).unwrap(), c);
 
-        let sn = suspected_noop("zero delta", "retry front", NextCall::new("state", json!({"mode": "ocr"})));
+        let sn = suspected_noop(
+            "zero delta",
+            "retry front",
+            NextCall::new("state", json!({"mode": "ocr"})),
+        );
         let s2 = serde_json::to_string(&sn).unwrap();
         assert!(s2.contains("\"status\":\"suspected_noop\""), "{s2}");
         assert!(s2.contains("\"hint\":\"retry front\""), "{s2}");
         assert!(s2.contains("\"tool\":\"state\""), "{s2}");
         assert_eq!(serde_json::from_str::<StepVerification>(&s2).unwrap(), sn);
 
-        let uv = unverified("no pixel check", "inspect", NextCall::new("zoom", json!({"x": 0, "y": 0, "w": 100, "h": 100})));
+        let uv = unverified(
+            "no pixel check",
+            "inspect",
+            NextCall::new("zoom", json!({"x": 0, "y": 0, "w": 100, "h": 100})),
+        );
         let s3 = serde_json::to_string(&uv).unwrap();
         assert!(s3.contains("\"status\":\"unverified\""), "{s3}");
         assert_eq!(serde_json::from_str::<StepVerification>(&s3).unwrap(), uv);
@@ -974,7 +1077,10 @@ mod tests {
         // SelectText with AX edit notification -> confirmed; without -> suspected_noop
         let mut ev = base_ax_evidence();
         ev.ax_edits = 1;
-        assert_eq!(classify_step(ActionKind::SelectText, TargetKind::AxElement, &ev).status, VerificationStatus::Confirmed);
+        assert_eq!(
+            classify_step(ActionKind::SelectText, TargetKind::AxElement, &ev).status,
+            VerificationStatus::Confirmed
+        );
         let mut ev2 = base_ax_evidence();
         ev2.target_index = Some(4);
         let v2 = classify_step(ActionKind::SelectText, TargetKind::AxElement, &ev2);
@@ -1002,17 +1108,43 @@ mod tests {
         assert!(v.reason.contains("window closed"));
 
         // Wait capped -> unverified
-        let ev = StepEvidence { settle_capped: true, ..Default::default() };
-        assert_eq!(classify_step(ActionKind::Wait, TargetKind::WindowOrFocus, &ev).status, VerificationStatus::Unverified);
+        let ev = StepEvidence {
+            settle_capped: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_step(ActionKind::Wait, TargetKind::WindowOrFocus, &ev).status,
+            VerificationStatus::Unverified
+        );
 
         // Step failed -> unverified
-        let ev = StepEvidence { step_failed: true, ..Default::default() };
-        assert_eq!(classify_step(ActionKind::Press, TargetKind::AxElement, &ev).status, VerificationStatus::Unverified);
+        let ev = StepEvidence {
+            step_failed: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_step(ActionKind::Press, TargetKind::AxElement, &ev).status,
+            VerificationStatus::Unverified
+        );
 
         // All 16 ops round-trip through from_op / as_str
         for op in [
-            "press", "click", "drag", "set_value", "select_text", "action", "focus", "scroll",
-            "key", "type", "paste", "menu", "wait_for", "wait", "read", "raise",
+            "press",
+            "click",
+            "drag",
+            "set_value",
+            "select_text",
+            "action",
+            "focus",
+            "scroll",
+            "key",
+            "type",
+            "paste",
+            "menu",
+            "wait_for",
+            "wait",
+            "read",
+            "raise",
         ] {
             let kind = ActionKind::from_op(op).expect(op);
             assert_eq!(kind.as_str(), op);

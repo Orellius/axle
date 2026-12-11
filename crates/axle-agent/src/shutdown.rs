@@ -17,7 +17,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{mpsc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::{ghost_display, ghost_pip, logf, menubar, overlay, stop, stream_watch, ui, watch_me, watcher};
+use crate::{
+    ghost_display, ghost_pip, logf, menubar, overlay, stop, stream_watch, ui, watch_me, watcher,
+};
 
 static SIGNAL_PIPE_WR: AtomicI32 = AtomicI32::new(-1);
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);

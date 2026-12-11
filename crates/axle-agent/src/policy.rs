@@ -27,7 +27,11 @@ struct FileStamp {
 
 fn stamp_of(path: &Path) -> Option<FileStamp> {
     let m = std::fs::metadata(path).ok()?;
-    Some(FileStamp { mtime: m.modified().ok(), len: m.len(), ino: m.ino() })
+    Some(FileStamp {
+        mtime: m.modified().ok(),
+        len: m.len(),
+        ino: m.ino(),
+    })
 }
 
 struct Cache {
@@ -48,7 +52,9 @@ static SESSION: Mutex<Vec<(String, Mode, Instant)>> = Mutex::new(Vec::new());
 pub const SESSION_GRANT: Duration = Duration::from_secs(30 * 60);
 
 pub fn path() -> PathBuf {
-    std::env::var_os("AXLE_POLICY").map(PathBuf::from).unwrap_or_else(|| axle_proto::paths::support_dir().join("policy.json"))
+    std::env::var_os("AXLE_POLICY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| axle_proto::paths::support_dir().join("policy.json"))
 }
 
 fn invalidate_cache() {
@@ -68,15 +74,32 @@ pub fn file() -> (Option<File>, Option<String>) {
     }
     let (file, error) = match stamp {
         None => (None, None),
-        Some(_) => match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<File>(&s).map_err(|e| e.to_string())) {
+        Some(_) => match std::fs::read_to_string(&p)
+            .map_err(|e| e.to_string())
+            .and_then(|s| serde_json::from_str::<File>(&s).map_err(|e| e.to_string()))
+        {
             Ok(f) => (Some(f), None),
             Err(e) => {
-                crate::logf!("policy: {} is malformed ({e}); treating every app as observe", p.display());
-                (Some(File { default_mode: Some("observe".into()), ..Default::default() }), Some(e))
+                crate::logf!(
+                    "policy: {} is malformed ({e}); treating every app as observe",
+                    p.display()
+                );
+                (
+                    Some(File {
+                        default_mode: Some("observe".into()),
+                        ..Default::default()
+                    }),
+                    Some(e),
+                )
             }
         },
     };
-    *g = Some(Cache { path: p, stamp, file: file.clone(), error: error.clone() });
+    *g = Some(Cache {
+        path: p,
+        stamp,
+        file: file.clone(),
+        error: error.clone(),
+    });
     (file, error)
 }
 
@@ -154,18 +177,29 @@ pub fn set_app_mode_human(info: &AppInfo, mode: Mode) -> Result<PathBuf, String>
     let written = set_app_mode_human_at(&p, info, mode)?;
     revoke_session(info);
     invalidate_cache();
-    crate::logf!("policy: menubar set {} = {} ({})", info.bundle_id.as_deref().unwrap_or(&info.name), mode.as_str(), written.display());
+    crate::logf!(
+        "policy: menubar set {} = {} ({})",
+        info.bundle_id.as_deref().unwrap_or(&info.name),
+        mode.as_str(),
+        written.display()
+    );
     Ok(written)
 }
 
 /// Pure-path atomic writer backing [`set_app_mode_human`] (testable without touching real config).
 pub(crate) fn set_app_mode_human_at(p: &Path, info: &AppInfo, mode: Mode) -> Result<PathBuf, String> {
     if let Some(why) = core::hard_denied(&keys_of(info)) {
-        return Err(format!("refused: {} is hard-denied ({why}) and cannot be changed", info.name));
+        return Err(format!(
+            "refused: {} is hard-denied ({why}) and cannot be changed",
+            info.name
+        ));
     }
     let mut v: serde_json::Value = match std::fs::read_to_string(p) {
-        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} is malformed ({e}); not touching it", p.display()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({"default_mode": "observe", "apps": {}}),
+        Ok(s) => serde_json::from_str(&s)
+            .map_err(|e| format!("{} is malformed ({e}); not touching it", p.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            serde_json::json!({"default_mode": "observe", "apps": {}})
+        }
         Err(e) => return Err(e.to_string()),
     };
     if let Some(parent) = p.parent() {
@@ -180,7 +214,9 @@ pub(crate) fn set_app_mode_human_at(p: &Path, info: &AppInfo, mode: Mode) -> Res
         .ok_or("the policy file is not a JSON object")?
         .entry("apps")
         .or_insert_with(|| serde_json::json!({}));
-    let apps = apps.as_object_mut().ok_or("`apps` in the policy file is not an object")?;
+    let apps = apps
+        .as_object_mut()
+        .ok_or("`apps` in the policy file is not an object")?;
     // Remove any existing alias (bundle id OR name) so lowering/raising leaves a single entry.
     let stale_keys: Vec<String> = apps
         .keys()
@@ -218,10 +254,14 @@ pub fn write_always(info: &AppInfo, mode: Mode) -> Result<PathBuf, String> {
 /// Pure-path atomic writer backing [`write_always`] (testable without touching real config).
 pub(crate) fn write_always_at(p: &Path, info: &AppInfo, mode: Mode) -> Result<PathBuf, String> {
     if let Some(why) = core::hard_denied(&keys_of(info)) {
-        return Err(format!("refused: {} is hard-denied ({why}) and cannot be elevated", info.name));
+        return Err(format!(
+            "refused: {} is hard-denied ({why}) and cannot be elevated",
+            info.name
+        ));
     }
     let mut v: serde_json::Value = match std::fs::read_to_string(p) {
-        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} is malformed ({e}); not touching it", p.display()))?,
+        Ok(s) => serde_json::from_str(&s)
+            .map_err(|e| format!("{} is malformed ({e}); not touching it", p.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({"apps": {}}),
         Err(e) => return Err(e.to_string()),
     };
@@ -232,15 +272,25 @@ pub(crate) fn write_always_at(p: &Path, info: &AppInfo, mode: Mode) -> Result<Pa
     }
     let keys: Vec<String> = keys_of(info).into_iter().map(str::to_string).collect();
     let key = info.bundle_id.clone().unwrap_or_else(|| info.name.clone());
-    let apps = v.as_object_mut().ok_or("the policy file is not a JSON object")?.entry("apps").or_insert_with(|| serde_json::json!({}));
-    let apps = apps.as_object_mut().ok_or("`apps` in the policy file is not an object")?;
+    let apps = v
+        .as_object_mut()
+        .ok_or("the policy file is not a JSON object")?
+        .entry("apps")
+        .or_insert_with(|| serde_json::json!({}));
+    let apps = apps
+        .as_object_mut()
+        .ok_or("`apps` in the policy file is not an object")?;
     // Inspect all matching aliases (both bundle id AND app name) to find the highest existing mode.
     let matching: Vec<(String, Option<Mode>)> = apps
         .iter()
         .filter(|(k, _)| keys.iter().any(|x| k.eq_ignore_ascii_case(x)))
         .map(|(k, m)| (k.clone(), m.as_str().and_then(Mode::parse)))
         .collect();
-    let effective_mode = matching.iter().filter_map(|(_, m)| *m).max().map_or(mode, |m| m.max(mode));
+    let effective_mode = matching
+        .iter()
+        .filter_map(|(_, m)| *m)
+        .max()
+        .map_or(mode, |m| m.max(mode));
     // Remove all aliases (including stale app-name entries) and write a single canonical entry.
     for (k, _) in matching {
         apps.remove(&k);
@@ -273,9 +323,18 @@ pub fn mode_for(info: &AppInfo) -> Mode {
 /// The weakest mode a step needs.
 pub fn needs(step: &Step) -> Mode {
     match step {
-        Step::Wait { .. } | Step::WaitFor { .. } | Step::WaitForChange { .. } | Step::Read { .. } => Mode::Observe,
-        Step::Press { .. } | Step::Focus { .. } | Step::Scroll { .. } | Step::Raise { .. } => Mode::Click,
-        Step::Click { button, count, modifiers, .. } => {
+        Step::Wait { .. } | Step::WaitFor { .. } | Step::WaitForChange { .. } | Step::Read { .. } => {
+            Mode::Observe
+        }
+        Step::Press { .. } | Step::Focus { .. } | Step::Scroll { .. } | Step::Raise { .. } => {
+            Mode::Click
+        }
+        Step::Click {
+            button,
+            count,
+            modifiers,
+            ..
+        } => {
             if *button == Button::Left && modifiers.is_empty() && *count <= 2 {
                 Mode::Click
             } else {
@@ -288,10 +347,14 @@ pub fn needs(step: &Step) -> Mode {
 
 /// The strongest mode any step of a batch needs, and the first step needing it.
 pub fn batch_needs(steps: &[Step]) -> Option<(usize, Mode)> {
-    steps.iter().enumerate().map(|(k, s)| (k, needs(s))).fold(None, |best, (k, m)| match best {
-        Some((_, bm)) if bm >= m => best,
-        _ => Some((k, m)),
-    })
+    steps
+        .iter()
+        .enumerate()
+        .map(|(k, s)| (k, needs(s)))
+        .fold(None, |best, (k, m)| match best {
+            Some((_, bm)) if bm >= m => best,
+            _ => Some((k, m)),
+        })
 }
 
 pub fn check_step(info: &AppInfo, step: &Step) -> Result<(), String> {
@@ -305,7 +368,9 @@ pub fn check_step(info: &AppInfo, step: &Step) -> Result<(), String> {
         }
         Step::Key { chord, .. } => {
             if let Ok((flags, code, _)) = crate::input::parse_chord(chord) {
-                if let Some(reason) = core::destructive_chord_for_app(&keys_of(info), crate::input::mods_of(flags), code) {
+                if let Some(reason) =
+                    core::destructive_chord_for_app(&keys_of(info), crate::input::mods_of(flags), code)
+                {
                     return Err(format!("destructive hardlock: {reason}"));
                 }
             }
@@ -317,7 +382,13 @@ pub fn check_step(info: &AppInfo, step: &Step) -> Result<(), String> {
     if mode >= need {
         Ok(())
     } else {
-        Err(format!("policy: {} is in {} mode ({why}); `{}` needs {}", info.name, mode.as_str(), step.op(), need.as_str()))
+        Err(format!(
+            "policy: {} is in {} mode ({why}); `{}` needs {}",
+            info.name,
+            mode.as_str(),
+            step.op(),
+            need.as_str()
+        ))
     }
 }
 
@@ -332,20 +403,46 @@ pub fn check_observe(info: &AppInfo) -> Result<Mode, String> {
 
 pub fn result() -> PolicyResult {
     let (f, err) = file();
-    let mut entries: Vec<PolicyEntry> = core::HARD_DENY.iter().map(|(b, why)| PolicyEntry { app: b.to_string(), mode: "deny".into(), why: format!("always: {why}") }).collect();
-    entries.extend(core::DEFAULTS.iter().map(|(b, m, why)| PolicyEntry { app: b.to_string(), mode: m.as_str().into(), why: format!("default: {why}") }));
+    let mut entries: Vec<PolicyEntry> = core::HARD_DENY
+        .iter()
+        .map(|(b, why)| PolicyEntry {
+            app: b.to_string(),
+            mode: "deny".into(),
+            why: format!("always: {why}"),
+        })
+        .collect();
+    entries.extend(core::DEFAULTS.iter().map(|(b, m, why)| PolicyEntry {
+        app: b.to_string(),
+        mode: m.as_str().into(),
+        why: format!("default: {why}"),
+    }));
     if let Some(f) = &f {
-        entries.extend(f.apps.iter().map(|(k, m)| PolicyEntry { app: k.clone(), mode: m.clone(), why: "policy file".into() }));
+        entries.extend(f.apps.iter().map(|(k, m)| PolicyEntry {
+            app: k.clone(),
+            mode: m.clone(),
+            why: "policy file".into(),
+        }));
     }
-    entries.extend(session().into_iter().map(|(k, m)| PolicyEntry { app: k, mode: m.as_str().into(), why: "granted for this session in Axle's prompt".into() }));
-    let default_mode = f.as_ref().and_then(|f| f.default_mode.clone()).unwrap_or_else(|| core::BUILTIN_DEFAULT.as_str().into());
+    entries.extend(session().into_iter().map(|(k, m)| PolicyEntry {
+        app: k,
+        mode: m.as_str().into(),
+        why: "granted for this session in Axle's prompt".into(),
+    }));
+    let default_mode = f
+        .as_ref()
+        .and_then(|f| f.default_mode.clone())
+        .unwrap_or_else(|| core::BUILTIN_DEFAULT.as_str().into());
     let mut path = path().display().to_string();
     if let Some(e) = err {
         path = format!("{path} (malformed: {e}; failing closed)");
     } else if f.is_none() {
         path = format!("{path} (absent)");
     }
-    PolicyResult { path, default_mode, entries }
+    PolicyResult {
+        path,
+        default_mode,
+        entries,
+    }
 }
 
 #[cfg(test)]
@@ -356,12 +453,20 @@ mod tests {
     fn temp_policy_path(tag: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir()
-            .join(format!("axle-policy-human-{}-{}-{nanos}", std::process::id(), tag))
+            .join(format!(
+                "axle-policy-human-{}-{}-{nanos}",
+                std::process::id(),
+                tag
+            ))
             .join("policy.json")
     }
 
     fn app(name: &str, bundle: Option<&str>) -> AppInfo {
-        AppInfo { name: name.into(), pid: 100, bundle_id: bundle.map(str::to_string) }
+        AppInfo {
+            name: name.into(),
+            pid: 100,
+            bundle_id: bundle.map(str::to_string),
+        }
     }
 
     #[test]
@@ -381,7 +486,11 @@ mod tests {
             assert!(is_hard_denied(&denied));
             let err = set_app_mode_human_at(&p, &denied, Mode::Full).unwrap_err();
             assert!(err.contains("hard-denied"), "unexpected error: {err}");
-            assert!(!grant_session_with_ttl(&denied, Mode::Full, Duration::from_secs(60)));
+            assert!(!grant_session_with_ttl(
+                &denied,
+                Mode::Full,
+                Duration::from_secs(60)
+            ));
         }
         assert!(!p.exists(), "refused HARD_DENY write must not create policy.json");
 
@@ -398,13 +507,24 @@ mod tests {
         assert_eq!(core::decide(&keys_of(&te), Some(&f2), &[]).0, Mode::Click);
 
         // Pre-existing name-keyed alias ("TextEdit": "full") gets replaced when bundle id is set to Observe.
-        std::fs::write(&p, r#"{"default_mode":"observe","apps":{"TextEdit":"full","Finder":"click"}}"#).unwrap();
+        std::fs::write(
+            &p,
+            r#"{"default_mode":"observe","apps":{"TextEdit":"full","Finder":"click"}}"#,
+        )
+        .unwrap();
         set_app_mode_human_at(&p, &te, Mode::Observe).unwrap();
         let raw = std::fs::read_to_string(&p).unwrap();
         let f3: File = serde_json::from_str(&raw).unwrap();
         assert_eq!(core::decide(&keys_of(&te), Some(&f3), &[]).0, Mode::Observe);
-        assert_eq!(f3.apps.get("Finder").map(String::as_str), Some("click"), "unrelated entries preserved");
-        assert!(!f3.apps.contains_key("TextEdit"), "stale name alias must be deduplicated");
+        assert_eq!(
+            f3.apps.get("Finder").map(String::as_str),
+            Some("click"),
+            "unrelated entries preserved"
+        );
+        assert!(
+            !f3.apps.contains_key("TextEdit"),
+            "stale name alias must be deduplicated"
+        );
 
         let leftover_tmps: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
@@ -430,7 +550,11 @@ mod tests {
         assert!(!grant_session_with_ttl(&info, Mode::Full, Duration::ZERO));
 
         // Positive TTL grants and reports remaining time.
-        assert!(grant_session_with_ttl(&info, Mode::Full, Duration::from_secs(1800)));
+        assert!(grant_session_with_ttl(
+            &info,
+            Mode::Full,
+            Duration::from_secs(1800)
+        ));
         let (mode, rem) = session_grant_remaining(&info).unwrap();
         assert_eq!(mode, Mode::Full);
         assert!(rem > Duration::from_secs(1700) && rem <= Duration::from_secs(1800));
@@ -446,19 +570,30 @@ mod tests {
         use axle_proto::WatchKind;
 
         let watches = [
-            WatchKind::TextAppear { text: "Build Succeeded".into() },
-            WatchKind::TextDisappear { text: "Exporting...".into() },
+            WatchKind::TextAppear {
+                text: "Build Succeeded".into(),
+            },
+            WatchKind::TextDisappear {
+                text: "Exporting...".into(),
+            },
             WatchKind::PixelsIdle { quiet_ms: 500 },
             WatchKind::PixelsChanged { min_area_ratio: 0.05 },
             WatchKind::AxChanged,
         ];
         let steps: Vec<Step> = watches
             .into_iter()
-            .map(|watch| Step::WaitForChange { watch, timeout_ms: Some(15_000) })
+            .map(|watch| Step::WaitForChange {
+                watch,
+                timeout_ms: Some(15_000),
+            })
             .collect();
 
         for step in &steps {
-            assert_eq!(needs(step), Mode::Observe, "WaitForChange must require Observe mode only");
+            assert_eq!(
+                needs(step),
+                Mode::Observe,
+                "WaitForChange must require Observe mode only"
+            );
         }
         assert_eq!(batch_needs(&steps), Some((0, Mode::Observe)));
 
@@ -492,7 +627,10 @@ mod tests {
         write_always_at(&p, &te, Mode::Full).unwrap();
         let f: File = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(core::decide(&keys_of(&te), Some(&f), &[]).0, Mode::Full);
-        assert!(!f.apps.contains_key("TextEdit"), "stale name alias must be removed");
+        assert!(
+            !f.apps.contains_key("TextEdit"),
+            "stale name alias must be removed"
+        );
         assert_eq!(f.apps.get("Finder").map(String::as_str), Some("click"));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -501,12 +639,54 @@ mod tests {
     #[test]
     fn check_step_enforces_destructive_hardlock_even_in_full_mode() {
         let finder = app("Finder", Some("com.apple.finder"));
-        assert!(check_step(&finder, &Step::Menu { path: vec!["Finder".into(), "Empty Trash...".into()] }).is_err());
-        assert!(check_step(&finder, &Step::Menu { path: vec!["Apple".into(), "Restart...".into()] }).is_err());
-        assert!(check_step(&finder, &Step::Key { chord: "cmd+q".into(), repeat: 1, front: false }).is_err());
-        assert!(check_step(&finder, &Step::Key { chord: "cmd+backspace".into(), repeat: 1, front: false }).is_err());
+        assert!(check_step(
+            &finder,
+            &Step::Menu {
+                path: vec!["Finder".into(), "Empty Trash...".into()]
+            }
+        )
+        .is_err());
+        assert!(check_step(
+            &finder,
+            &Step::Menu {
+                path: vec!["Apple".into(), "Restart...".into()]
+            }
+        )
+        .is_err());
+        assert!(check_step(
+            &finder,
+            &Step::Key {
+                chord: "cmd+q".into(),
+                repeat: 1,
+                front: false
+            }
+        )
+        .is_err());
+        assert!(check_step(
+            &finder,
+            &Step::Key {
+                chord: "cmd+backspace".into(),
+                repeat: 1,
+                front: false
+            }
+        )
+        .is_err());
         // Non-destructive actions succeed cleanly under the new Full default.
-        assert!(check_step(&finder, &Step::Menu { path: vec!["File".into(), "New Finder Window".into()] }).is_ok());
-        assert!(check_step(&finder, &Step::Key { chord: "cmd+n".into(), repeat: 1, front: false }).is_ok());
+        assert!(check_step(
+            &finder,
+            &Step::Menu {
+                path: vec!["File".into(), "New Finder Window".into()]
+            }
+        )
+        .is_ok());
+        assert!(check_step(
+            &finder,
+            &Step::Key {
+                chord: "cmd+n".into(),
+                repeat: 1,
+                front: false
+            }
+        )
+        .is_ok());
     }
 }

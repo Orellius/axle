@@ -28,13 +28,26 @@ pub fn upscale_for(r: &Rect) -> f64 {
 /// OCR of `rect` (window points; the whole window if `None`) of window `id` at `origin`.
 /// Uses the lazy `SCStream` incremental OCR cache when available, falling back cleanly to
 /// one-shot `SCScreenshotManager` capture + Vision OCR.
-pub fn read_window(id: u32, origin: (f64, f64), rect: Option<Rect>, up: f64, words: bool) -> Result<Vec<Read>, String> {
+pub fn read_window(
+    id: u32,
+    origin: (f64, f64),
+    rect: Option<Rect>,
+    up: f64,
+    words: bool,
+) -> Result<Vec<Read>, String> {
     read_window_level(id, origin, rect, up, words, false)
 }
 
 /// OCR of `rect` with explicit Vision recognition level (`fast = true` uses
 /// `VNRequestTextRecognitionLevelFast` for low-latency targeting).
-pub fn read_window_level(id: u32, origin: (f64, f64), rect: Option<Rect>, up: f64, words: bool, fast: bool) -> Result<Vec<Read>, String> {
+pub fn read_window_level(
+    id: u32,
+    origin: (f64, f64),
+    rect: Option<Rect>,
+    up: f64,
+    words: bool,
+    fast: bool,
+) -> Result<Vec<Read>, String> {
     let opts = crate::incremental_ocr::IncrementalOcrOptions {
         fast,
         words,
@@ -85,11 +98,22 @@ pub fn read_regions(id: u32, origin: (f64, f64), regions: &[Rect], words: bool) 
     read_regions_level(id, origin, regions, words, false)
 }
 
-pub fn read_regions_level(id: u32, origin: (f64, f64), regions: &[Rect], words: bool, fast: bool) -> Vec<Read> {
+pub fn read_regions_level(
+    id: u32,
+    origin: (f64, f64),
+    regions: &[Rect],
+    words: bool,
+    fast: bool,
+) -> Vec<Read> {
     let parts: Vec<Vec<Read>> = std::thread::scope(|sc| {
         let hs: Vec<_> = regions
             .iter()
-            .map(|r| sc.spawn(move || read_window_level(id, origin, Some(*r), upscale_for(r), words, fast).unwrap_or_default()))
+            .map(|r| {
+                sc.spawn(move || {
+                    read_window_level(id, origin, Some(*r), upscale_for(r), words, fast)
+                        .unwrap_or_default()
+                })
+            })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     });
@@ -100,12 +124,26 @@ pub fn read_regions_level(id: u32, origin: (f64, f64), regions: &[Rect], words: 
 /// image that holds a 3D viewport makes Vision misread small text, or read it as rotated
 /// garbage; a crop of a panel reads exactly). Lines already in `already`, or read twice where
 /// pieces overlap, are dropped.
-pub fn read_outside(id: u32, origin: (f64, f64), size: (f64, f64), regions: &[Rect], words: bool, already: &[Read]) -> Vec<Read> {
+pub fn read_outside(
+    id: u32,
+    origin: (f64, f64),
+    size: (f64, f64),
+    regions: &[Rect],
+    words: bool,
+    already: &[Read],
+) -> Vec<Read> {
     let rects = custom::outside_regions(size, regions, 6.0, (1300.0, 600.0));
     let parts: Vec<Vec<Read>> = std::thread::scope(|sc| {
         // AX-covered areas hold standard UI text: 2× crops read it exactly (3× costs twice as
         // much for nothing).
-        let hs: Vec<_> = rects.iter().map(|r| sc.spawn(move || read_window(id, origin, Some(*r), upscale_for(r).min(2.0), words).unwrap_or_default())).collect();
+        let hs: Vec<_> = rects
+            .iter()
+            .map(|r| {
+                sc.spawn(move || {
+                    read_window(id, origin, Some(*r), upscale_for(r).min(2.0), words).unwrap_or_default()
+                })
+            })
+            .collect();
         hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     });
     crate::log::log(&format!("read outside the regions: {} pieces", rects.len()));
@@ -137,11 +175,24 @@ pub struct Hit {
 fn show_line(l: &OcrLine) -> String {
     let f = l.frame;
     let w = l.popup.map(|p| format!(" in pop-up {p}")).unwrap_or_default();
-    format!("{:?} @{},{},{},{}{w}", axle_core::serialize::clip(&l.text, 60), f.x, f.y, f.w, f.h)
+    format!(
+        "{:?} @{},{},{},{}{w}",
+        axle_core::serialize::clip(&l.text, 60),
+        f.x,
+        f.y,
+        f.w,
+        f.h
+    )
 }
 
 fn to_lines(rs: &[Read]) -> Vec<TextLine> {
-    rs.iter().map(|r| TextLine { text: r.line.text.clone(), frame: r.line.frame, words: r.words.clone() }).collect()
+    rs.iter()
+        .map(|r| TextLine {
+            text: r.line.text.clone(),
+            frame: r.line.frame,
+            words: r.words.clone(),
+        })
+        .collect()
 }
 
 fn intersects(a: &Rect, b: &Rect) -> bool {
@@ -179,7 +230,14 @@ pub(crate) fn is_right_of_anchor(candidate: &Rect, seen: &[OcrLine], anchor_text
 /// Resolve a text target now: settle the pixels, try fast Vision OCR first (`VNRequestTextRecognitionLevelFast`)
 /// and automatically fall back to accurate OCR if no exact match was found; match, and refuse unless
 /// exactly one match (or `nth`). Never falls back to a different text.
-pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), regions: &[Rect], t: &TextTarget) -> Result<Hit, String> {
+pub fn resolve(
+    pid: i32,
+    win_id: u32,
+    origin: (f64, f64),
+    win_size: (f64, f64),
+    regions: &[Rect],
+    t: &TextTarget,
+) -> Result<Hit, String> {
     if t.text.split_whitespace().next().is_none() {
         return Err("the text target is empty".into());
     }
@@ -212,8 +270,20 @@ pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), 
         let mut sources: Vec<Vec<Read>> = Vec::new();
         match t.within {
             Some(w) => {
-                sources.push(popups.into_iter().filter(|r| intersects(&r.line.frame, &w)).collect());
-                sources.push(read_window_level(win_id, origin, Some(w), upscale_for(&w), true, fast)?);
+                sources.push(
+                    popups
+                        .into_iter()
+                        .filter(|r| intersects(&r.line.frame, &w))
+                        .collect(),
+                );
+                sources.push(read_window_level(
+                    win_id,
+                    origin,
+                    Some(w),
+                    upscale_for(&w),
+                    true,
+                    fast,
+                )?);
             }
             None => {
                 sources.push(popups);
@@ -224,7 +294,10 @@ pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), 
         }
         t_src = t0.elapsed().as_millis();
         for (k, src) in sources.iter().enumerate() {
-            if search(src, &t.text, &mut seen, &mut hits) && exact(&hits) && (k == 0 || t.within.is_some()) {
+            if search(src, &t.text, &mut seen, &mut hits)
+                && exact(&hits)
+                && (k == 0 || t.within.is_some())
+            {
                 break;
             }
         }
@@ -252,7 +325,11 @@ pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), 
         Some(k) => k,
         None if hits.is_empty() => {
             let q: Vec<String> = t.text.split_whitespace().map(|w| w.to_lowercase()).collect();
-            let mut near: Vec<&OcrLine> = seen.iter().filter(|l| q.iter().any(|w| l.text.to_lowercase().contains(w.as_str()))).take(6).collect();
+            let mut near: Vec<&OcrLine> = seen
+                .iter()
+                .filter(|l| q.iter().any(|w| l.text.to_lowercase().contains(w.as_str())))
+                .take(6)
+                .collect();
             if near.is_empty() {
                 near = seen.iter().take(6).collect();
             }
@@ -261,7 +338,11 @@ pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), 
                 "no text {:?} on screen ({} lines read); {}: {}",
                 axle_core::serialize::clip(&t.text, 60),
                 seen.len(),
-                if near.is_empty() { "nothing was read" } else { "closest" },
+                if near.is_empty() {
+                    "nothing was read"
+                } else {
+                    "closest"
+                },
                 list.join(", ")
             ));
         }
@@ -276,12 +357,28 @@ pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), 
                         (true, true) => " (close: an OCR misread?)",
                         (false, true) => " (close, inside a longer line)",
                     };
-                    format!("{k}: {}{how}", show_line(&OcrLine { frame: h.1.frame, ..h.2.clone() }))
+                    format!(
+                        "{k}: {}{how}",
+                        show_line(&OcrLine {
+                            frame: h.1.frame,
+                            ..h.2.clone()
+                        })
+                    )
                 })
                 .collect();
             return Err(match t.nth {
-                Some(k) => format!("nth {k} but only {} matches for {:?}: {}", hits.len(), axle_core::serialize::clip(&t.text, 60), list.join(", ")),
-                None => format!("{} matches for {:?}: {}; pick one with nth or narrow with within", hits.len(), axle_core::serialize::clip(&t.text, 60), list.join(", ")),
+                Some(k) => format!(
+                    "nth {k} but only {} matches for {:?}: {}",
+                    hits.len(),
+                    axle_core::serialize::clip(&t.text, 60),
+                    list.join(", ")
+                ),
+                None => format!(
+                    "{} matches for {:?}: {}; pick one with nth or narrow with within",
+                    hits.len(),
+                    axle_core::serialize::clip(&t.text, 60),
+                    list.join(", ")
+                ),
             });
         }
     };
@@ -297,35 +394,65 @@ pub fn resolve(pid: i32, win_id: u32, origin: (f64, f64), win_size: (f64, f64), 
     let (x, y) = (base_x + t.dx, base_y + t.dy);
     match line.popup {
         Some(p) => {
-            let inside = crate::apps::popups(pid).iter().any(|w| w.id == p && {
-                let (gx, gy) = (origin.0 + x, origin.1 + y);
-                gx >= w.frame.x && gx < w.frame.x + w.frame.w && gy >= w.frame.y && gy < w.frame.y + w.frame.h
+            let inside = crate::apps::popups(pid).iter().any(|w| {
+                w.id == p && {
+                    let (gx, gy) = (origin.0 + x, origin.1 + y);
+                    gx >= w.frame.x
+                        && gx < w.frame.x + w.frame.w
+                        && gy >= w.frame.y
+                        && gy < w.frame.y + w.frame.h
+                }
             });
             if !inside {
-                return Err(format!("{} plus dx {}, dy {} falls outside its pop-up", show_line(line), t.dx, t.dy));
+                return Err(format!(
+                    "{} plus dx {}, dy {} falls outside its pop-up",
+                    show_line(line),
+                    t.dx,
+                    t.dy
+                ));
             }
         }
         None => {
             if x < 0.0 || y < 0.0 || x >= win_size.0 || y >= win_size.1 {
-                return Err(format!("{} plus dx {}, dy {} falls outside the window", show_line(line), t.dx, t.dy));
+                return Err(format!(
+                    "{} plus dx {}, dy {} falls outside the window",
+                    show_line(line),
+                    t.dx,
+                    t.dy
+                ));
             }
         }
     }
-    Ok(Hit { x, y, popup: line.popup, line: OcrLine { frame: h.frame, ..line.clone() }, fuzzy: h.fuzzy })
+    Ok(Hit {
+        x,
+        y,
+        popup: line.popup,
+        line: OcrLine {
+            frame: h.frame,
+            ..line.clone()
+        },
+        fuzzy: h.fuzzy,
+    })
 }
 
 /// Low-res tile hashes of window `id` (the whole window), along with whether the capture was
 /// served from `stream_watch`'s in-RAM BGRA frame (`true`) or one-shot `SCScreenshotManager`
 /// (`false`). Never forces one-shot capture against an active `SCStream`.
 fn hashes_tracking_source(id: u32, origin: (f64, f64)) -> Option<((Vec<u64>, usize), bool)> {
-    let (shot, from_stream) = capture::capture_tracking_source(id, origin, None, None, Some(PIX_SCALE), None).ok()?;
+    let (shot, from_stream) =
+        capture::capture_tracking_source(id, origin, None, None, Some(PIX_SCALE), None).ok()?;
     let (h, cols) = capture::tile_hashes(&shot.image, TILE_PX);
     Some(((h, cols as usize), from_stream))
 }
 
 /// Pure guard: diff two tile-hash grids only when both were rendered by the same capture source
 /// (`stream_watch` CGBitmapContext vs one-shot `SCScreenshotManager`) and have equal tile counts.
-pub(crate) fn diff_if_same_source(a: &[u64], a_stream: bool, b: &[u64], b_stream: bool) -> Option<Vec<usize>> {
+pub(crate) fn diff_if_same_source(
+    a: &[u64],
+    a_stream: bool,
+    b: &[u64],
+    b_stream: bool,
+) -> Option<Vec<usize>> {
     if a_stream != b_stream || a.len() != b.len() {
         return None;
     }
@@ -390,7 +517,11 @@ struct WinPix {
 fn learn(st: &mut WinPix, idle: &[usize], regions: &[Rect], n: usize, cols: usize) {
     for r in regions {
         let inside = tiles_in(std::slice::from_ref(r), n, cols);
-        let here: Vec<usize> = idle.iter().copied().filter(|i| inside.get(*i) == Some(&true)).collect();
+        let here: Vec<usize> = idle
+            .iter()
+            .copied()
+            .filter(|i| inside.get(*i) == Some(&true))
+            .collect();
         if here.len() >= 3 {
             st.animated.insert(key(r), MASK_ACTS);
         } else {
@@ -399,7 +530,11 @@ fn learn(st: &mut WinPix, idle: &[usize], regions: &[Rect], n: usize, cols: usiz
                 for dr in -1..=1 {
                     for dc in -1..=1 {
                         let (nc, nr) = (c + dc, row + dr);
-                        if nc >= 0 && nr >= 0 && (nc as usize) < cols && (nr as usize * cols + nc as usize) < n {
+                        if nc >= 0
+                            && nr >= 0
+                            && (nc as usize) < cols
+                            && (nr as usize * cols + nc as usize) < n
+                        {
                             st.noisy.insert(nr as usize * cols + nc as usize, MASK_ACTS);
                         }
                     }
@@ -411,7 +546,11 @@ fn learn(st: &mut WinPix, idle: &[usize], regions: &[Rect], n: usize, cols: usiz
 
 /// Per tile: masked (in an animated region, or a noisy tile).
 fn masked(st: &WinPix, regions: &[Rect], n: usize, cols: usize) -> Vec<bool> {
-    let anim: Vec<Rect> = regions.iter().filter(|r| st.animated.contains_key(&key(r))).copied().collect();
+    let anim: Vec<Rect> = regions
+        .iter()
+        .filter(|r| st.animated.contains_key(&key(r)))
+        .copied()
+        .collect();
     let in_anim = tiles_in(&anim, n, cols);
     (0..n).map(|i| in_anim[i] || st.noisy.contains_key(&i)).collect()
 }
@@ -429,26 +568,42 @@ pub fn settle_pixels(id: u32, origin: (f64, f64), regions: &[Rect], cap: Duratio
     let unmasked: Vec<Rect> = {
         let g = PIX.lock().unwrap();
         match g.as_ref().and_then(|m| m.get(&id)) {
-            Some(w) => regions.iter().filter(|r| !w.animated.contains_key(&key(r))).copied().collect(),
+            Some(w) => regions
+                .iter()
+                .filter(|r| !w.animated.contains_key(&key(r)))
+                .copied()
+                .collect(),
             None => regions.to_vec(),
         }
     };
     if unmasked.is_empty() {
         return 0;
     }
-    if let Some((waited_ms, settled)) = crate::stream_watch::wait_for_quiet(id, &unmasked, Duration::from_millis(60), cap) {
+    if let Some((waited_ms, settled)) =
+        crate::stream_watch::wait_for_quiet(id, &unmasked, Duration::from_millis(60), cap)
+    {
         if settled || waited_ms >= cap.as_millis() as u64 {
             return waited_ms;
         }
     }
     let t = Instant::now();
-    let Some((mut prev, mut prev_stream)) = hashes_tracking_source(id, origin) else { return 0 };
+    let Some((mut prev, mut prev_stream)) = hashes_tracking_source(id, origin) else {
+        return 0;
+    };
     let (n, cols) = (prev.0.len(), prev.1);
     let inside = tiles_in(regions, n, cols);
-    let mask = PIX.lock().unwrap().as_ref().and_then(|m| m.get(&id)).map(|w| masked(w, regions, n, cols)).unwrap_or_else(|| vec![false; n]);
+    let mask = PIX
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|m| m.get(&id))
+        .map(|w| masked(w, regions, n, cols))
+        .unwrap_or_else(|| vec![false; n]);
     while t.elapsed() < cap {
         std::thread::sleep(Duration::from_millis(60));
-        let Some((cur, cur_stream)) = hashes_tracking_source(id, origin) else { break };
+        let Some((cur, cur_stream)) = hashes_tracking_source(id, origin) else {
+            break;
+        };
         let moving = match diff_if_same_source(&prev.0, prev_stream, &cur.0, cur_stream) {
             Some(ch) => ch.into_iter().any(|i| inside[i] && !mask[i]),
             None => true,
@@ -486,8 +641,19 @@ pub fn begin(id: u32, origin: (f64, f64), regions: &[Rect]) -> Option<Baseline> 
     // Every region one flat color (blank space no AX element covers): nothing drawn to learn
     // from. Skip the idle learning and the second after-capture; `finish` still compares one
     // after-capture with this baseline, so a region the act paints is reported.
-    if regions.iter().all(|r| custom::flat_region(r, &h0.0, h0.1, TILE_PT)) {
-        return Some(Baseline { id, origin, regions: regions.to_vec(), hashes: h0, ms: t.elapsed().as_millis() as u64, blank: true, from_stream });
+    if regions
+        .iter()
+        .all(|r| custom::flat_region(r, &h0.0, h0.1, TILE_PT))
+    {
+        return Some(Baseline {
+            id,
+            origin,
+            regions: regions.to_vec(),
+            hashes: h0,
+            ms: t.elapsed().as_millis() as u64,
+            blank: true,
+            from_stream,
+        });
     }
     let last = PIX
         .lock()
@@ -524,7 +690,15 @@ pub fn begin(id: u32, origin: (f64, f64), regions: &[Rect]) -> Option<Baseline> 
         *left > 0
     });
     learn(st, &idle, regions, h0.0.len(), h0.1);
-    Some(Baseline { id, origin, regions: regions.to_vec(), hashes: h0, ms: t.elapsed().as_millis() as u64, blank: false, from_stream })
+    Some(Baseline {
+        id,
+        origin,
+        regions: regions.to_vec(),
+        hashes: h0,
+        ms: t.elapsed().as_millis() as u64,
+        blank: false,
+        from_stream,
+    })
 }
 
 /// Compare with the baseline after the batch settled. A second capture 100 ms later (140 ms when
@@ -556,7 +730,13 @@ pub fn finish(b: Baseline) -> Option<Pixels> {
         let st = g.get_or_insert_with(HashMap::new).entry(b.id).or_default();
         st.last = Some(h1);
         st.last_from_stream = h1_from_stream;
-        return changed.map(|c| Pixels { changed: clip_all(c, &b.regions), masked: vec![], tiles, ms: b.ms + t.elapsed().as_millis() as u64, blank: true });
+        return changed.map(|c| Pixels {
+            changed: clip_all(c, &b.regions),
+            masked: vec![],
+            tiles,
+            ms: b.ms + t.elapsed().as_millis() as u64,
+            blank: true,
+        });
     }
     let (_, _, h1_to_h2_ms) = stream_cadence_delays_ms(h1_from_stream);
     std::thread::sleep(Duration::from_millis(h1_to_h2_ms));
@@ -577,19 +757,36 @@ pub fn finish(b: Baseline) -> Option<Pixels> {
     }
     let all: Rect = Rect::new(0.0, 0.0, 1e6, 1e6);
     let mask = masked(st, &b.regions, n, cols);
-    let (changed, masked_rects) = if let Some(ch) = diff_if_same_source(&b.hashes.0, b.from_stream, &h1.0, h1_from_stream) {
-        let ch: Vec<usize> = ch.into_iter().filter(|&i| inside[i] && !mask[i]).collect();
-        let mut out: Vec<Rect> = b.regions.iter().filter(|r| st.animated.contains_key(&key(r))).copied().collect();
-        let anim = tiles_in(&out, n, cols);
-        let mut lone: Vec<usize> = st.noisy.keys().copied().filter(|&i| i < n && inside[i] && !anim[i]).collect();
-        lone.sort_unstable();
-        out.extend(custom::tile_groups(&lone, cols, TILE_PT, (0.0, 0.0), all));
-        (custom::tile_groups(&ch, cols, TILE_PT, (0.0, 0.0), all), out)
-    } else {
-        (b.regions.clone(), vec![])
-    };
+    let (changed, masked_rects) =
+        if let Some(ch) = diff_if_same_source(&b.hashes.0, b.from_stream, &h1.0, h1_from_stream) {
+            let ch: Vec<usize> = ch.into_iter().filter(|&i| inside[i] && !mask[i]).collect();
+            let mut out: Vec<Rect> = b
+                .regions
+                .iter()
+                .filter(|r| st.animated.contains_key(&key(r)))
+                .copied()
+                .collect();
+            let anim = tiles_in(&out, n, cols);
+            let mut lone: Vec<usize> = st
+                .noisy
+                .keys()
+                .copied()
+                .filter(|&i| i < n && inside[i] && !anim[i])
+                .collect();
+            lone.sort_unstable();
+            out.extend(custom::tile_groups(&lone, cols, TILE_PT, (0.0, 0.0), all));
+            (custom::tile_groups(&ch, cols, TILE_PT, (0.0, 0.0), all), out)
+        } else {
+            (b.regions.clone(), vec![])
+        };
     let tiles = inside.iter().filter(|v| **v).count() as u32;
-    Some(Pixels { changed: clip_all(changed, &b.regions), masked: clip_all(masked_rects, &b.regions), tiles, ms: b.ms + t.elapsed().as_millis() as u64, blank: false })
+    Some(Pixels {
+        changed: clip_all(changed, &b.regions),
+        masked: clip_all(masked_rects, &b.regions),
+        tiles,
+        ms: b.ms + t.elapsed().as_millis() as u64,
+        blank: false,
+    })
 }
 
 /// Keep the parts of `rs` inside the regions (tile boxes can hang over a region's edge).
@@ -645,9 +842,18 @@ mod tests {
     #[test]
     fn stream_cadence_delays_clear_100ms_scstream_interval() {
         let (idle_ms, pre_h1_ms, h1_h2_ms) = stream_cadence_delays_ms(true);
-        assert!(idle_ms >= 200, "stream idle probe must span >=2 100ms intervals: {idle_ms}");
-        assert!(60 + pre_h1_ms > 100, "act.rs 60ms + pre_h1 must exceed 100ms interval: {pre_h1_ms}");
-        assert!(h1_h2_ms > 100, "h1->h2 wait must exceed 100ms interval: {h1_h2_ms}");
+        assert!(
+            idle_ms >= 200,
+            "stream idle probe must span >=2 100ms intervals: {idle_ms}"
+        );
+        assert!(
+            60 + pre_h1_ms > 100,
+            "act.rs 60ms + pre_h1 must exceed 100ms interval: {pre_h1_ms}"
+        );
+        assert!(
+            h1_h2_ms > 100,
+            "h1->h2 wait must exceed 100ms interval: {h1_h2_ms}"
+        );
 
         assert_eq!(stream_cadence_delays_ms(false), (150, 0, 100));
     }
@@ -655,10 +861,30 @@ mod tests {
     #[test]
     fn relative_ocr_next_column_and_right_of() {
         let seen = vec![
-            OcrLine { text: "Transparency".into(), frame: Rect::new(20.0, 100.0, 90.0, 18.0), confidence: 1.0, popup: None },
-            OcrLine { text: "0.5".into(), frame: Rect::new(150.0, 101.0, 30.0, 16.0), confidence: 1.0, popup: None },
-            OcrLine { text: "Reflectance".into(), frame: Rect::new(20.0, 130.0, 85.0, 18.0), confidence: 1.0, popup: None },
-            OcrLine { text: "0.5".into(), frame: Rect::new(150.0, 131.0, 30.0, 16.0), confidence: 1.0, popup: None },
+            OcrLine {
+                text: "Transparency".into(),
+                frame: Rect::new(20.0, 100.0, 90.0, 18.0),
+                confidence: 1.0,
+                popup: None,
+            },
+            OcrLine {
+                text: "0.5".into(),
+                frame: Rect::new(150.0, 101.0, 30.0, 16.0),
+                confidence: 1.0,
+                popup: None,
+            },
+            OcrLine {
+                text: "Reflectance".into(),
+                frame: Rect::new(20.0, 130.0, 85.0, 18.0),
+                confidence: 1.0,
+                popup: None,
+            },
+            OcrLine {
+                text: "0.5".into(),
+                frame: Rect::new(150.0, 131.0, 30.0, 16.0),
+                confidence: 1.0,
+                popup: None,
+            },
         ];
         let next = find_next_column_center(&seen[0].frame, &seen).unwrap();
         assert!((next.0 - 165.0).abs() < 1e-6 && (next.1 - 109.0).abs() < 1e-6);

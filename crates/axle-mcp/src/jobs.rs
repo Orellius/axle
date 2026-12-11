@@ -301,17 +301,17 @@ impl JobRegistry {
         if map.len() <= MAX_RETAINED_JOBS {
             return;
         }
-        let mut terminal: Vec<(String, Instant)> = map
-            .iter()
-            .filter_map(|(k, v)| {
-                let guard = v.state.lock().unwrap_or_else(|e| e.into_inner());
-                match &*guard {
-                    JobState::Working { .. } => None,
-                    JobState::Finished { finished_at, .. }
-                    | JobState::Cancelled { finished_at, .. } => Some((k.clone(), *finished_at)),
-                }
-            })
-            .collect();
+        let mut terminal: Vec<(String, Instant)> =
+            map.iter()
+                .filter_map(|(k, v)| {
+                    let guard = v.state.lock().unwrap_or_else(|e| e.into_inner());
+                    match &*guard {
+                        JobState::Working { .. } => None,
+                        JobState::Finished { finished_at, .. }
+                        | JobState::Cancelled { finished_at, .. } => Some((k.clone(), *finished_at)),
+                    }
+                })
+                .collect();
         terminal.sort_by_key(|(_, ts)| *ts);
         let overflow = map.len().saturating_sub(MAX_RETAINED_JOBS);
         for (id, _) in terminal.into_iter().take(overflow) {
@@ -381,11 +381,7 @@ impl JobRegistry {
             if transitioned {
                 entry_bg.done.notify_all();
                 if entry_bg.emit_mcp_status {
-                    let cb = reg_bg
-                        .notifier
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone();
+                    let cb = reg_bg.notifier.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if let Some(notify_fn) = cb {
                         let snap = entry_bg.snapshot(false);
                         notify_fn(&snap);
@@ -652,11 +648,7 @@ impl JobRegistry {
         }
         entry.done.notify_all();
         if entry.emit_mcp_status {
-            let cb = self
-                .notifier
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
+            let cb = self.notifier.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some(notify_fn) = cb {
                 let snap = entry.snapshot(false);
                 notify_fn(&snap);
@@ -888,16 +880,20 @@ fn live_sockets(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn send_request(sock: &Path, req: &WakeupRequest) -> Result<WakeupResponse, String> {
-    let mut stream =
-        UnixStream::connect(sock).map_err(|e| format!("failed connecting to {}: {e}", sock.display()))?;
+    let mut stream = UnixStream::connect(sock)
+        .map_err(|e| format!("failed connecting to {}: {e}", sock.display()))?;
     let mut bytes = serde_json::to_vec(req).map_err(|e| format!("encode error: {e}"))?;
     bytes.push(b'\n');
-    stream.write_all(&bytes).map_err(|e| format!("write error: {e}"))?;
+    stream
+        .write_all(&bytes)
+        .map_err(|e| format!("write error: {e}"))?;
     stream.flush().map_err(|e| format!("flush error: {e}"))?;
 
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    let n = reader.read_line(&mut line).map_err(|e| format!("read error: {e}"))?;
+    let n = reader
+        .read_line(&mut line)
+        .map_err(|e| format!("read error: {e}"))?;
     if n == 0 {
         return Err("wakeup socket closed before responding".to_owned());
     }
@@ -941,7 +937,13 @@ pub fn client_wait_job(dir: &Path, job_id: &str, timeout_ms: u64) -> Result<(Job
 }
 
 pub fn client_job_status(dir: &Path, job_id: &str) -> Result<JobSnapshot, String> {
-    match request_for_job_in(dir, job_id, &WakeupRequest::Status { id: job_id.to_owned() })? {
+    match request_for_job_in(
+        dir,
+        job_id,
+        &WakeupRequest::Status {
+            id: job_id.to_owned(),
+        },
+    )? {
         WakeupResponse::Job { job, .. } => Ok(job),
         WakeupResponse::Error { error } => Err(error),
         WakeupResponse::List { .. } => Err("unexpected list response".to_owned()),
@@ -949,7 +951,13 @@ pub fn client_job_status(dir: &Path, job_id: &str) -> Result<JobSnapshot, String
 }
 
 pub fn client_cancel_job(dir: &Path, job_id: &str) -> Result<JobSnapshot, String> {
-    match request_for_job_in(dir, job_id, &WakeupRequest::Cancel { id: job_id.to_owned() })? {
+    match request_for_job_in(
+        dir,
+        job_id,
+        &WakeupRequest::Cancel {
+            id: job_id.to_owned(),
+        },
+    )? {
         WakeupResponse::Job { job, .. } => Ok(job),
         WakeupResponse::Error { error } => Err(error),
         WakeupResponse::List { .. } => Err("unexpected list response".to_owned()),
@@ -1015,10 +1023,7 @@ mod tests {
 
     #[test]
     fn fast_job_completes_inline_and_slow_job_promotes_and_wakes_over_socket() {
-        let dir = std::env::temp_dir().join(format!(
-            "axle-wakeup-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("axle-wakeup-test-{}", std::process::id()));
         let reg = Arc::new(JobRegistry::new());
         let _guard = start_wakeup_server_in(dir.clone(), Arc::clone(&reg)).expect("wakeup server");
 
@@ -1055,7 +1060,10 @@ mod tests {
             LaunchOutcome::Immediate(_) => panic!("slow job should promote"),
         };
         assert_eq!(snap.status, JobStatus::Working);
-        assert!(snap.content.is_none(), "first running handle must contain zero app data");
+        assert!(
+            snap.content.is_none(),
+            "first running handle must contain zero app data"
+        );
 
         let (waited, waited_ms) = client_wait_job(&dir, &snap.id, 5_000).expect("client_wait_job");
         assert_eq!(waited.status, JobStatus::Completed);

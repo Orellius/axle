@@ -87,7 +87,7 @@ const fn default_smart_bg_pointer() -> bool {
 }
 
 const fn default_screen_glow() -> bool {
-    true
+    false
 }
 
 /// Persisted user preferences (`prefs.json`).
@@ -112,7 +112,7 @@ impl Default for Prefs {
             cursor_overlay: true,
             live_narration: true,
             smart_bg_pointer: true,
-            screen_glow: true,
+            screen_glow: false,
         }
     }
 }
@@ -167,7 +167,11 @@ pub fn resolve_smart_bg_pointer(pref_enabled: bool, env_override: Option<&str>) 
 
 /// Resolve effective Screen Edge Glow overlay state combining persisted preference with optional
 /// `AXLE_SCREEN_GLOW` (or `AXLE_OVERLAY=0`) environment override.
-pub fn resolve_screen_glow(pref_enabled: bool, env_override: Option<&str>, overlay_override: Option<&str>) -> bool {
+pub fn resolve_screen_glow(
+    pref_enabled: bool,
+    env_override: Option<&str>,
+    overlay_override: Option<&str>,
+) -> bool {
     if overlay_override.and_then(parse_toggle) == Some(false) {
         return false;
     }
@@ -191,11 +195,27 @@ pub struct PrefsLoad {
 pub fn load_from_path(path: &Path) -> PrefsLoad {
     match std::fs::read_to_string(path) {
         Ok(s) => match Prefs::parse_json(&s) {
-            Ok(prefs) => PrefsLoad { prefs, exists: true, error: None },
-            Err(e) => PrefsLoad { prefs: Prefs::default(), exists: true, error: Some(e) },
+            Ok(prefs) => PrefsLoad {
+                prefs,
+                exists: true,
+                error: None,
+            },
+            Err(e) => PrefsLoad {
+                prefs: Prefs::default(),
+                exists: true,
+                error: Some(e),
+            },
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => PrefsLoad { prefs: Prefs::default(), exists: false, error: None },
-        Err(e) => PrefsLoad { prefs: Prefs::default(), exists: false, error: Some(e.to_string()) },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => PrefsLoad {
+            prefs: Prefs::default(),
+            exists: false,
+            error: None,
+        },
+        Err(e) => PrefsLoad {
+            prefs: Prefs::default(),
+            exists: false,
+            error: Some(e.to_string()),
+        },
     }
 }
 
@@ -243,7 +263,7 @@ mod tests {
                 cursor_overlay: true,
                 live_narration: true,
                 smart_bg_pointer: true,
-                screen_glow: true,
+                screen_glow: false,
             }
         );
         assert_eq!(UseMode::parse("background"), Some(UseMode::Background));
@@ -280,7 +300,10 @@ mod tests {
         assert_eq!(Prefs::parse_json("{}").unwrap(), Prefs::default());
         assert_eq!(
             Prefs::parse_json(r#"{"use_mode":"front"}"#).unwrap(),
-            Prefs { use_mode: UseMode::Front, ..Prefs::default() }
+            Prefs {
+                use_mode: UseMode::Front,
+                ..Prefs::default()
+            }
         );
         assert_eq!(
             Prefs::parse_json(r#"{"use_mode":"front","cursor_overlay":false}"#).unwrap(),
@@ -289,12 +312,15 @@ mod tests {
                 cursor_overlay: false,
                 live_narration: true,
                 smart_bg_pointer: true,
-                screen_glow: true,
+                screen_glow: false,
             }
         );
         assert_eq!(
             Prefs::parse_json(r#"{"cursor_overlay":false}"#).unwrap(),
-            Prefs { cursor_overlay: false, ..Prefs::default() }
+            Prefs {
+                cursor_overlay: false,
+                ..Prefs::default()
+            }
         );
         assert_eq!(
             Prefs::parse_json(r#"{"live_narration":false,"smart_bg_pointer":true}"#).unwrap(),
@@ -303,7 +329,7 @@ mod tests {
                 cursor_overlay: true,
                 live_narration: false,
                 smart_bg_pointer: true,
-                screen_glow: true,
+                screen_glow: false,
             }
         );
         // Unknown mode fails cleanly.

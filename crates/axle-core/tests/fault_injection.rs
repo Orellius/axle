@@ -18,8 +18,8 @@ use axle_core::input::{
     PhysicalInputState,
 };
 use axle_core::integrity::{
-    BatchFence, BatchIntegrity, BatchOutcome, ExpectedEventRegistry, FenceTripped,
-    InputEpochsSnapshot, InterruptedStep, StepEffect, StepPhase, SyntheticInputLedger,
+    BatchFence, BatchIntegrity, BatchOutcome, ExpectedEventRegistry, FenceTripped, InputEpochsSnapshot,
+    InterruptedStep, StepEffect, StepPhase, SyntheticInputLedger,
 };
 use axle_core::runner::{evaluate_runner_verdict, GuestPreflight, RunnerVerdict};
 
@@ -33,19 +33,26 @@ fn fault_1_user_input_200ms_after_foreground_taints_batch_and_invalidates_test()
         display_change: 1,
     };
     let mut fence = BatchFence::new(base, true, true);
-    let mut sm = ExecutionStateMachine::new(ExecutionPolicyLock::new(ExecutionPolicy::ForegroundExplicit));
+    let mut sm =
+        ExecutionStateMachine::new(ExecutionPolicyLock::new(ExecutionPolicy::ForegroundExplicit));
     sm.transition(ExecutionState::Preflight).unwrap();
     sm.transition(ExecutionState::ForegroundAcquiring).unwrap();
     sm.transition(ExecutionState::ForegroundExecuting).unwrap();
 
     // 200ms later: user nudges physical mouse by 1 pt (zero 8pt threshold!).
-    let after_200ms = InputEpochsSnapshot { physical_motion: base.physical_motion + 1, ..base };
+    let after_200ms = InputEpochsSnapshot {
+        physical_motion: base.physical_motion + 1,
+        ..base
+    };
     assert_eq!(fence.evaluate(after_200ms), Some(FenceTripped::PhysicalMotion));
     assert_eq!(fence.integrity(), BatchIntegrity::TaintedByUserInput);
     assert!(!fence.integrity().is_clean());
 
     let interrupted = InterruptedStep::mid_step(0, "click", StepPhase::Dispatched, StepEffect::Unknown);
-    assert!(!interrupted.retry_safe, "dispatched interrupted step must never claim retry_safe");
+    assert!(
+        !interrupted.retry_safe,
+        "dispatched interrupted step must never claim retry_safe"
+    );
     assert_eq!(BatchOutcome::AbortedMidStep.as_str(), "aborted_mid_step");
 
     // VM runner marks any tainted run INVALID (never PASS or FAIL).
@@ -59,7 +66,10 @@ fn fault_1_user_input_200ms_after_foreground_taints_batch_and_invalidates_test()
         binary_sha256_match: true,
         display_attached: true,
     };
-    assert_eq!(evaluate_runner_verdict(&preflight, Some(0), true), RunnerVerdict::Invalid);
+    assert_eq!(
+        evaluate_runner_verdict(&preflight, Some(0), true),
+        RunnerVerdict::Invalid
+    );
 }
 
 #[test]
@@ -67,7 +77,10 @@ fn fault_2_tap_disabled_triggers_fail_closed_monitoring_lost() {
     let base = InputEpochsSnapshot::default();
     let mut fence = BatchFence::new(base, false, false);
     // Even in StrictBackground (watch_motion=false, watch_focus=false), a MonitorFault is fail-closed.
-    let faulted = InputEpochsSnapshot { monitor_fault: 1, ..base };
+    let faulted = InputEpochsSnapshot {
+        monitor_fault: 1,
+        ..base
+    };
     assert_eq!(fence.evaluate(faulted), Some(FenceTripped::MonitorFault));
     assert_eq!(fence.integrity(), BatchIntegrity::MonitoringLost);
     assert!(!fence.integrity().is_clean());
@@ -75,7 +88,10 @@ fn fault_2_tap_disabled_triggers_fail_closed_monitoring_lost() {
 
 #[test]
 fn fault_3_physical_shift_held_returns_modifier_conflict_without_global_keyup() {
-    let state = PhysicalInputState { shift: true, ..Default::default() };
+    let state = PhysicalInputState {
+        shift: true,
+        ..Default::default()
+    };
     let conflict = check_physical_modifier_conflict(state).expect_err("held Shift must conflict");
     assert_eq!(conflict.modifiers, vec!["shift".to_string()]);
     assert!(conflict.buttons.is_empty());
@@ -89,10 +105,27 @@ fn fault_3_physical_shift_held_returns_modifier_conflict_without_global_keyup() 
 
 #[test]
 fn fault_4_clipboard_race_is_blocked_under_strict_background_and_background() {
-    assert!(check_native_effect(ExecutionPolicy::StrictBackground, NativeEffect::PasteboardMutate, false).is_err());
-    assert!(check_native_effect(ExecutionPolicy::StrictBackground, NativeEffect::PasteboardMutate, true).is_err());
-    assert!(check_native_effect(ExecutionPolicy::Background, NativeEffect::PasteboardMutate, true).is_err());
-    assert!(check_native_effect(ExecutionPolicy::ForegroundExplicit, NativeEffect::PasteboardMutate, false).is_ok());
+    assert!(check_native_effect(
+        ExecutionPolicy::StrictBackground,
+        NativeEffect::PasteboardMutate,
+        false
+    )
+    .is_err());
+    assert!(check_native_effect(
+        ExecutionPolicy::StrictBackground,
+        NativeEffect::PasteboardMutate,
+        true
+    )
+    .is_err());
+    assert!(
+        check_native_effect(ExecutionPolicy::Background, NativeEffect::PasteboardMutate, true).is_err()
+    );
+    assert!(check_native_effect(
+        ExecutionPolicy::ForegroundExplicit,
+        NativeEffect::PasteboardMutate,
+        false
+    )
+    .is_ok());
 }
 
 #[test]
@@ -105,16 +138,25 @@ fn fault_5_scroll_momentum_phase_taints_batch_and_never_matches_synthetic_regist
 
     let base = InputEpochsSnapshot::default();
     let mut fence = BatchFence::new(base, true, true);
-    let scrolled = InputEpochsSnapshot { external_input: 1, ..base };
+    let scrolled = InputEpochsSnapshot {
+        external_input: 1,
+        ..base
+    };
     assert_eq!(fence.evaluate(scrolled), Some(FenceTripped::ExternalInput));
     assert_eq!(fence.integrity(), BatchIntegrity::TaintedByUserInput);
 }
 
 #[test]
 fn fault_6_stale_pid_or_modal_focus_change_triggers_external_state_conflict() {
-    let base = InputEpochsSnapshot { focus_change: 3, ..Default::default() };
+    let base = InputEpochsSnapshot {
+        focus_change: 3,
+        ..Default::default()
+    };
     let mut fence = BatchFence::new(base, true, true);
-    let modal_popped = InputEpochsSnapshot { focus_change: 4, ..base };
+    let modal_popped = InputEpochsSnapshot {
+        focus_change: 4,
+        ..base
+    };
     assert_eq!(fence.evaluate(modal_popped), Some(FenceTripped::FocusChange));
     assert_eq!(fence.integrity(), BatchIntegrity::ExternalStateConflict);
 

@@ -34,7 +34,12 @@ extern "C" {
 
 #[link(name = "ImageIO", kind = "framework")]
 extern "C" {
-    fn CGImageDestinationCreateWithData(data: CFTypeRef, ty: CFStringRef, n: usize, opts: CFTypeRef) -> CFTypeRef;
+    fn CGImageDestinationCreateWithData(
+        data: CFTypeRef,
+        ty: CFStringRef,
+        n: usize,
+        opts: CFTypeRef,
+    ) -> CFTypeRef;
     fn CGImageDestinationAddImage(d: CFTypeRef, i: CGImageRef, props: CFTypeRef);
     fn CGImageDestinationFinalize(d: CFTypeRef) -> bool;
 }
@@ -106,12 +111,20 @@ fn sc_window(id: u32) -> Result<(Retained, Retained, CGRect), String> {
     unsafe {
         let _: () = msg_send![class(c"SCShareableContent"), getShareableContentExcludingDesktopWindows: true, onScreenWindowsOnly: false, completionHandler: &*block];
     }
-    let (content, err) = rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "ScreenCaptureKit did not answer within 10 s".to_string())?;
+    let (content, err) = rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "ScreenCaptureKit did not answer within 10 s".to_string())?;
     let content = Retained(content as *mut AnyObject);
     let err = Retained(err as *mut AnyObject);
     if content.0.is_null() {
-        let msg = if err.0.is_null() { String::new() } else { nsstr(unsafe { msg_send![err.0, localizedDescription] }).unwrap_or_default() };
-        return Err(format!("no shareable content (Screen Recording grant missing?): {msg}"));
+        let msg = if err.0.is_null() {
+            String::new()
+        } else {
+            nsstr(unsafe { msg_send![err.0, localizedDescription] }).unwrap_or_default()
+        };
+        return Err(format!(
+            "no shareable content (Screen Recording grant missing?): {msg}"
+        ));
     }
     unsafe {
         let wins: *mut AnyObject = msg_send![content.0, windows];
@@ -126,7 +139,9 @@ fn sc_window(id: u32) -> Result<(Retained, Retained, CGRect), String> {
             }
         }
     }
-    Err(format!("window {id} is not capturable (closed, or not a normal window)"))
+    Err(format!(
+        "window {id} is not capturable (closed, or not a normal window)"
+    ))
 }
 
 pub struct Shot {
@@ -173,8 +188,11 @@ where
         match attempt(idx) {
             Ok(v) => return Ok(v),
             Err(e) => {
-                if idx < CAPTURE_RETRY_BACKOFFS_MS.len() && is_transient_stream_start_error(&e) {
-                    sleep_ms(CAPTURE_RETRY_BACKOFFS_MS[idx]);
+                if let Some(&backoff) = CAPTURE_RETRY_BACKOFFS_MS
+                    .get(idx)
+                    .filter(|_| is_transient_stream_start_error(&e))
+                {
+                    sleep_ms(backoff);
                     last_err = e;
                     continue;
                 }
@@ -285,7 +303,13 @@ pub(crate) fn classify_stream_frame(
 /// latest in-RAM BGRA frame (waiting briefly for frame #1 if just started), avoiding competing
 /// `SCStream` creation on macOS 26. Otherwise runs a serialized one-shot `SCScreenshotManager`
 /// capture with bounded backoff retry on transient stream-start failures.
-pub fn capture(id: u32, win_origin: (f64, f64), rect: Option<Rect>, scale: Option<f64>, max_dim: Option<u32>) -> Result<Shot, String> {
+pub fn capture(
+    id: u32,
+    win_origin: (f64, f64),
+    rect: Option<Rect>,
+    scale: Option<f64>,
+    max_dim: Option<u32>,
+) -> Result<Shot, String> {
     capture_with_size(id, win_origin, None, rect, scale, max_dim)
 }
 
@@ -319,9 +343,17 @@ pub(crate) fn capture_tracking_source(
         }
         crate::stream_watch::ActiveFrameLookup::Frame { frame, verified_at } => {
             let age = verified_at.elapsed();
-            match classify_stream_frame(&frame, age, STREAM_CAPTURE_MAX_AGE, expected_size_pt, rect, scale) {
+            match classify_stream_frame(
+                &frame,
+                age,
+                STREAM_CAPTURE_MAX_AGE,
+                expected_size_pt,
+                rect,
+                scale,
+            ) {
                 StreamReuseDecision::Reuse => {
-                    let crop_pt = rect.unwrap_or_else(|| Rect::new(0.0, 0.0, frame.width_pt, frame.height_pt));
+                    let crop_pt =
+                        rect.unwrap_or_else(|| Rect::new(0.0, 0.0, frame.width_pt, frame.height_pt));
                     let upscale = scale.unwrap_or(frame.px_per_pt);
                     if let Ok(shot) = shot_from_bgra_crop(
                         &frame.bgra,
@@ -351,12 +383,21 @@ pub(crate) fn capture_tracking_source(
 
 /// One-shot `SCScreenshotManager` window capture, serialized and retried on transient macOS 26
 /// stream-start collisions.
-pub fn capture_one_shot(id: u32, win_origin: (f64, f64), rect: Option<Rect>, scale: Option<f64>, max_dim: Option<u32>) -> Result<Shot, String> {
+pub fn capture_one_shot(
+    id: u32,
+    win_origin: (f64, f64),
+    rect: Option<Rect>,
+    scale: Option<f64>,
+    max_dim: Option<u32>,
+) -> Result<Shot, String> {
     let _guard = ONE_SHOT_CAPTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     retry_transient_capture(
         |attempt| {
             if attempt > 0 {
-                crate::logf!("capture: retrying window {id} (attempt {}) after transient stream-start error", attempt + 1);
+                crate::logf!(
+                    "capture: retrying window {id} (attempt {}) after transient stream-start error",
+                    attempt + 1
+                );
             }
             capture_one_shot_once(id, win_origin, rect, scale, max_dim)
         },
@@ -364,7 +405,13 @@ pub fn capture_one_shot(id: u32, win_origin: (f64, f64), rect: Option<Rect>, sca
     )
 }
 
-fn capture_one_shot_once(id: u32, win_origin: (f64, f64), rect: Option<Rect>, scale: Option<f64>, max_dim: Option<u32>) -> Result<Shot, String> {
+fn capture_one_shot_once(
+    id: u32,
+    win_origin: (f64, f64),
+    rect: Option<Rect>,
+    scale: Option<f64>,
+    max_dim: Option<u32>,
+) -> Result<Shot, String> {
     let t = Instant::now();
     let (w, _content, frame) = sc_window(id)?;
     unsafe {
@@ -375,14 +422,19 @@ fn capture_one_shot_once(id: u32, win_origin: (f64, f64), rect: Option<Rect>, sc
         // Window points → SC content points. SC's frame is the window frame in global points.
         let (ox, oy) = (frame.origin.x - win_origin.0, frame.origin.y - win_origin.1);
         let full = Rect::new(0.0, 0.0, content_rect.size.width, content_rect.size.height);
-        let want = rect.map(|r| Rect::new(r.x - ox, r.y - oy, r.w, r.h)).unwrap_or(full);
+        let want = rect
+            .map(|r| Rect::new(r.x - ox, r.y - oy, r.w, r.h))
+            .unwrap_or(full);
         // Clip to the window.
         let x0 = want.x.max(0.0);
         let y0 = want.y.max(0.0);
         let x1 = (want.x + want.w).min(full.w);
         let y1 = (want.y + want.h).min(full.h);
         if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
-            return Err(format!("the rect {:?} is outside the window ({}×{} pt)", rect, full.w, full.h));
+            return Err(format!(
+                "the rect {:?} is outside the window ({}×{} pt)",
+                rect, full.w, full.h
+            ));
         }
         let src = Rect::new(x0, y0, x1 - x0, y1 - y0);
         let mut s = scale.unwrap_or(pps as f64).clamp(0.05, 8.0);
@@ -392,7 +444,10 @@ fn capture_one_shot_once(id: u32, win_origin: (f64, f64), rect: Option<Rect>, sc
                 s *= m as f64 / longest;
             }
         }
-        let (pw, ph) = ((src.w * s).round().max(1.0) as usize, (src.h * s).round().max(1.0) as usize);
+        let (pw, ph) = (
+            (src.w * s).round().max(1.0) as usize,
+            (src.h * s).round().max(1.0) as usize,
+        );
         let cfg: *mut AnyObject = msg_send![class(c"SCStreamConfiguration"), alloc];
         let cfg = Retained(msg_send![cfg, init]);
         let _: () = msg_send![cfg.0, setWidth: pw];
@@ -403,7 +458,13 @@ fn capture_one_shot_once(id: u32, win_origin: (f64, f64), rect: Option<Rect>, sc
         let _: () = msg_send![cfg.0, setScalesToFit: true];
         let _: () = msg_send![cfg.0, setPreservesAspectRatio: true];
         if src != full {
-            let r = CGRect { origin: CGPoint { x: src.x, y: src.y }, size: CGSize { width: src.w, height: src.h } };
+            let r = CGRect {
+                origin: CGPoint { x: src.x, y: src.y },
+                size: CGSize {
+                    width: src.w,
+                    height: src.h,
+                },
+            };
             let _: () = msg_send![cfg.0, setSourceRect: r];
         }
         let (tx, rx) = mpsc::channel::<(usize, usize)>();
@@ -418,10 +479,16 @@ fn capture_one_shot_once(id: u32, win_origin: (f64, f64), rect: Option<Rect>, sc
             let _ = tx.lock().unwrap().send((img as usize, err as usize));
         });
         let _: () = msg_send![class(c"SCScreenshotManager"), captureImageWithFilter: f.0, configuration: cfg.0, completionHandler: &*block];
-        let (img, err) = rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "capture timed out after 10 s".to_string())?;
+        let (img, err) = rx
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "capture timed out after 10 s".to_string())?;
         let err = Retained(err as *mut AnyObject);
         if img == 0 {
-            let msg = if err.0.is_null() { String::new() } else { nsstr(msg_send![err.0, localizedDescription]).unwrap_or_default() };
+            let msg = if err.0.is_null() {
+                String::new()
+            } else {
+                nsstr(msg_send![err.0, localizedDescription]).unwrap_or_default()
+            };
             return Err(format!("capture failed: {msg}"));
         }
         let image = Image(img as CGImageRef);
@@ -456,7 +523,15 @@ extern "C" {
         intent: i32,
     ) -> CGImageRef;
     fn CGImageCreateWithImageInRect(i: CGImageRef, r: CGRect) -> CGImageRef;
-    fn CGBitmapContextCreate(data: *mut c_void, w: usize, h: usize, bpc: usize, bpr: usize, cs: *const c_void, info: u32) -> *mut c_void;
+    fn CGBitmapContextCreate(
+        data: *mut c_void,
+        w: usize,
+        h: usize,
+        bpc: usize,
+        bpr: usize,
+        cs: *const c_void,
+        info: u32,
+    ) -> *mut c_void;
     fn CGBitmapContextCreateImage(c: *mut c_void) -> CGImageRef;
     fn CGContextRelease(c: *mut c_void);
     fn CGContextSetInterpolationQuality(c: *mut c_void, q: i32);
@@ -469,6 +544,7 @@ extern "C" {
 
 /// Crop `crop_pt` (window points) from an in-RAM BGRA8 buffer (as captured by `SCStream`) and
 /// upscale it into an owned [`Shot`] ready for Vision OCR, avoiding a WindowServer IPC roundtrip.
+#[allow(clippy::too_many_arguments)]
 pub fn shot_from_bgra_crop(
     bgra: &[u8],
     width_px: u32,
@@ -499,10 +575,18 @@ pub fn shot_from_bgra_crop(
     let clipped = Rect::new(x0, y0, x1 - x0, y1 - y0);
     let src_scale_x = width_px as f64 / ww;
     let src_scale_y = height_px as f64 / wh;
-    let px0 = (clipped.x * src_scale_x).floor().clamp(0.0, (width_px - 1) as f64);
-    let py0 = (clipped.y * src_scale_y).floor().clamp(0.0, (height_px - 1) as f64);
-    let px1 = ((clipped.x + clipped.w) * src_scale_x).ceil().clamp(px0 + 1.0, width_px as f64);
-    let py1 = ((clipped.y + clipped.h) * src_scale_y).ceil().clamp(py0 + 1.0, height_px as f64);
+    let px0 = (clipped.x * src_scale_x)
+        .floor()
+        .clamp(0.0, (width_px - 1) as f64);
+    let py0 = (clipped.y * src_scale_y)
+        .floor()
+        .clamp(0.0, (height_px - 1) as f64);
+    let px1 = ((clipped.x + clipped.w) * src_scale_x)
+        .ceil()
+        .clamp(px0 + 1.0, width_px as f64);
+    let py1 = ((clipped.y + clipped.h) * src_scale_y)
+        .ceil()
+        .clamp(py0 + 1.0, height_px as f64);
 
     let mut out_scale = upscale.clamp(0.05, 8.0);
     if max_dim > 0 {
@@ -570,7 +654,12 @@ pub fn shot_from_bgra_crop(
         let px_per_pt = image.width() as f64 / clipped.w;
         Ok(Shot {
             image,
-            covered: Rect::new(win_origin.0 + clipped.x, win_origin.1 + clipped.y, clipped.w, clipped.h),
+            covered: Rect::new(
+                win_origin.0 + clipped.x,
+                win_origin.1 + clipped.y,
+                clipped.w,
+                clipped.h,
+            ),
             px_per_pt,
             ms: t.elapsed().as_millis() as u64,
         })
@@ -580,7 +669,11 @@ pub fn shot_from_bgra_crop(
 /// Capture an entire display (such as an isolated Ghost Display) by `CGDirectDisplayID` via
 /// ScreenCaptureKit.
 #[allow(dead_code)]
-pub fn capture_display(display_id: u32, scale: Option<f64>, max_dim: Option<u32>) -> Result<Shot, String> {
+pub fn capture_display(
+    display_id: u32,
+    scale: Option<f64>,
+    max_dim: Option<u32>,
+) -> Result<Shot, String> {
     let _guard = ONE_SHOT_CAPTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     retry_transient_capture(
         |_| capture_display_once(display_id, scale, max_dim),
@@ -589,7 +682,11 @@ pub fn capture_display(display_id: u32, scale: Option<f64>, max_dim: Option<u32>
 }
 
 #[allow(dead_code)]
-fn capture_display_once(display_id: u32, scale: Option<f64>, max_dim: Option<u32>) -> Result<Shot, String> {
+fn capture_display_once(
+    display_id: u32,
+    scale: Option<f64>,
+    max_dim: Option<u32>,
+) -> Result<Shot, String> {
     let t = Instant::now();
     let (tx, rx) = mpsc::channel::<(usize, usize)>();
     let tx = Mutex::new(tx);
@@ -605,12 +702,20 @@ fn capture_display_once(display_id: u32, scale: Option<f64>, max_dim: Option<u32
     unsafe {
         let _: () = msg_send![class(c"SCShareableContent"), getShareableContentExcludingDesktopWindows: false, onScreenWindowsOnly: false, completionHandler: &*block];
     }
-    let (content, err) = rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "ScreenCaptureKit did not answer within 10 s".to_string())?;
+    let (content, err) = rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "ScreenCaptureKit did not answer within 10 s".to_string())?;
     let content = Retained(content as *mut AnyObject);
     let err = Retained(err as *mut AnyObject);
     if content.0.is_null() {
-        let msg = if err.0.is_null() { String::new() } else { nsstr(unsafe { msg_send![err.0, localizedDescription] }).unwrap_or_default() };
-        return Err(format!("no shareable content (Screen Recording grant missing?): {msg}"));
+        let msg = if err.0.is_null() {
+            String::new()
+        } else {
+            nsstr(unsafe { msg_send![err.0, localizedDescription] }).unwrap_or_default()
+        };
+        return Err(format!(
+            "no shareable content (Screen Recording grant missing?): {msg}"
+        ));
     }
     unsafe {
         let displays: *mut AnyObject = msg_send![content.0, displays];
@@ -626,7 +731,9 @@ fn capture_display_once(display_id: u32, scale: Option<f64>, max_dim: Option<u32
             }
         }
         let Some((disp, frame)) = found else {
-            return Err(format!("display {display_id} is not present in SCShareableContent"));
+            return Err(format!(
+                "display {display_id} is not present in SCShareableContent"
+            ));
         };
         let empty_arr: *mut AnyObject = msg_send![class(c"NSArray"), array];
         let f: *mut AnyObject = msg_send![class(c"SCContentFilter"), alloc];
@@ -662,10 +769,16 @@ fn capture_display_once(display_id: u32, scale: Option<f64>, max_dim: Option<u32
             let _ = tx.lock().unwrap().send((img as usize, err as usize));
         });
         let _: () = msg_send![class(c"SCScreenshotManager"), captureImageWithFilter: f.0, configuration: cfg.0, completionHandler: &*block];
-        let (img, err) = rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "display capture timed out after 10 s".to_string())?;
+        let (img, err) = rx
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "display capture timed out after 10 s".to_string())?;
         let err = Retained(err as *mut AnyObject);
         if img == 0 {
-            let msg = if err.0.is_null() { String::new() } else { nsstr(msg_send![err.0, localizedDescription]).unwrap_or_default() };
+            let msg = if err.0.is_null() {
+                String::new()
+            } else {
+                nsstr(msg_send![err.0, localizedDescription]).unwrap_or_default()
+            };
             return Err(format!("display capture failed: {msg}"));
         }
         let image = Image(img as CGImageRef);
@@ -680,13 +793,20 @@ fn capture_display_once(display_id: u32, scale: Option<f64>, max_dim: Option<u32
 }
 
 fn cgrect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
-    CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } }
+    CGRect {
+        origin: CGPoint { x, y },
+        size: CGSize { width: w, height: h },
+    }
 }
 
 /// Draw numbered boxes on a shot (set-of-marks, decision 0003 §6): AX elements in blue, OCR
 /// lines in orange, each number on a filled tag at the box's top-left. `marks` are in window
 /// points of the window at `win_origin`.
-pub fn draw_marks(shot: &Shot, win_origin: (f64, f64), marks: &[axle_proto::MarkBox]) -> Result<Image, String> {
+pub fn draw_marks(
+    shot: &Shot,
+    win_origin: (f64, f64),
+    marks: &[axle_proto::MarkBox],
+) -> Result<Image, String> {
     let (w, h) = (shot.image.width() as usize, shot.image.height() as usize);
     let (wf, hf) = (w as f64, h as f64);
     let s = shot.px_per_pt;
@@ -700,16 +820,20 @@ pub fn draw_marks(shot: &Shot, win_origin: (f64, f64), marks: &[axle_proto::Mark
             return Err("could not make a drawing context for the marks".into());
         }
         CGContextDrawImage(ctx, cgrect(0.0, 0.0, wf, hf), shot.image.0);
-        let gc: *mut AnyObject = msg_send![class(c"NSGraphicsContext"), graphicsContextWithCGContext: ctx, flipped: false];
+        let gc: *mut AnyObject =
+            msg_send![class(c"NSGraphicsContext"), graphicsContextWithCGContext: ctx, flipped: false];
         let _: () = msg_send![class(c"NSGraphicsContext"), saveGraphicsState];
         let _: () = msg_send![class(c"NSGraphicsContext"), setCurrentContext: gc];
         let font: *mut AnyObject = msg_send![class(c"NSFont"), boldSystemFontOfSize: 12.0f64];
         let white: *mut AnyObject = msg_send![class(c"NSColor"), whiteColor];
         let keys = [crate::ui::ns("NSFont"), crate::ui::ns("NSColor")];
         let vals = [font, white];
-        let ka: *mut AnyObject = msg_send![class(c"NSArray"), arrayWithObjects: keys.as_ptr(), count: 2usize];
-        let va: *mut AnyObject = msg_send![class(c"NSArray"), arrayWithObjects: vals.as_ptr(), count: 2usize];
-        let attrs: *mut AnyObject = msg_send![class(c"NSDictionary"), dictionaryWithObjects: va, forKeys: ka];
+        let ka: *mut AnyObject =
+            msg_send![class(c"NSArray"), arrayWithObjects: keys.as_ptr(), count: 2usize];
+        let va: *mut AnyObject =
+            msg_send![class(c"NSArray"), arrayWithObjects: vals.as_ptr(), count: 2usize];
+        let attrs: *mut AnyObject =
+            msg_send![class(c"NSDictionary"), dictionaryWithObjects: va, forKeys: ka];
         let stroke = (s * 1.5).clamp(1.5, 3.0);
         for m in marks {
             let (r, g, b) = if m.ocr { (1.0, 0.45, 0.0) } else { (0.1, 0.45, 1.0) };
@@ -755,11 +879,26 @@ pub fn encode(img: &Image, format: ImageFormat, quality: f64) -> Result<Vec<u8>,
             CFRelease(data);
             return Err("ImageIO refused the destination".into());
         }
-        let opts = CFDictionary::from_CFType_pairs(&[(CFString::new("kCGImageDestinationLossyCompressionQuality").as_CFType(), CFNumber::from(quality.clamp(0.0, 1.0)).as_CFType())]);
-        CGImageDestinationAddImage(d, img.0, if format == ImageFormat::Jpeg { opts.as_CFTypeRef() } else { null() });
+        let opts = CFDictionary::from_CFType_pairs(&[(
+            CFString::new("kCGImageDestinationLossyCompressionQuality").as_CFType(),
+            CFNumber::from(quality.clamp(0.0, 1.0)).as_CFType(),
+        )]);
+        CGImageDestinationAddImage(
+            d,
+            img.0,
+            if format == ImageFormat::Jpeg {
+                opts.as_CFTypeRef()
+            } else {
+                null()
+            },
+        );
         let ok = CGImageDestinationFinalize(d);
         CFRelease(d);
-        let out = if ok { std::slice::from_raw_parts(CFDataGetBytePtr(data), CFDataGetLength(data) as usize).to_vec() } else { Vec::new() };
+        let out = if ok {
+            std::slice::from_raw_parts(CFDataGetBytePtr(data), CFDataGetLength(data) as usize).to_vec()
+        } else {
+            Vec::new()
+        };
         CFRelease(data);
         if out.is_empty() {
             Err("image encoding failed".into())
@@ -772,7 +911,11 @@ pub fn encode(img: &Image, format: ImageFormat, quality: f64) -> Result<Vec<u8>,
 /// FNV-1a hash of each `tile`-pixel tile, rows top to bottom. Returns (hashes, columns).
 pub fn tile_hashes(img: &Image, tile: usize) -> (Vec<u64>, u32) {
     unsafe {
-        let (w, h, bpr) = (CGImageGetWidth(img.0), CGImageGetHeight(img.0), CGImageGetBytesPerRow(img.0));
+        let (w, h, bpr) = (
+            CGImageGetWidth(img.0),
+            CGImageGetHeight(img.0),
+            CGImageGetBytesPerRow(img.0),
+        );
         let bpp = (CGImageGetBitsPerPixel(img.0) / 8).max(1);
         let data = CGDataProviderCopyData(CGImageGetDataProvider(img.0));
         if data.is_null() {
@@ -809,11 +952,20 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub fn base64(data: &[u8]) -> String {
     let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n =
+            (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
         s.push(B64[(n >> 18) as usize & 63] as char);
         s.push(B64[(n >> 12) as usize & 63] as char);
-        s.push(if c.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
-        s.push(if c.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+        s.push(if c.len() > 1 {
+            B64[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        s.push(if c.len() > 2 {
+            B64[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     s
 }
@@ -825,7 +977,8 @@ struct NsRange {
     length: usize,
 }
 unsafe impl objc2::Encode for NsRange {
-    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("_NSRange", &[usize::ENCODING, usize::ENCODING]);
+    const ENCODING: objc2::Encoding =
+        objc2::Encoding::Struct("_NSRange", &[usize::ENCODING, usize::ENCODING]);
 }
 
 /// One recognized line with the box of each whitespace-separated word.
@@ -837,16 +990,26 @@ pub struct Read {
 
 /// Vision text recognition. Boxes come back in window points: `shot` maps pixels back.
 pub fn ocr(shot: &Shot, win_origin: (f64, f64), fast: bool) -> Result<Vec<OcrLine>, String> {
-    Ok(ocr_words(shot, win_origin, fast, false)?.into_iter().map(|r| r.line).collect())
+    Ok(ocr_words(shot, win_origin, fast, false)?
+        .into_iter()
+        .map(|r| r.line)
+        .collect())
 }
 
 /// Like `ocr`, and with `words` also each word's own box (Vision `boundingBoxForRange`), so a
 /// word inside a merged line ("Explorer Properties Toolbox") can be clicked on its own.
-pub fn ocr_words(shot: &Shot, win_origin: (f64, f64), fast: bool, words: bool) -> Result<Vec<Read>, String> {
+pub fn ocr_words(
+    shot: &Shot,
+    win_origin: (f64, f64),
+    fast: bool,
+    words: bool,
+) -> Result<Vec<Read>, String> {
     unsafe {
         let empty = CFDictionary::<CFString, CFType>::from_CFType_pairs(&[]);
         let h: *mut AnyObject = msg_send![class(c"VNImageRequestHandler"), alloc];
-        let h = Retained(msg_send![h, initWithCGImage: shot.image.0, options: empty.as_concrete_TypeRef() as *mut AnyObject]);
+        let h = Retained(
+            msg_send![h, initWithCGImage: shot.image.0, options: empty.as_concrete_TypeRef() as *mut AnyObject],
+        );
         let r: *mut AnyObject = msg_send![class(c"VNRecognizeTextRequest"), alloc];
         let r = Retained(msg_send![r, init]);
         let _: () = msg_send![r.0, setRecognitionLevel: if fast { 1isize } else { 0isize }];
@@ -855,7 +1018,11 @@ pub fn ocr_words(shot: &Shot, win_origin: (f64, f64), fast: bool, words: bool) -
         let mut err: *mut AnyObject = null_mut();
         let ok: bool = msg_send![h.0, performRequests: reqs, error: &mut err];
         if !ok {
-            let msg = if err.is_null() { String::new() } else { nsstr(msg_send![err, localizedDescription]).unwrap_or_default() };
+            let msg = if err.is_null() {
+                String::new()
+            } else {
+                nsstr(msg_send![err, localizedDescription]).unwrap_or_default()
+            };
             return Err(format!("Vision failed: {msg}"));
         }
         let res: *mut AnyObject = msg_send![r.0, results];
@@ -865,13 +1032,22 @@ pub fn ocr_words(shot: &Shot, win_origin: (f64, f64), fast: bool, words: bool) -
         let to_win = |bb: CGRect| {
             let x = c.x + bb.origin.x * c.w - win_origin.0;
             let y = c.y + (1.0 - bb.origin.y - bb.size.height) * c.h - win_origin.1;
-            Rect::new(x.round(), y.round(), (bb.size.width * c.w).round(), (bb.size.height * c.h).round())
+            Rect::new(
+                x.round(),
+                y.round(),
+                (bb.size.width * c.w).round(),
+                (bb.size.height * c.h).round(),
+            )
         };
         let mut out = Vec::new();
         for i in 0..n {
             let obs: *mut AnyObject = msg_send![res, objectAtIndex: i];
             let cands: *mut AnyObject = msg_send![obs, topCandidates: 1usize];
-            let cn: usize = if cands.is_null() { 0 } else { msg_send![cands, count] };
+            let cn: usize = if cands.is_null() {
+                0
+            } else {
+                msg_send![cands, count]
+            };
             if cn == 0 {
                 continue;
             }
@@ -890,7 +1066,10 @@ pub fn ocr_words(shot: &Shot, win_origin: (f64, f64), fast: bool, words: bool) -
                     let u = ch.len_utf16();
                     if ch.is_whitespace() {
                         if let Some(st) = in_word.take() {
-                            ranges.push(NsRange { location: st, length: pos - st });
+                            ranges.push(NsRange {
+                                location: st,
+                                length: pos - st,
+                            });
                         }
                     } else if in_word.is_none() {
                         in_word = Some(pos);
@@ -898,7 +1077,10 @@ pub fn ocr_words(shot: &Shot, win_origin: (f64, f64), fast: bool, words: bool) -
                     pos += u;
                 }
                 if let Some(st) = in_word {
-                    ranges.push(NsRange { location: st, length: pos - st });
+                    ranges.push(NsRange {
+                        location: st,
+                        length: pos - st,
+                    });
                 }
                 for rg in ranges {
                     let mut e: *mut AnyObject = null_mut();
@@ -911,10 +1093,18 @@ pub fn ocr_words(shot: &Shot, win_origin: (f64, f64), fast: bool, words: bool) -
                     boxes.push(to_win(wb));
                 }
             }
-            out.push(Read { line: OcrLine { text, confidence: conf, frame: to_win(bb), popup: None }, words: boxes });
+            out.push(Read {
+                line: OcrLine {
+                    text,
+                    confidence: conf,
+                    frame: to_win(bb),
+                    popup: None,
+                },
+                words: boxes,
+            });
         }
         // Reading order: rows top to bottom, then left to right.
-        out.sort_by(|a, b| ((a.line.frame.y / 6.0).round() as i64, a.line.frame.x as i64).cmp(&((b.line.frame.y / 6.0).round() as i64, b.line.frame.x as i64)));
+        out.sort_by_key(|a| ((a.line.frame.y / 6.0).round() as i64, a.line.frame.x as i64));
         Ok(out)
     }
 }
@@ -936,74 +1126,240 @@ mod tests {
     fn shot_from_bgra_crop_scales_and_maps_coordinates_headlessly() {
         // Synthetic 200x100 px BGRA frame representing a 100x50 pt window at 2x scale.
         let bgra = vec![128u8; 200 * 100 * 4];
-        let shot = shot_from_bgra_crop(&bgra, 200, 100, 200 * 4, (50.0, 20.0), (100.0, 50.0), Rect::new(10.0, 5.0, 40.0, 20.0), 3.0, 4000).unwrap();
+        let shot = shot_from_bgra_crop(
+            &bgra,
+            200,
+            100,
+            200 * 4,
+            (50.0, 20.0),
+            (100.0, 50.0),
+            Rect::new(10.0, 5.0, 40.0, 20.0),
+            3.0,
+            4000,
+        )
+        .unwrap();
         assert_eq!(shot.image.width(), 120);
         assert_eq!(shot.image.height(), 60);
         assert_eq!(shot.covered, Rect::new(60.0, 25.0, 40.0, 20.0));
         assert!((shot.px_per_pt - 3.0).abs() < 1e-6);
 
         // Out-of-bounds crop fails cleanly without panicking.
-        assert!(shot_from_bgra_crop(&bgra, 200, 100, 200 * 4, (0.0, 0.0), (100.0, 50.0), Rect::new(150.0, 10.0, 20.0, 20.0), 2.0, 4000).is_err());
+        assert!(shot_from_bgra_crop(
+            &bgra,
+            200,
+            100,
+            200 * 4,
+            (0.0, 0.0),
+            (100.0, 50.0),
+            Rect::new(150.0, 10.0, 20.0, 20.0),
+            2.0,
+            4000
+        )
+        .is_err());
     }
 
     #[test]
     fn stream_frame_eligibility_checks_freshness_dimensions_rect_and_scale() {
-        let mk_frame = |w_px: u32, h_px: u32, w_pt: f64, h_pt: f64, px_per_pt: f64| crate::stream_watch::StreamFrame {
-            window_id: 53935,
-            generation: 1,
-            width_px: w_px,
-            height_px: h_px,
-            width_pt: w_pt,
-            height_pt: h_pt,
-            px_per_pt,
-            bytes_per_row: w_px as usize * 4,
-            bgra: vec![0u8; w_px as usize * h_px as usize * 4],
-            captured_at: Instant::now(),
+        let mk_frame = |w_px: u32, h_px: u32, w_pt: f64, h_pt: f64, px_per_pt: f64| {
+            crate::stream_watch::StreamFrame {
+                window_id: 53935,
+                generation: 1,
+                width_px: w_px,
+                height_px: h_px,
+                width_pt: w_pt,
+                height_pt: h_pt,
+                px_per_pt,
+                bytes_per_row: w_px as usize * 4,
+                bgra: vec![0u8; w_px as usize * h_px as usize * 4],
+                captured_at: Instant::now(),
+            }
         };
 
         let f = mk_frame(640, 512, 640.0, 512.0, 1.0);
         // Fresh 1x frame serves full capture, sub-rect region, 2x zoom, and 0.5x pixel-hash downscale.
-        assert_eq!(classify_stream_frame(&f, Duration::from_millis(116), STREAM_CAPTURE_MAX_AGE, Some((640.0, 512.0)), None, None), StreamReuseDecision::Reuse);
-        assert_eq!(classify_stream_frame(&f, Duration::from_millis(116), STREAM_CAPTURE_MAX_AGE, Some((640.0, 512.0)), Some(Rect::new(10.0, 40.0, 300.0, 90.0)), Some(2.0)), StreamReuseDecision::Reuse);
-        assert_eq!(classify_stream_frame(&f, Duration::from_millis(102), STREAM_CAPTURE_MAX_AGE, Some((640.0, 512.0)), Some(Rect::new(10.0, 40.0, 300.0, 90.0)), None), StreamReuseDecision::Reuse);
-        assert_eq!(classify_stream_frame(&f, Duration::from_millis(50), STREAM_CAPTURE_MAX_AGE, None, None, Some(0.5)), StreamReuseDecision::Reuse);
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                Duration::from_millis(116),
+                STREAM_CAPTURE_MAX_AGE,
+                Some((640.0, 512.0)),
+                None,
+                None
+            ),
+            StreamReuseDecision::Reuse
+        );
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                Duration::from_millis(116),
+                STREAM_CAPTURE_MAX_AGE,
+                Some((640.0, 512.0)),
+                Some(Rect::new(10.0, 40.0, 300.0, 90.0)),
+                Some(2.0)
+            ),
+            StreamReuseDecision::Reuse
+        );
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                Duration::from_millis(102),
+                STREAM_CAPTURE_MAX_AGE,
+                Some((640.0, 512.0)),
+                Some(Rect::new(10.0, 40.0, 300.0, 90.0)),
+                None
+            ),
+            StreamReuseDecision::Reuse
+        );
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                Duration::from_millis(50),
+                STREAM_CAPTURE_MAX_AGE,
+                None,
+                None,
+                Some(0.5)
+            ),
+            StreamReuseDecision::Reuse
+        );
 
         // Small rounding tolerance (<= 4 pt) is allowed; real resize stops watcher before fallback!
-        assert_eq!(classify_stream_frame(&f, Duration::from_millis(10), STREAM_CAPTURE_MAX_AGE, Some((642.0, 510.0)), None, None), StreamReuseDecision::Reuse);
-        assert_eq!(classify_stream_frame(&f, Duration::from_millis(10), STREAM_CAPTURE_MAX_AGE, Some((800.0, 512.0)), None, None), StreamReuseDecision::StopWatcherAndFallback);
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                Duration::from_millis(10),
+                STREAM_CAPTURE_MAX_AGE,
+                Some((642.0, 510.0)),
+                None,
+                None
+            ),
+            StreamReuseDecision::Reuse
+        );
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                Duration::from_millis(10),
+                STREAM_CAPTURE_MAX_AGE,
+                Some((800.0, 512.0)),
+                None,
+                None
+            ),
+            StreamReuseDecision::StopWatcherAndFallback
+        );
 
         // Stale frame exceeding max_age stops watcher before fallback (never self-perpetuates collision).
-        assert_eq!(classify_stream_frame(&f, STREAM_CAPTURE_MAX_AGE + Duration::from_secs(1), STREAM_CAPTURE_MAX_AGE, Some((640.0, 512.0)), None, None), StreamReuseDecision::StopWatcherAndFallback);
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                STREAM_CAPTURE_MAX_AGE + Duration::from_secs(1),
+                STREAM_CAPTURE_MAX_AGE,
+                Some((640.0, 512.0)),
+                None,
+                None
+            ),
+            StreamReuseDecision::StopWatcherAndFallback
+        );
 
         // Out-of-bounds rect with verified window size keeps the healthy watcher alive (one-shot
         // fails before calling SCScreenshotManager); without verified size, stops watcher first.
-        assert_eq!(classify_stream_frame(&f, Duration::from_millis(10), STREAM_CAPTURE_MAX_AGE, Some((640.0, 512.0)), Some(Rect::new(900.0, 900.0, 50.0, 50.0)), None), StreamReuseDecision::FallbackKeepWatcher);
-        assert_eq!(classify_stream_frame(&f, Duration::from_millis(10), STREAM_CAPTURE_MAX_AGE, None, Some(Rect::new(900.0, 900.0, 50.0, 50.0)), None), StreamReuseDecision::StopWatcherAndFallback);
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                Duration::from_millis(10),
+                STREAM_CAPTURE_MAX_AGE,
+                Some((640.0, 512.0)),
+                Some(Rect::new(900.0, 900.0, 50.0, 50.0)),
+                None
+            ),
+            StreamReuseDecision::FallbackKeepWatcher
+        );
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                Duration::from_millis(10),
+                STREAM_CAPTURE_MAX_AGE,
+                None,
+                Some(Rect::new(900.0, 900.0, 50.0, 50.0)),
+                None
+            ),
+            StreamReuseDecision::StopWatcherAndFallback
+        );
 
         // Truncated / empty BGRA buffer stops broken watcher before fallback.
         let mut bad = mk_frame(640, 512, 640.0, 512.0, 1.0);
         bad.bgra.truncate(100);
-        assert_eq!(classify_stream_frame(&bad, Duration::from_millis(10), STREAM_CAPTURE_MAX_AGE, None, None, None), StreamReuseDecision::StopWatcherAndFallback);
+        assert_eq!(
+            classify_stream_frame(
+                &bad,
+                Duration::from_millis(10),
+                STREAM_CAPTURE_MAX_AGE,
+                None,
+                None,
+                None
+            ),
+            StreamReuseDecision::StopWatcherAndFallback
+        );
 
         // Sub-1x downsampled stream rejects high-detail zoom requests (> 1.5x stream density)
         // by stopping the watcher first so one-shot never collides, while accepting <= 1.5x.
         let downsampled = mk_frame(2560, 1440, 3200.0, 1800.0, 0.8);
-        assert_eq!(classify_stream_frame(&downsampled, Duration::from_millis(10), STREAM_CAPTURE_MAX_AGE, None, None, Some(1.0)), StreamReuseDecision::Reuse);
-        assert_eq!(classify_stream_frame(&downsampled, Duration::from_millis(10), STREAM_CAPTURE_MAX_AGE, None, None, Some(2.0)), StreamReuseDecision::StopWatcherAndFallback);
-        assert_eq!(classify_stream_frame(&f, Duration::from_millis(10), STREAM_CAPTURE_MAX_AGE, None, None, Some(f64::NAN)), StreamReuseDecision::StopWatcherAndFallback);
+        assert_eq!(
+            classify_stream_frame(
+                &downsampled,
+                Duration::from_millis(10),
+                STREAM_CAPTURE_MAX_AGE,
+                None,
+                None,
+                Some(1.0)
+            ),
+            StreamReuseDecision::Reuse
+        );
+        assert_eq!(
+            classify_stream_frame(
+                &downsampled,
+                Duration::from_millis(10),
+                STREAM_CAPTURE_MAX_AGE,
+                None,
+                None,
+                Some(2.0)
+            ),
+            StreamReuseDecision::StopWatcherAndFallback
+        );
+        assert_eq!(
+            classify_stream_frame(
+                &f,
+                Duration::from_millis(10),
+                STREAM_CAPTURE_MAX_AGE,
+                None,
+                None,
+                Some(f64::NAN)
+            ),
+            StreamReuseDecision::StopWatcherAndFallback
+        );
     }
 
     #[test]
     fn transient_stream_start_error_classification_and_retry_schedule() {
         // Exact macOS 26.6.2 error observed in smoke steps 10 & 22.
-        assert!(is_transient_stream_start_error("capture failed: Failed to start stream due to audio/video capture failure"));
-        assert!(is_transient_stream_start_error("SCStream startCapture failed: Failed to start stream due to audio/video capture failure"));
-        assert!(is_transient_stream_start_error("display capture failed: audio/video capture failure"));
+        assert!(is_transient_stream_start_error(
+            "capture failed: Failed to start stream due to audio/video capture failure"
+        ));
+        assert!(is_transient_stream_start_error(
+            "SCStream startCapture failed: Failed to start stream due to audio/video capture failure"
+        ));
+        assert!(is_transient_stream_start_error(
+            "display capture failed: audio/video capture failure"
+        ));
 
         // Non-transient errors must NOT be retried.
-        assert!(!is_transient_stream_start_error("window 53935 is not capturable (closed, or not a normal window)"));
-        assert!(!is_transient_stream_start_error("no shareable content (Screen Recording grant missing?): denied"));
-        assert!(!is_transient_stream_start_error("the rect Some(Rect) is outside the window (640×512 pt)"));
+        assert!(!is_transient_stream_start_error(
+            "window 53935 is not capturable (closed, or not a normal window)"
+        ));
+        assert!(!is_transient_stream_start_error(
+            "no shareable content (Screen Recording grant missing?): denied"
+        ));
+        assert!(!is_transient_stream_start_error(
+            "the rect Some(Rect) is outside the window (640×512 pt)"
+        ));
         assert!(!is_transient_stream_start_error("capture timed out after 10 s"));
 
         // Transient error recovers on 2nd attempt after 120 ms backoff.
@@ -1011,7 +1367,10 @@ mod tests {
         let res = retry_transient_capture(
             |attempt| {
                 if attempt == 0 {
-                    Err("capture failed: Failed to start stream due to audio/video capture failure".into())
+                    Err(
+                        "capture failed: Failed to start stream due to audio/video capture failure"
+                            .into(),
+                    )
                 } else {
                     Ok(42u32)
                 }

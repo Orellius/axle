@@ -30,7 +30,12 @@ extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     fn AXUIElementCopyAttributeValue(e: AXUIElementRef, a: CFStringRef, v: *mut CFTypeRef) -> AXError;
-    fn AXUIElementCopyMultipleAttributeValues(e: AXUIElementRef, attrs: CFArrayRef, options: u32, values: *mut CFArrayRef) -> AXError;
+    fn AXUIElementCopyMultipleAttributeValues(
+        e: AXUIElementRef,
+        attrs: CFArrayRef,
+        options: u32,
+        values: *mut CFArrayRef,
+    ) -> AXError;
     fn AXUIElementSetAttributeValue(e: AXUIElementRef, a: CFStringRef, v: CFTypeRef) -> AXError;
     fn AXUIElementIsAttributeSettable(e: AXUIElementRef, a: CFStringRef, s: *mut bool) -> AXError;
     fn AXUIElementCopyActionNames(e: AXUIElementRef, names: *mut CFArrayRef) -> AXError;
@@ -42,7 +47,12 @@ extern "C" {
     fn AXValueCreate(ty: u32, ptr: *const c_void) -> CFTypeRef;
     fn _AXUIElementGetWindow(e: AXUIElementRef, id: *mut u32) -> AXError;
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
-    fn AXUIElementCopyElementAtPosition(app: AXUIElementRef, x: f32, y: f32, e: *mut AXUIElementRef) -> AXError;
+    fn AXUIElementCopyElementAtPosition(
+        app: AXUIElementRef,
+        x: f32,
+        y: f32,
+        e: *mut AXUIElementRef,
+    ) -> AXError;
     fn AXUIElementGetPid(e: AXUIElementRef, pid: *mut i32) -> AXError;
 }
 
@@ -105,15 +115,24 @@ pub struct CFRange {
 // ---------- grants ----------
 
 pub fn grants() -> axle_proto::Grants {
-    axle_proto::Grants { accessibility: unsafe { AXIsProcessTrusted() }, screen_recording: unsafe { CGPreflightScreenCaptureAccess() } }
+    axle_proto::Grants {
+        accessibility: unsafe { AXIsProcessTrusted() },
+        screen_recording: unsafe { CGPreflightScreenCaptureAccess() },
+    }
 }
 
 /// Shows the system prompts (only when launched through LaunchServices, so they name Axle).
 pub fn request_grants() -> axle_proto::Grants {
-    let opts = CFDictionary::from_CFType_pairs(&[(CFString::new("AXTrustedCheckOptionPrompt").as_CFType(), CFBoolean::true_value().as_CFType())]);
+    let opts = CFDictionary::from_CFType_pairs(&[(
+        CFString::new("AXTrustedCheckOptionPrompt").as_CFType(),
+        CFBoolean::true_value().as_CFType(),
+    )]);
     let ax = unsafe { AXIsProcessTrustedWithOptions(opts.as_concrete_TypeRef() as *const c_void) };
     let sc = unsafe { CGRequestScreenCaptureAccess() };
-    axle_proto::Grants { accessibility: ax, screen_recording: sc }
+    axle_proto::Grants {
+        accessibility: ax,
+        screen_recording: sc,
+    }
 }
 
 // ---------- AppKit lookups ----------
@@ -177,11 +196,19 @@ pub fn resolve_app(target: &str) -> Option<AppInfo> {
             let a: *mut AnyObject = msg_send![apps, objectAtIndex: i];
             let info = app_info(a);
             let url: *mut AnyObject = msg_send![a, executableURL];
-            let exe = if url.is_null() { None } else { nsstr(msg_send![url, lastPathComponent]) };
-            if want_pid == Some(info.pid) || info.bundle_id.as_deref().is_some_and(|b| b.to_lowercase() == t) {
+            let exe = if url.is_null() {
+                None
+            } else {
+                nsstr(msg_send![url, lastPathComponent])
+            };
+            if want_pid == Some(info.pid)
+                || info.bundle_id.as_deref().is_some_and(|b| b.to_lowercase() == t)
+            {
                 return Some(info);
             }
-            if fallback.is_none() && (info.name.to_lowercase() == t || exe.is_some_and(|e| e.to_lowercase() == t)) {
+            if fallback.is_none()
+                && (info.name.to_lowercase() == t || exe.is_some_and(|e| e.to_lowercase() == t))
+            {
                 fallback = Some(info);
             }
         }
@@ -240,16 +267,22 @@ fn value_to_string(v: &CFType) -> Option<String> {
     let s = if let Some(s) = v.downcast::<CFString>() {
         s.to_string()
     } else if let Some(b) = v.downcast::<CFBoolean>() {
-        if bool::from(b) { "1".into() } else { "0".into() }
-    } else if let Some(n) = v.downcast::<CFNumber>() {
+        if bool::from(b) {
+            "1".into()
+        } else {
+            "0".into()
+        }
+    } else {
+        let n = v.downcast::<CFNumber>()?;
         let f = n.to_f64()?;
         if f.fract() == 0.0 && f.abs() < 1e15 {
             format!("{}", f as i64)
         } else {
-            format!("{:.3}", f).trim_end_matches('0').trim_end_matches('.').to_string()
+            format!("{:.3}", f)
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string()
         }
-    } else {
-        return None;
     };
     if s.is_empty() {
         None
@@ -275,7 +308,11 @@ pub fn full_value(e: AXUIElementRef) -> Option<String> {
     let v = attr(e, "AXValue")?;
     let s = v.downcast::<CFString>()?.to_string();
     let n = s.chars().count();
-    Some(if n > FULL_VALUE_CHARS { s.chars().skip(n - FULL_VALUE_CHARS).collect() } else { s })
+    Some(if n > FULL_VALUE_CHARS {
+        s.chars().skip(n - FULL_VALUE_CHARS).collect()
+    } else {
+        s
+    })
 }
 
 pub fn attr_str(e: AXUIElementRef, name: &str) -> Option<String> {
@@ -292,7 +329,11 @@ pub fn attr_bool(e: AXUIElementRef, name: &str) -> Option<bool> {
 }
 
 pub fn set_bool(e: AXUIElementRef, name: &str, v: bool) -> AXError {
-    let b = if v { CFBoolean::true_value() } else { CFBoolean::false_value() };
+    let b = if v {
+        CFBoolean::true_value()
+    } else {
+        CFBoolean::false_value()
+    };
     unsafe { AXUIElementSetAttributeValue(e, cfs(name).as_concrete_TypeRef(), b.as_CFTypeRef()) }
 }
 
@@ -318,7 +359,11 @@ pub fn same(a: &Ax, b: &Ax) -> bool {
 }
 
 pub fn set_number(e: AXUIElementRef, name: &str, v: f64) -> AXError {
-    let n = if v.fract() == 0.0 && v.abs() < 1e15 { CFNumber::from(v as i64) } else { CFNumber::from(v) };
+    let n = if v.fract() == 0.0 && v.abs() < 1e15 {
+        CFNumber::from(v as i64)
+    } else {
+        CFNumber::from(v)
+    };
     unsafe { AXUIElementSetAttributeValue(e, cfs(name).as_concrete_TypeRef(), n.as_CFTypeRef()) }
 }
 
@@ -327,7 +372,8 @@ pub fn attr_f64(e: AXUIElementRef, name: &str) -> Option<f64> {
     if let Some(n) = v.downcast::<CFNumber>() {
         return n.to_f64();
     }
-    v.downcast::<CFBoolean>().map(|b| if bool::from(b) { 1.0 } else { 0.0 })
+    v.downcast::<CFBoolean>()
+        .map(|b| if bool::from(b) { 1.0 } else { 0.0 })
 }
 
 /// The element still answers (its window or process has not gone away).
@@ -353,7 +399,9 @@ fn array_elems(v: &CFType) -> Vec<Ax> {
     }
     let arr = v.as_CFTypeRef() as CFArrayRef;
     let n = unsafe { CFArrayGetCount(arr) };
-    (0..n).map(|i| Ax::retain(unsafe { CFArrayGetValueAtIndex(arr, i) })).collect()
+    (0..n)
+        .map(|i| Ax::retain(unsafe { CFArrayGetValueAtIndex(arr, i) }))
+        .collect()
 }
 
 fn ax_point(v: CFTypeRef) -> Option<CGPoint> {
@@ -379,7 +427,10 @@ pub fn actions(e: AXUIElementRef) -> Vec<String> {
     }
     let n = unsafe { CFArrayGetCount(arr) };
     let out = (0..n)
-        .map(|i| unsafe { CFString::wrap_under_get_rule(CFArrayGetValueAtIndex(arr, i) as CFStringRef) }.to_string())
+        .map(|i| {
+            unsafe { CFString::wrap_under_get_rule(CFArrayGetValueAtIndex(arr, i) as CFStringRef) }
+                .to_string()
+        })
         .collect();
     unsafe { CFRelease(arr as CFTypeRef) };
     out
@@ -398,7 +449,8 @@ pub fn hit_at(x: f64, y: f64) -> Option<(i32, Option<u32>)> {
     let sys = Ax(unsafe { AXUIElementCreateSystemWide() });
     unsafe { AXUIElementSetMessagingTimeout(sys.0, 1.0) };
     let mut e: AXUIElementRef = null();
-    if unsafe { AXUIElementCopyElementAtPosition(sys.0, x as f32, y as f32, &mut e) } != 0 || e.is_null() {
+    if unsafe { AXUIElementCopyElementAtPosition(sys.0, x as f32, y as f32, &mut e) } != 0 || e.is_null()
+    {
         return None;
     }
     let e = Ax(e);
@@ -406,8 +458,15 @@ pub fn hit_at(x: f64, y: f64) -> Option<(i32, Option<u32>)> {
     if unsafe { AXUIElementGetPid(e.0, &mut pid) } != 0 || pid <= 0 {
         return None;
     }
-    let win = if attr_str(e.0, "AXRole").as_deref() == Some("AXWindow") { Some(Ax::retain(e.0 as CFTypeRef)) } else { attr_elem(e.0, "AXWindow") };
-    let id = win.filter(|w| attr_str(w.0, "AXRole").as_deref() == Some("AXWindow")).map(|w| window_id(&w)).filter(|&id| id > 0);
+    let win = if attr_str(e.0, "AXRole").as_deref() == Some("AXWindow") {
+        Some(Ax::retain(e.0 as CFTypeRef))
+    } else {
+        attr_elem(e.0, "AXWindow")
+    };
+    let id = win
+        .filter(|w| attr_str(w.0, "AXRole").as_deref() == Some("AXWindow"))
+        .map(|w| window_id(&w))
+        .filter(|&id| id > 0);
     Some((pid, id))
 }
 
@@ -513,12 +572,21 @@ pub fn pick(target: &str, sel: &WindowSel) -> Result<(AppInfo, Ax, Ax), AxFail> 
     }
     let ae = app_element(app.pid);
     let win = if let Some(id) = sel.id {
-        children_of(ae.0, "AXWindows").into_iter().find(|w| window_id(w) == id).ok_or(AxFail::WindowGone)?
+        children_of(ae.0, "AXWindows")
+            .into_iter()
+            .find(|w| window_id(w) == id)
+            .ok_or(AxFail::WindowGone)?
     } else if let Some(t) = &sel.title {
         // An exact title wins ("Axle Fixture" must not pick "Axle Fixture 2"), then a prefix,
         // then a substring.
         let t = t.to_lowercase();
-        let wins: Vec<(Ax, String)> = children_of(ae.0, "AXWindows").into_iter().map(|w| { let x = attr_str(w.0, "AXTitle").unwrap_or_default().to_lowercase(); (w, x) }).collect();
+        let wins: Vec<(Ax, String)> = children_of(ae.0, "AXWindows")
+            .into_iter()
+            .map(|w| {
+                let x = attr_str(w.0, "AXTitle").unwrap_or_default().to_lowercase();
+                (w, x)
+            })
+            .collect();
         wins.iter()
             .find(|(_, x)| *x == t)
             .or_else(|| wins.iter().find(|(_, x)| x.starts_with(&t)))
@@ -542,20 +610,47 @@ pub struct Walk {
 
 /// One IPC for these; indices matter.
 const ATTRS: &[&str] = &[
-    "AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXIdentifier", "AXPosition", "AXSize", "AXEnabled", "AXFocused",
-    "AXSelected", "AXChildren",
+    "AXRole",
+    "AXSubrole",
+    "AXTitle",
+    "AXDescription",
+    "AXValue",
+    "AXIdentifier",
+    "AXPosition",
+    "AXSize",
+    "AXEnabled",
+    "AXFocused",
+    "AXSelected",
+    "AXChildren",
 ];
 
 /// Roles whose `AXValue` might be settable; others skip the settability IPC.
 const MAYBE_SETTABLE: &[&str] = &[
-    "AXTextField", "AXTextArea", "AXComboBox", "AXSlider", "AXIncrementor", "AXScrollBar", "AXValueIndicator", "AXSearchField", "AXCheckBox",
-    "AXRadioButton", "AXDateField", "AXTimeField", "AXColorWell", "AXPopUpButton", "AXStepper", "AXLevelIndicator", "AXDisclosureTriangle",
+    "AXTextField",
+    "AXTextArea",
+    "AXComboBox",
+    "AXSlider",
+    "AXIncrementor",
+    "AXScrollBar",
+    "AXValueIndicator",
+    "AXSearchField",
+    "AXCheckBox",
+    "AXRadioButton",
+    "AXDateField",
+    "AXTimeField",
+    "AXColorWell",
+    "AXPopUpButton",
+    "AXStepper",
+    "AXLevelIndicator",
+    "AXDisclosureTriangle",
 ];
 
 struct AttrNames(CFArray<CFString>);
 impl AttrNames {
     fn new() -> Self {
-        AttrNames(CFArray::from_CFTypes(&ATTRS.iter().map(|a| cfs(a)).collect::<Vec<_>>()))
+        AttrNames(CFArray::from_CFTypes(
+            &ATTRS.iter().map(|a| cfs(a)).collect::<Vec<_>>(),
+        ))
     }
 }
 
@@ -566,7 +661,9 @@ fn is_ax_error(v: CFTypeRef) -> bool {
 /// Read one node in up to three IPCs (attributes, actions, settability), plus its children refs.
 fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node, Vec<Ax>) {
     let mut vals: CFArrayRef = null();
-    let err = unsafe { AXUIElementCopyMultipleAttributeValues(e, names.0.as_concrete_TypeRef(), 0, &mut vals) };
+    let err = unsafe {
+        AXUIElementCopyMultipleAttributeValues(e, names.0.as_concrete_TypeRef(), 0, &mut vals)
+    };
     let mut n = Node::new("AXUnknown");
     let mut kids = Vec::new();
     if err == 0 && !vals.is_null() {
@@ -592,9 +689,15 @@ fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node,
         if let (Some(p), Some(z)) = (pos, size) {
             n.frame = Some(Rect::new(p.x - origin.0, p.y - origin.1, z.width, z.height));
         }
-        n.enabled = get(8).and_then(|v| v.downcast::<CFBoolean>().map(bool::from)).unwrap_or(true);
-        n.focused = get(9).and_then(|v| v.downcast::<CFBoolean>().map(bool::from)).unwrap_or(false);
-        n.selected = get(10).and_then(|v| v.downcast::<CFBoolean>().map(bool::from)).unwrap_or(false);
+        n.enabled = get(8)
+            .and_then(|v| v.downcast::<CFBoolean>().map(bool::from))
+            .unwrap_or(true);
+        n.focused = get(9)
+            .and_then(|v| v.downcast::<CFBoolean>().map(bool::from))
+            .unwrap_or(false);
+        n.selected = get(10)
+            .and_then(|v| v.downcast::<CFBoolean>().map(bool::from))
+            .unwrap_or(false);
         if let Some(c) = get(11) {
             kids = array_elems(&c);
         }
@@ -606,7 +709,15 @@ fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node,
     (n, kids)
 }
 
-fn walk_into(e: Ax, depth: usize, origin: (f64, f64), lim: (usize, usize), names: &AttrNames, els: &mut Vec<Ax>, trunc: &mut bool) -> Node {
+fn walk_into(
+    e: Ax,
+    depth: usize,
+    origin: (f64, f64),
+    lim: (usize, usize),
+    names: &AttrNames,
+    els: &mut Vec<Ax>,
+    trunc: &mut bool,
+) -> Node {
     let (mut n, kids) = read_node(e.0, origin, names);
     els.push(e);
     if depth >= lim.1 {
@@ -618,7 +729,8 @@ fn walk_into(e: Ax, depth: usize, origin: (f64, f64), lim: (usize, usize), names
             *trunc = true;
             break;
         }
-        n.children.push(walk_into(k, depth + 1, origin, lim, names, els, trunc));
+        n.children
+            .push(walk_into(k, depth + 1, origin, lim, names, els, trunc));
     }
     n
 }
@@ -634,10 +746,22 @@ pub fn walk(app: &Ax, win: &Ax, max_nodes: usize, max_depth: usize) -> Walk {
     let mut root = walk_into(win.clone(), 0, origin, lim, &names, &mut elements, &mut truncated);
     for m in children_of(app.0, "AXChildren") {
         if attr_str(m.0, "AXRole").as_deref() == Some("AXMenu") && elements.len() < lim.0 {
-            root.children.push(walk_into(m, 1, origin, lim, &names, &mut elements, &mut truncated));
+            root.children.push(walk_into(
+                m,
+                1,
+                origin,
+                lim,
+                &names,
+                &mut elements,
+                &mut truncated,
+            ));
         }
     }
-    Walk { root, elements, truncated }
+    Walk {
+        root,
+        elements,
+        truncated,
+    }
 }
 
 /// Windows walked at least once by this agent: macOS builds some nodes lazily on the first AX
@@ -657,7 +781,14 @@ pub fn warm(ae: &Ax, win: &Ax, max_nodes: usize, max_depth: usize) {
     }
 }
 
-pub fn snapshot_of(app: AppInfo, ae: &Ax, win: &Ax, max_nodes: usize, max_depth: usize, mode: &str) -> (Snapshot, Walk) {
+pub fn snapshot_of(
+    app: AppInfo,
+    ae: &Ax,
+    win: &Ax,
+    max_nodes: usize,
+    max_depth: usize,
+    mode: &str,
+) -> (Snapshot, Walk) {
     let cg = window_id(win);
     warm(ae, win, max_nodes, max_depth);
     let t = Instant::now();
@@ -671,7 +802,16 @@ pub fn snapshot_of(app: AppInfo, ae: &Ax, win: &Ax, max_nodes: usize, max_depth:
     let origin = (window.frame.x, window.frame.y);
     let popups = popup_infos(ae, app.pid, origin);
     let custom = axle_core::custom::custom_regions(&w.root);
-    let snap = Snapshot { app, window, root: w.root.clone(), walk_ms, truncated: w.truncated, mode: mode.to_string(), custom, popups };
+    let snap = Snapshot {
+        app,
+        window,
+        root: w.root.clone(),
+        walk_ms,
+        truncated: w.truncated,
+        mode: mode.to_string(),
+        custom,
+        popups,
+    };
     (snap, w)
 }
 
@@ -683,7 +823,11 @@ pub fn popup_infos(ae: &Ax, pid: i32, origin: (f64, f64)) -> Vec<axle_proto::Pop
         return vec![];
     }
     let wins = children_of(ae.0, "AXWindows");
-    let menus: usize = children_of(ae.0, "AXChildren").iter().filter(|m| attr_str(m.0, "AXRole").as_deref() == Some("AXMenu")).map(|m| count_nodes(m, 300)).sum();
+    let menus: usize = children_of(ae.0, "AXChildren")
+        .iter()
+        .filter(|m| attr_str(m.0, "AXRole").as_deref() == Some("AXMenu"))
+        .map(|m| count_nodes(m, 300))
+        .sum();
     pops.iter()
         .map(|p| {
             let ax_nodes = match wins.iter().find(|w| window_id(w) == p.id) {
@@ -724,7 +868,10 @@ mod value_tests {
         let v = clip_value(log.clone());
         assert!(v.chars().count() <= MAX_VALUE_CHARS + 3);
         assert!(v.starts_with("line 0\n"));
-        assert!(v.ends_with("line 1999\n"), "the newest lines stay, so wait_for sees them");
+        assert!(
+            v.ends_with("line 1999\n"),
+            "the newest lines stay, so wait_for sees them"
+        );
         assert!(v.contains("\n…\n"));
         assert_eq!(clip_value("short".into()), "short");
     }
@@ -738,11 +885,11 @@ mod value_tests {
             non_empty,
         };
         let wins = [
-            mk(10, false, false, true),  // utility/helper panel
-            mk(11, true, true, true),    // minimized standard window
-            mk(12, true, false, false),  // empty/hidden standard window
-            mk(13, true, false, true),   // visible standard window
-            mk(14, true, false, true),   // second visible standard window
+            mk(10, false, false, true), // utility/helper panel
+            mk(11, true, true, true),   // minimized standard window
+            mk(12, true, false, false), // empty/hidden standard window
+            mk(13, true, false, true),  // visible standard window
+            mk(14, true, false, true),  // second visible standard window
         ];
 
         // Focused window wins when present.

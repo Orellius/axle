@@ -8,7 +8,11 @@ use std::time::Duration;
 use crate::ax::{attr_bool, attr_elem, attr_str, children_of, perform, Ax, AX_ERR_CANNOT_COMPLETE};
 
 fn norm(s: &str) -> String {
-    s.trim().trim_end_matches('…').trim_end_matches("...").trim().to_lowercase()
+    s.trim()
+        .trim_end_matches('…')
+        .trim_end_matches("...")
+        .trim()
+        .to_lowercase()
 }
 
 fn title(e: &Ax) -> String {
@@ -17,7 +21,9 @@ fn title(e: &Ax) -> String {
 
 /// The AXMenu under a menu bar item or a submenu item.
 fn submenu(e: &Ax) -> Option<Ax> {
-    children_of(e.0, "AXChildren").into_iter().find(|c| attr_str(c.0, "AXRole").as_deref() == Some("AXMenu"))
+    children_of(e.0, "AXChildren")
+        .into_iter()
+        .find(|c| attr_str(c.0, "AXRole").as_deref() == Some("AXMenu"))
 }
 
 fn items(menu: &Ax) -> Vec<Ax> {
@@ -26,7 +32,13 @@ fn items(menu: &Ax) -> Vec<Ax> {
 
 fn find(list: &[Ax], want: &str) -> Option<Ax> {
     let w = norm(want);
-    list.iter().find(|e| norm(&title(e)) == w).or_else(|| list.iter().find(|e| norm(&title(e)).starts_with(&w) && !w.is_empty())).cloned()
+    list.iter()
+        .find(|e| norm(&title(e)) == w)
+        .or_else(|| {
+            list.iter()
+                .find(|e| norm(&title(e)).starts_with(&w) && !w.is_empty())
+        })
+        .cloned()
 }
 
 fn names(list: &[Ax]) -> String {
@@ -47,26 +59,47 @@ fn ax_mods(shift: bool, opt: bool, ctrl: bool, cmd: bool) -> i64 {
 
 /// The menu item whose shortcut is this chord (`key` is the key name, `vk` its key code),
 /// searching the app's menus except the Apple menu (system commands stay out of reach).
-pub fn find_shortcut(app: &Ax, key: &str, vk: u16, shift: bool, opt: bool, ctrl: bool, cmd: bool) -> Option<Shortcut> {
+pub fn find_shortcut(
+    app: &Ax,
+    key: &str,
+    vk: u16,
+    shift: bool,
+    opt: bool,
+    ctrl: bool,
+    cmd: bool,
+) -> Option<Shortcut> {
     let bar = attr_elem(app.0, "AXMenuBar")?;
     let want_mods = ax_mods(shift, opt, ctrl, cmd);
     // A letter typed with shift is listed as its capital with the shift bit.
     let want_char = key.to_lowercase();
     let mut budget = 3000usize;
-    fn walk(menu: &Ax, trail: &str, want_char: &str, vk: u16, want_mods: i64, depth: usize, budget: &mut usize) -> Option<Shortcut> {
+    fn walk(
+        menu: &Ax,
+        trail: &str,
+        want_char: &str,
+        vk: u16,
+        want_mods: i64,
+        depth: usize,
+        budget: &mut usize,
+    ) -> Option<Shortcut> {
         for it in items(menu) {
             if *budget == 0 {
                 return None;
             }
             *budget -= 1;
             let t = title(&it);
-            let path = if trail.is_empty() { t.clone() } else { format!("{trail} > {t}") };
+            let path = if trail.is_empty() {
+                t.clone()
+            } else {
+                format!("{trail} > {t}")
+            };
             let ch = attr_str(it.0, "AXMenuItemCmdChar").unwrap_or_default();
             let mods = crate::ax::attr_f64(it.0, "AXMenuItemCmdModifiers").map(|v| v as i64);
             let key_ok = if !ch.trim().is_empty() {
                 ch.to_lowercase() == want_char
             } else {
-                crate::ax::attr_f64(it.0, "AXMenuItemCmdVirtualKey").is_some_and(|v| v as u16 == vk && vk != 0)
+                crate::ax::attr_f64(it.0, "AXMenuItemCmdVirtualKey")
+                    .is_some_and(|v| v as u16 == vk && vk != 0)
             };
             if key_ok && mods == Some(want_mods) {
                 return Some(Shortcut { item: it, path });
@@ -105,11 +138,18 @@ fn locate(app: &Ax, path: &[String]) -> Result<Ax, String> {
     }
     let bar = attr_elem(app.0, "AXMenuBar").ok_or("the app has no menu bar")?;
     let tops = app_top_menus(&bar);
-    let mut cur = find(&tops, first).ok_or_else(|| format!("no menu {first:?} (menus: {})", names(&tops)))?;
+    let mut cur =
+        find(&tops, first).ok_or_else(|| format!("no menu {first:?} (menus: {})", names(&tops)))?;
     for (depth, want) in path.iter().enumerate().skip(1) {
         let m = submenu(&cur).ok_or_else(|| format!("{:?} has no submenu", path[depth - 1]))?;
         let list = items(&m);
-        cur = find(&list, want).ok_or_else(|| format!("no item {want:?} in {:?} (items: {})", path[depth - 1], names(&list)))?;
+        cur = find(&list, want).ok_or_else(|| {
+            format!(
+                "no item {want:?} in {:?} (items: {})",
+                path[depth - 1],
+                names(&list)
+            )
+        })?;
     }
     Ok(cur)
 }
@@ -120,7 +160,9 @@ pub fn item(app: &Ax, pid: i32, path: &[String]) -> Result<Ax, String> {
     match locate(app, path) {
         Ok(i) => Ok(i),
         Err(first_err) => {
-            let Some(first) = path.first() else { return Err(first_err) };
+            let Some(first) = path.first() else {
+                return Err(first_err);
+            };
             if first.trim().eq_ignore_ascii_case("apple") || first.trim() == "" {
                 return Err(first_err);
             }
@@ -143,7 +185,11 @@ pub fn enabled(item: &Ax) -> bool {
 /// Parent menu titles leading to a menu item given a `"Menu > Submenu > Item"` path string
 /// (everything except the leaf item itself).
 pub fn parent_chain(path: &str) -> Vec<&str> {
-    let parts: Vec<&str> = path.split(" > ").map(str::trim).filter(|s| !s.is_empty()).collect();
+    let parts: Vec<&str> = path
+        .split(" > ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
     if parts.len() <= 1 {
         Vec::new()
     } else {
@@ -155,12 +201,18 @@ pub fn parent_chain(path: &str) -> Vec<&str> {
 /// AppKit runs `-[NSMenu update]` / `validateMenuItem:` against the active key window and refreshes
 /// stale cached `AXEnabled` state on macOS 26+.
 pub fn open_chain(app: &Ax, parents: &[&str]) -> bool {
-    let Some(&first) = parents.first() else { return false };
+    let Some(&first) = parents.first() else {
+        return false;
+    };
     if first.trim().eq_ignore_ascii_case("apple") || first.trim() == "" {
         return false;
     }
-    let Some(bar) = attr_elem(app.0, "AXMenuBar") else { return false };
-    let Some(mut cur) = find(&app_top_menus(&bar), first) else { return false };
+    let Some(bar) = attr_elem(app.0, "AXMenuBar") else {
+        return false;
+    };
+    let Some(mut cur) = find(&app_top_menus(&bar), first) else {
+        return false;
+    };
     let err = perform(&cur, "AXPress", Some(0.25));
     if err != 0 && err != AX_ERR_CANNOT_COMPLETE {
         return false;
@@ -168,7 +220,9 @@ pub fn open_chain(app: &Ax, parents: &[&str]) -> bool {
     for &next in parents.iter().skip(1) {
         std::thread::sleep(Duration::from_millis(60));
         let Some(sub) = submenu(&cur) else { break };
-        let Some(child) = find(&items(&sub), next) else { break };
+        let Some(child) = find(&items(&sub), next) else {
+            break;
+        };
         let _ = perform(&child, "AXPress", Some(0.25));
         cur = child;
     }
@@ -186,9 +240,9 @@ pub fn close_top(app: &Ax, pid: i32, top_title: &str) {
             }
             let _ = perform(&top, "AXCancel", Some(0.25));
             std::thread::sleep(Duration::from_millis(40));
-            let still_open = sub
-                .as_ref()
-                .is_some_and(|m| crate::ax::alive(m.0) && crate::ax::screen_frame(m.0).is_some_and(|f| !f.is_empty()));
+            let still_open = sub.as_ref().is_some_and(|m| {
+                crate::ax::alive(m.0) && crate::ax::screen_frame(m.0).is_some_and(|f| !f.is_empty())
+            });
             if !still_open {
                 return;
             }
@@ -207,7 +261,9 @@ pub fn choose_in_popup(popup: &Ax, pid: i32, value: &str) -> Result<String, Stri
     if let Some(m) = submenu(popup) {
         if let Some(it) = find(&items(&m), value) {
             let err = perform(&it, "AXPress", Some(0.5));
-            if (err == 0 || err == AX_ERR_CANNOT_COMPLETE) && norm(&attr_str(popup.0, "AXValue").unwrap_or_default()) == norm(value) {
+            if (err == 0 || err == AX_ERR_CANNOT_COMPLETE)
+                && norm(&attr_str(popup.0, "AXValue").unwrap_or_default()) == norm(value)
+            {
                 return Ok("pressed the item without opening the menu".into());
             }
         }

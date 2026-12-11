@@ -239,25 +239,36 @@ fn default_toggle_pip() {
 fn default_move_app_to_ghost(app: AppInfo) -> Result<String, String> {
     let (mode, why) = policy::decide(&app);
     if mode < policy::Mode::Click {
-        return Err(format!("{} is in {} mode ({why}); moving to Ghost Display needs at least click mode", app.name, mode.as_str()));
+        return Err(format!(
+            "{} is in {} mode ({why}); moving to Ghost Display needs at least click mode",
+            app.name,
+            mode.as_str()
+        ));
     }
     let wins = apps::window_list(false);
     let Some(win) = wins
         .into_iter()
         .find(|w| w.pid == app.pid && w.layer == 0 && w.frame.w >= 40.0 && w.frame.h >= 40.0)
     else {
-        return Err(format!("{} has no standard window to move to Ghost Display", app.name));
+        return Err(format!(
+            "{} has no standard window to move to Ghost Display",
+            app.name
+        ));
     };
     let (displays, _) = ghost_display::active_summary();
     let target_did = if displays == 0 {
-        let created = ghost_display::create(&GhostDisplayCreateParams::default()).map_err(|e| e.to_string())?;
+        let created =
+            ghost_display::create(&GhostDisplayCreateParams::default()).map_err(|e| e.to_string())?;
         Some(created.display_id)
     } else {
         ghost_display::status().displays.first().map(|d| d.display_id)
     };
     let res = ghost_display::attach_window(app.pid, win.id, app.name.clone(), win.frame, target_did)
         .map_err(|e| e.to_string())?;
-    Ok(format!("moved {} window {} to Ghost Display {}", app.name, res.attached.window_id, res.display.display_id))
+    Ok(format!(
+        "moved {} window {} to Ghost Display {}",
+        app.name, res.attached.window_id, res.display.display_id
+    ))
 }
 
 fn default_pull_all_to_main() -> usize {
@@ -371,19 +382,39 @@ mod tests {
     static MOCK_RECORDING: AtomicBool = AtomicBool::new(false);
     static MOCK_WATCHERS_CANCELLED: AtomicUsize = AtomicUsize::new(0);
 
-    fn mock_pip_avail() -> bool { true }
-    fn mock_pip_open() -> bool { MOCK_PIP_OPEN.load(Ordering::SeqCst) }
+    fn mock_pip_avail() -> bool {
+        true
+    }
+    fn mock_pip_open() -> bool {
+        MOCK_PIP_OPEN.load(Ordering::SeqCst)
+    }
     fn mock_pip_toggle() {
         let prev = MOCK_PIP_OPEN.load(Ordering::SeqCst);
         MOCK_PIP_OPEN.store(!prev, Ordering::SeqCst);
     }
-    fn mock_move_app(app: AppInfo) -> Result<String, String> { Ok(format!("moved {}", app.name)) }
-    fn mock_pull() -> usize { 2 }
-    fn mock_destroy() -> usize { 1 }
+    fn mock_move_app(app: AppInfo) -> Result<String, String> {
+        Ok(format!("moved {}", app.name))
+    }
+    fn mock_pull() -> usize {
+        2
+    }
+    fn mock_destroy() -> usize {
+        1
+    }
 
-    fn mock_rec_avail() -> bool { true }
-    fn mock_is_rec() -> bool { MOCK_RECORDING.load(Ordering::SeqCst) }
-    fn mock_rec_count() -> usize { if MOCK_RECORDING.load(Ordering::SeqCst) { 3 } else { 0 } }
+    fn mock_rec_avail() -> bool {
+        true
+    }
+    fn mock_is_rec() -> bool {
+        MOCK_RECORDING.load(Ordering::SeqCst)
+    }
+    fn mock_rec_count() -> usize {
+        if MOCK_RECORDING.load(Ordering::SeqCst) {
+            3
+        } else {
+            0
+        }
+    }
     fn mock_rec_start() -> Result<(), String> {
         MOCK_RECORDING.store(true, Ordering::SeqCst);
         Ok(())
@@ -392,12 +423,19 @@ mod tests {
         MOCK_RECORDING.store(false, Ordering::SeqCst);
         Ok("demo-skill".into())
     }
-    fn mock_rec_cancel() { MOCK_RECORDING.store(false, Ordering::SeqCst); }
+    fn mock_rec_cancel() {
+        MOCK_RECORDING.store(false, Ordering::SeqCst);
+    }
 
     fn mock_active_watchers() -> Vec<ActiveWatcherItem> {
-        vec![ActiveWatcherItem { id: "w1".into(), label: "Waiting for \"Done\" in Xcode".into() }]
+        vec![ActiveWatcherItem {
+            id: "w1".into(),
+            label: "Waiting for \"Done\" in Xcode".into(),
+        }]
     }
-    fn mock_active_watcher_count() -> usize { 1 }
+    fn mock_active_watcher_count() -> usize {
+        1
+    }
     fn mock_cancel_watchers() -> usize {
         MOCK_WATCHERS_CANCELLED.fetch_add(1, Ordering::SeqCst);
         1
@@ -446,7 +484,12 @@ mod tests {
         (custom.ghost.toggle_pip)();
         assert!((custom.ghost.is_pip_open)());
         assert_eq!(
-            (custom.ghost.move_app_to_ghost)(AppInfo { name: "TextEdit".into(), pid: 1, bundle_id: None }).unwrap(),
+            (custom.ghost.move_app_to_ghost)(AppInfo {
+                name: "TextEdit".into(),
+                pid: 1,
+                bundle_id: None
+            })
+            .unwrap(),
             "moved TextEdit"
         );
         assert_eq!((custom.ghost.pull_all_to_main)(), 2);

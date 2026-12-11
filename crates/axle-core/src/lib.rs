@@ -23,7 +23,9 @@ pub mod workflow;
 
 pub use node::{flatten, Flat, Node, Rect};
 pub use resolve::{resolve, Fingerprint, ResolveError, Resolved};
-pub use verify::{ActionKind, DiffSummary, NextCall, StepEvidence, StepVerification, TargetKind, VerificationStatus};
+pub use verify::{
+    ActionKind, DiffSummary, NextCall, StepEvidence, StepVerification, TargetKind, VerificationStatus,
+};
 pub use watch::{ActiveWatcherSummary, WatchKind};
 
 #[cfg(test)]

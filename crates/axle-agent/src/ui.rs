@@ -15,7 +15,8 @@ extern "C" {
 
 pub fn on_main(f: Box<dyn FnOnce() + Send>) {
     extern "C" fn run(ctx: *mut c_void) {
-        let f: Box<Box<dyn FnOnce() + Send>> = unsafe { Box::from_raw(ctx as *mut Box<dyn FnOnce() + Send>) };
+        let f: Box<Box<dyn FnOnce() + Send>> =
+            unsafe { Box::from_raw(ctx as *mut Box<dyn FnOnce() + Send>) };
         f();
     }
     let ctx = Box::into_raw(Box::new(f)) as *mut c_void;
@@ -41,7 +42,8 @@ pub struct R {
     pub s: S,
 }
 unsafe impl objc2::Encode for P {
-    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+    const ENCODING: objc2::Encoding =
+        objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
 }
 unsafe impl objc2::Encode for S {
     const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
@@ -54,4 +56,3 @@ pub fn ns(s: &str) -> *mut AnyObject {
     let c = std::ffi::CString::new(s).unwrap_or_default();
     unsafe { msg_send![class(c"NSString"), stringWithUTF8String: c.as_ptr()] }
 }
-

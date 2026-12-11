@@ -41,7 +41,9 @@ impl ExecutionPolicy {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "strict_background" | "strict-background" | "strict" => Some(ExecutionPolicy::StrictBackground),
+            "strict_background" | "strict-background" | "strict" => {
+                Some(ExecutionPolicy::StrictBackground)
+            }
             "background" | "bg" => Some(ExecutionPolicy::Background),
             "foreground_explicit" | "foreground-explicit" | "foreground" | "front" | "fg" => {
                 Some(ExecutionPolicy::ForegroundExplicit)
@@ -131,12 +133,16 @@ impl ExecutionPolicyLock {
 
     /// Derive a child lock for a nested call (e.g. `app.act()` inside QuickJS `run`).
     /// Rejects any attempt to escalate above `self.policy`.
-    pub fn derive_child(self, requested: Option<ExecutionPolicy>) -> Result<Self, PolicyEscalationError> {
+    pub fn derive_child(
+        self,
+        requested: Option<ExecutionPolicy>,
+    ) -> Result<Self, PolicyEscalationError> {
         match requested {
             None => Ok(self),
-            Some(req) if self.policy.would_escalate(req) => {
-                Err(PolicyEscalationError { locked: self.policy, requested: req })
-            }
+            Some(req) if self.policy.would_escalate(req) => Err(PolicyEscalationError {
+                locked: self.policy,
+                requested: req,
+            }),
             Some(req) => Ok(Self { policy: req }),
         }
     }
@@ -182,24 +188,42 @@ impl ExecutionState {
     }
 
     pub const fn is_foreground(self) -> bool {
-        matches!(self, ExecutionState::ForegroundAcquiring | ExecutionState::ForegroundExecuting)
+        matches!(
+            self,
+            ExecutionState::ForegroundAcquiring | ExecutionState::ForegroundExecuting
+        )
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StateTransitionError {
-    PolicyForbidsForeground { policy: ExecutionPolicy, target: ExecutionState },
-    TerminalState { from: ExecutionState, to: ExecutionState },
+    PolicyForbidsForeground {
+        policy: ExecutionPolicy,
+        target: ExecutionState,
+    },
+    TerminalState {
+        from: ExecutionState,
+        to: ExecutionState,
+    },
 }
 
 impl fmt::Display for StateTransitionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StateTransitionError::PolicyForbidsForeground { policy, target } => {
-                write!(f, "execution policy `{policy}` forbids entering state `{}`", target.as_str())
+                write!(
+                    f,
+                    "execution policy `{policy}` forbids entering state `{}`",
+                    target.as_str()
+                )
             }
             StateTransitionError::TerminalState { from, to } => {
-                write!(f, "cannot transition from terminal state `{}` to `{}`", from.as_str(), to.as_str())
+                write!(
+                    f,
+                    "cannot transition from terminal state `{}` to `{}`",
+                    from.as_str(),
+                    to.as_str()
+                )
             }
         }
     }
@@ -216,7 +240,10 @@ pub struct ExecutionStateMachine {
 
 impl ExecutionStateMachine {
     pub const fn new(lock: ExecutionPolicyLock) -> Self {
-        Self { lock, state: ExecutionState::Idle }
+        Self {
+            lock,
+            state: ExecutionState::Idle,
+        }
     }
 
     pub const fn policy(&self) -> ExecutionPolicy {
@@ -229,7 +256,10 @@ impl ExecutionStateMachine {
 
     pub fn transition(&mut self, next: ExecutionState) -> Result<(), StateTransitionError> {
         if self.state.is_terminal() {
-            return Err(StateTransitionError::TerminalState { from: self.state, to: next });
+            return Err(StateTransitionError::TerminalState {
+                from: self.state,
+                to: next,
+            });
         }
         if next.is_foreground() && !self.lock.policy().allows_foreground() {
             return Err(StateTransitionError::PolicyForbidsForeground {
@@ -411,9 +441,14 @@ mod tests {
     fn policy_lock_forbids_escalation_and_allows_narrowing() {
         let strict = ExecutionPolicyLock::new(ExecutionPolicy::StrictBackground);
         assert_eq!(strict.derive_child(None), Ok(strict));
-        assert_eq!(strict.derive_child(Some(ExecutionPolicy::StrictBackground)), Ok(strict));
+        assert_eq!(
+            strict.derive_child(Some(ExecutionPolicy::StrictBackground)),
+            Ok(strict)
+        );
         assert!(strict.derive_child(Some(ExecutionPolicy::Background)).is_err());
-        assert!(strict.derive_child(Some(ExecutionPolicy::ForegroundExplicit)).is_err());
+        assert!(strict
+            .derive_child(Some(ExecutionPolicy::ForegroundExplicit))
+            .is_err());
 
         let fg = ExecutionPolicyLock::new(ExecutionPolicy::ForegroundExplicit);
         assert_eq!(
@@ -459,7 +494,8 @@ mod tests {
 
     #[test]
     fn state_machine_blocks_foreground_states_under_strict_background() {
-        let mut sm = ExecutionStateMachine::new(ExecutionPolicyLock::new(ExecutionPolicy::StrictBackground));
+        let mut sm =
+            ExecutionStateMachine::new(ExecutionPolicyLock::new(ExecutionPolicy::StrictBackground));
         assert!(sm.transition(ExecutionState::Preflight).is_ok());
         assert!(sm.transition(ExecutionState::BackgroundExecuting).is_ok());
         assert!(matches!(
@@ -482,7 +518,9 @@ mod tests {
     fn background_backend_isolates_experimental_skylight() {
         assert!(BackgroundBackend::Accessibility.is_allowed(ExecutionPolicy::StrictBackground, false));
         assert!(BackgroundBackend::PublicPidEvents.is_allowed(ExecutionPolicy::StrictBackground, false));
-        assert!(!BackgroundBackend::ExperimentalSkyLight.is_allowed(ExecutionPolicy::StrictBackground, true));
+        assert!(
+            !BackgroundBackend::ExperimentalSkyLight.is_allowed(ExecutionPolicy::StrictBackground, true)
+        );
         assert!(!BackgroundBackend::ExperimentalSkyLight.is_allowed(ExecutionPolicy::Background, false));
         assert!(BackgroundBackend::ExperimentalSkyLight.is_allowed(ExecutionPolicy::Background, true));
     }

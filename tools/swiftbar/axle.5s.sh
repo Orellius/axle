@@ -124,9 +124,30 @@ render_menu() {
     mode_short="BG"
   fi
 
+  # Read live topbar status snapshot written by Axle.app (if available)
+  local live_topbar=""
+  local status_file="${AXLE_STATUS_PATH:-$AXLE_SUPPORT_DIR/status.json}"
+  if [ "$running" -eq 1 ] && [ -f "$status_file" ] && command -v python3 >/dev/null 2>&1; then
+    live_topbar="$(python3 - "$status_file" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    t = str(d.get("topbar", "")).strip()
+    if t:
+        print(t)
+except Exception:
+    pass
+PY
+)"
+  fi
+
   # Top bar item (native SF Symbol adapts to Light & Dark menu bars)
   if [ "$running" -eq 1 ]; then
-    echo "Axle $mode_short | sfimage=cursorarrow.rays"
+    if [ -n "$live_topbar" ]; then
+      echo "Axle $live_topbar | sfimage=cursorarrow.rays"
+    else
+      echo "Axle $mode_short | sfimage=cursorarrow.rays"
+    fi
   else
     echo "Axle Off | sfimage=cursorarrow"
   fi

@@ -29,7 +29,10 @@ fn line_anchor(flat: &[Flat<'_>], mut j: usize, stop: usize) -> Option<usize> {
 }
 
 fn level(n: &Node) -> u32 {
-    n.value.as_deref().and_then(|v| v.trim().parse().ok()).unwrap_or(6)
+    n.value
+        .as_deref()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(6)
 }
 
 fn own_text(n: &Node) -> Option<&str> {
@@ -48,15 +51,21 @@ fn own_text(n: &Node) -> Option<&str> {
 /// heading ("edit", "edit source", "Edit section: …").
 fn edit_link(n: &Node) -> bool {
     n.role == "AXLink"
-        && [&n.title, &n.description, &n.value].into_iter().flatten().any(|l| {
-            let l = l.trim().trim_matches(['[', ']']).trim().to_lowercase();
-            l == "edit" || l == "edit source" || l.starts_with("edit section")
-        })
+        && [&n.title, &n.description, &n.value]
+            .into_iter()
+            .flatten()
+            .any(|l| {
+                let l = l.trim().trim_matches(['[', ']']).trim().to_lowercase();
+                l == "edit" || l == "edit source" || l.starts_with("edit section")
+            })
 }
 
 /// A bracket run beside an edit link (`[edit]`).
 fn edit_bracket(flat: &[Flat<'_>], j: usize, t: &str) -> bool {
-    matches!(t.trim(), "[" | "]" | "|") && flat[j].parent.is_some_and(|p| flat[p].node.children.iter().any(edit_link))
+    matches!(t.trim(), "[" | "]" | "|")
+        && flat[j]
+            .parent
+            .is_some_and(|p| flat[p].node.children.iter().any(edit_link))
 }
 
 fn has_image(n: &Node) -> bool {
@@ -85,7 +94,12 @@ fn is_caption(flat: &[Flat<'_>], c: usize) -> bool {
 }
 
 /// The caption that holds `j`, at or below `block_depth`.
-fn caption_of(flat: &[Flat<'_>], mut j: usize, block_depth: usize, memo: &mut HashMap<usize, bool>) -> Option<usize> {
+fn caption_of(
+    flat: &[Flat<'_>],
+    mut j: usize,
+    block_depth: usize,
+    memo: &mut HashMap<usize, bool>,
+) -> Option<usize> {
     loop {
         if *memo.entry(j).or_insert_with(|| is_caption(flat, j)) {
             return Some(j);
@@ -156,7 +170,11 @@ fn join(flat: &[Flat<'_>], range: impl Iterator<Item = usize>, block_depth: usiz
         cap_prev = cap;
         out.push_str(t);
     }
-    out.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
+    out.lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The text `read` returns for element `i` when its own value is not the point:
@@ -173,19 +191,36 @@ pub fn read_text(flat: &[Flat<'_>], i: usize) -> Option<String> {
         // heading sits in a small wrapper with no text of its own (Wikipedia: div.mw-heading
         // holds the h2 and its edit link).
         let d0 = match flat[i].parent {
-            Some(p) if flat[p].node.children.len() <= 3 && [&flat[p].node.title, &flat[p].node.value, &flat[p].node.description].iter().all(|t| t.is_none()) => flat[p].depth,
+            Some(p)
+                if flat[p].node.children.len() <= 3
+                    && [
+                        &flat[p].node.title,
+                        &flat[p].node.value,
+                        &flat[p].node.description,
+                    ]
+                    .iter()
+                    .all(|t| t.is_none()) =>
+            {
+                flat[p].depth
+            }
             _ => flat[i].depth,
         };
         let end = (i + 1..flat.len())
-            .find(|&j| flat[j].depth < d0 || (flat[j].node.role == "AXHeading" && level(flat[j].node) <= lv))
+            .find(|&j| {
+                flat[j].depth < d0 || (flat[j].node.role == "AXHeading" && level(flat[j].node) <= lv)
+            })
             .unwrap_or(flat.len());
         let text = join(flat, i..end, d0);
         return Some(text);
     }
-    let has_own = [&n.value, &n.title, &n.description].iter().any(|t| t.as_deref().is_some_and(|s| !s.trim().is_empty()));
+    let has_own = [&n.value, &n.title, &n.description]
+        .iter()
+        .any(|t| t.as_deref().is_some_and(|s| !s.trim().is_empty()));
     if has_own {
         return None;
     }
-    let end = (i + 1..flat.len()).find(|&j| flat[j].depth <= flat[i].depth).unwrap_or(flat.len());
+    let end = (i + 1..flat.len())
+        .find(|&j| flat[j].depth <= flat[i].depth)
+        .unwrap_or(flat.len());
     Some(join(flat, i + 1..end, flat[i].depth + 1))
 }

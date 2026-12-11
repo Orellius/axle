@@ -34,7 +34,10 @@ use objc2::{msg_send, sel};
 
 use crate::ax::class;
 use crate::ui::{ns, on_main, S};
-use crate::{apps, bg_input, ghost_display, logf, menubar_hooks, overlay, policy, prefs, shutdown, stop, stream_watch};
+use crate::{
+    apps, bg_input, ghost_display, logf, menubar_hooks, overlay, policy, prefs, shutdown, stop,
+    stream_watch,
+};
 
 const TAG_STATUS: isize = 10;
 const TAG_PAUSE: isize = 11;
@@ -53,7 +56,8 @@ const APP_ACTION_TAG_BASE: isize = 10_000;
 const RECORDING_TAG_BASE: isize = 20_000;
 
 /// `NSSquareStatusItemLength` (-2.0): constant-width menu bar slot with zero icon jitter.
-const NS_SQUARE_STATUS_ITEM_LENGTH: f64 = -2.0;
+const NS_VARIABLE_STATUS_ITEM_LENGTH: f64 = -1.0;
+const NS_IMAGE_LEFT: isize = 2;
 const ICON_PT: f64 = 18.0;
 const ICON_PX: usize = 36; // @2x Retina
 
@@ -103,7 +107,15 @@ extern "C" {
     fn CGContextMoveToPoint(ctx: *mut c_void, x: f64, y: f64);
     fn CGContextAddLineToPoint(ctx: *mut c_void, x: f64, y: f64);
     fn CGContextClosePath(ctx: *mut c_void);
-    fn CGContextAddArc(ctx: *mut c_void, x: f64, y: f64, radius: f64, start: f64, end: f64, clockwise: i32);
+    fn CGContextAddArc(
+        ctx: *mut c_void,
+        x: f64,
+        y: f64,
+        radius: f64,
+        start: f64,
+        end: f64,
+        clockwise: i32,
+    );
     fn CGContextFillPath(ctx: *mut c_void);
 }
 
@@ -219,9 +231,16 @@ impl MenuStatus {
     pub fn button_tooltip(&self) -> String {
         if let Some(app) = &self.acting_app {
             if self.paused {
-                format!("Axle — PAUSED on {} (click to Resume)", axle_core::serialize::clip(app, 28))
+                format!(
+                    "Axle — PAUSED on {} (click to Resume)",
+                    axle_core::serialize::clip(app, 28)
+                )
             } else {
-                format!("Axle — Acting on {} ({})", axle_core::serialize::clip(app, 28), self.use_mode.label())
+                format!(
+                    "Axle — Acting on {} ({})",
+                    axle_core::serialize::clip(app, 28),
+                    self.use_mode.label()
+                )
             }
         } else if self.script_armed {
             format!("Axle — Script Active ({})", self.use_mode.label())
@@ -229,6 +248,58 @@ impl MenuStatus {
             format!("Axle — Recording Workflow ({steps} steps)")
         } else {
             format!("Axle — {}", self.use_mode.label())
+        }
+    }
+
+    /// Compact live status text displayed next to the Axle icon in the top Menu Bar / SwiftBar.
+    pub fn topbar_title(&self) -> String {
+        let mode = if self.use_mode == UseMode::Front {
+            "FG"
+        } else {
+            "BG"
+        };
+        if let Some(app) = &self.acting_app {
+            let app_short = axle_core::serialize::clip(app, 16);
+            if self.paused {
+                format!(" Paused · {app_short}")
+            } else if self.live_narration {
+                if let Some(step) = &self.step_narration {
+                    let step_short = axle_core::serialize::clip(step, 26);
+                    format!(" {app_short} · {step_short}")
+                } else {
+                    format!(" {app_short}")
+                }
+            } else {
+                format!(" {app_short}")
+            }
+        } else if self.script_armed {
+            " Script".to_string()
+        } else if let Some(steps) = self.recording_steps {
+            format!(" Rec ({steps})")
+        } else if self.watchers_active > 0 {
+            format!(" Watch ({})", self.watchers_active)
+        } else {
+            format!(" {mode}")
+        }
+    }
+}
+
+fn write_status_snapshot(st: &MenuStatus) {
+    let dir = axle_proto::paths::support_dir();
+    let path = dir.join("status.json");
+    let tmp = dir.join(format!("status.tmp.{}", std::process::id()));
+    let payload = serde_json::json!({
+        "active": st.is_active(),
+        "paused": st.paused,
+        "app": st.acting_app,
+        "step": st.step_narration,
+        "mode": st.use_mode.as_str(),
+        "topbar": st.topbar_title().trim(),
+        "status_line": st.status_line(),
+    });
+    if let Ok(s) = serde_json::to_string(&payload) {
+        if std::fs::write(&tmp, format!("{s}\n")).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
         }
     }
 }
@@ -273,7 +344,12 @@ pub(crate) struct AppTrustRow {
 
 impl AppTrustRow {
     pub fn title(&self) -> String {
-        format_app_trust_title(&self.app.name, self.mode, self.hard_denied, self.temp_grant.map(|(_, d)| d))
+        format_app_trust_title(
+            &self.app.name,
+            self.mode,
+            self.hard_denied,
+            self.temp_grant.map(|(_, d)| d),
+        )
     }
 
     pub fn can_move_to_ghost(&self) -> bool {
@@ -297,7 +373,11 @@ pub(crate) fn build_app_trust_rows_with(
             continue;
         }
         let hard_denied = policy::is_hard_denied(&entry.app);
-        let mode = if hard_denied { Mode::Deny } else { mode_fn(&entry.app) };
+        let mode = if hard_denied {
+            Mode::Deny
+        } else {
+            mode_fn(&entry.app)
+        };
         let temp_grant = if hard_denied { None } else { temp_fn(&entry.app) };
         rows.push(AppTrustRow {
             app: entry.app.clone(),
@@ -448,7 +528,11 @@ unsafe fn build_template_nsimage(acting: bool) -> *mut AnyObject {
         space,
         BITMAP_INFO_RGBA,
     );
-    let cg_img = if ctx.is_null() { std::ptr::null() } else { CGBitmapContextCreateImage(ctx) };
+    let cg_img = if ctx.is_null() {
+        std::ptr::null()
+    } else {
+        CGBitmapContextCreateImage(ctx)
+    };
     if !ctx.is_null() {
         CGContextRelease(ctx);
     }
@@ -459,7 +543,8 @@ unsafe fn build_template_nsimage(acting: bool) -> *mut AnyObject {
         return std::ptr::null_mut();
     }
     let img: *mut AnyObject = msg_send![class(c"NSImage"), alloc];
-    let img: *mut AnyObject = msg_send![img, initWithCGImage: cg_img, size: S { w: ICON_PT, h: ICON_PT }];
+    let img: *mut AnyObject =
+        msg_send![img, initWithCGImage: cg_img, size: S { w: ICON_PT, h: ICON_PT }];
     CGImageRelease(cg_img);
     if !img.is_null() {
         let _: () = msg_send![img, setTemplate: true];
@@ -480,6 +565,7 @@ unsafe fn refresh_button_on_main() {
         return;
     }
     let st = current_status();
+    write_status_snapshot(&st);
     let btn: *mut AnyObject = msg_send![item, button];
     if !btn.is_null() {
         let icon = if st.has_icon_badge() {
@@ -489,7 +575,10 @@ unsafe fn refresh_button_on_main() {
         };
         if !icon.is_null() {
             let _: () = msg_send![btn, setImage: icon];
+            let _: () = msg_send![btn, setImagePosition: NS_IMAGE_LEFT];
         }
+        let topbar = st.topbar_title();
+        let _: () = msg_send![btn, setTitle: ns(&topbar)];
         let tip = st.button_tooltip();
         let _: () = msg_send![btn, setToolTip: ns(&tip)];
     }
@@ -545,7 +634,13 @@ unsafe fn populate_apps_submenu_on_main(sub: *mut AnyObject, ctrl: *mut AnyObjec
                 tag
             };
 
-            let tag_obs = push_action(&mut actions, AppMenuAction::SetMode { app: row.app.clone(), mode: Mode::Observe });
+            let tag_obs = push_action(
+                &mut actions,
+                AppMenuAction::SetMode {
+                    app: row.app.clone(),
+                    mode: Mode::Observe,
+                },
+            );
             let it_obs = add_item(
                 app_sub,
                 "Observe",
@@ -557,7 +652,13 @@ unsafe fn populate_apps_submenu_on_main(sub: *mut AnyObject, ctrl: *mut AnyObjec
             );
             let _: () = msg_send![it_obs, setState: if row.mode == Mode::Observe && !is_temp_full { 1isize } else { 0isize }];
 
-            let tag_click = push_action(&mut actions, AppMenuAction::SetMode { app: row.app.clone(), mode: Mode::Click });
+            let tag_click = push_action(
+                &mut actions,
+                AppMenuAction::SetMode {
+                    app: row.app.clone(),
+                    mode: Mode::Click,
+                },
+            );
             let it_click = add_item(
                 app_sub,
                 "Click",
@@ -569,7 +670,13 @@ unsafe fn populate_apps_submenu_on_main(sub: *mut AnyObject, ctrl: *mut AnyObjec
             );
             let _: () = msg_send![it_click, setState: if row.mode == Mode::Click && !is_temp_full { 1isize } else { 0isize }];
 
-            let tag_full = push_action(&mut actions, AppMenuAction::SetMode { app: row.app.clone(), mode: Mode::Full });
+            let tag_full = push_action(
+                &mut actions,
+                AppMenuAction::SetMode {
+                    app: row.app.clone(),
+                    mode: Mode::Full,
+                },
+            );
             let it_full = add_item(
                 app_sub,
                 "Full",
@@ -581,7 +688,8 @@ unsafe fn populate_apps_submenu_on_main(sub: *mut AnyObject, ctrl: *mut AnyObjec
             );
             let _: () = msg_send![it_full, setState: if row.mode == Mode::Full && !is_temp_full { 1isize } else { 0isize }];
 
-            let tag_temp = push_action(&mut actions, AppMenuAction::TempFull30m { app: row.app.clone() });
+            let tag_temp =
+                push_action(&mut actions, AppMenuAction::TempFull30m { app: row.app.clone() });
             let it_temp = add_item(
                 app_sub,
                 "Temp 30m Full",
@@ -594,7 +702,8 @@ unsafe fn populate_apps_submenu_on_main(sub: *mut AnyObject, ctrl: *mut AnyObjec
             let _: () = msg_send![it_temp, setState: if is_temp_full { 1isize } else { 0isize }];
 
             add_separator(app_sub);
-            let tag_ghost = push_action(&mut actions, AppMenuAction::MoveToGhost { app: row.app.clone() });
+            let tag_ghost =
+                push_action(&mut actions, AppMenuAction::MoveToGhost { app: row.app.clone() });
             let it_ghost = add_item(
                 app_sub,
                 "Move to Ghost Display",
@@ -674,7 +783,10 @@ unsafe fn populate_workflows_submenu_on_main(sub: *mut AnyObject, ctrl: *mut Any
     let rec_avail = menubar_hooks::recorder_available();
     if menubar_hooks::is_recording() {
         let count = menubar_hooks::recorded_count();
-        let label = format!("Stop & Save Skill ({count} step{})", if count == 1 { "" } else { "s" });
+        let label = format!(
+            "Stop & Save Skill ({count} step{})",
+            if count == 1 { "" } else { "s" }
+        );
         add_item(
             sub,
             &label,
@@ -864,7 +976,11 @@ unsafe fn sync_menu_on_main(menu: *mut AnyObject) {
 
 // ---------- Objective-C delegate & action handlers ----------
 
-unsafe extern "C-unwind" fn on_menu_needs_update(_this: *mut AnyObject, _sel: Sel, menu: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_menu_needs_update(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    menu: *mut AnyObject,
+) {
     unsafe { sync_menu_on_main(menu) };
 }
 
@@ -884,7 +1000,11 @@ unsafe extern "C-unwind" fn on_stop_action(_this: *mut AnyObject, _sel: Sel, _se
     unsafe { refresh_button_on_main() };
 }
 
-unsafe extern "C-unwind" fn on_select_background(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_select_background(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     if let Err(e) = prefs::set_use_mode(UseMode::Background) {
         logf!("menubar: failed to save Background Use mode: {e}");
     }
@@ -898,7 +1018,11 @@ unsafe extern "C-unwind" fn on_select_front(_this: *mut AnyObject, _sel: Sel, _s
     unsafe { refresh_button_on_main() };
 }
 
-unsafe extern "C-unwind" fn on_toggle_smart_bg_pointer(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_toggle_smart_bg_pointer(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     let next = !prefs::get().smart_bg_pointer;
     if let Err(e) = prefs::set_smart_bg_pointer(next) {
         logf!("menubar: failed to save smart_bg_pointer={next}: {e}");
@@ -906,7 +1030,11 @@ unsafe extern "C-unwind" fn on_toggle_smart_bg_pointer(_this: *mut AnyObject, _s
     unsafe { refresh_button_on_main() };
 }
 
-unsafe extern "C-unwind" fn on_toggle_overlay_narration(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_toggle_overlay_narration(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     let p = prefs::get();
     let next = !(p.cursor_overlay && p.live_narration);
     if let Err(e) = prefs::set_cursor_and_narration(next) {
@@ -918,7 +1046,11 @@ unsafe extern "C-unwind" fn on_toggle_overlay_narration(_this: *mut AnyObject, _
     unsafe { refresh_button_on_main() };
 }
 
-unsafe extern "C-unwind" fn on_toggle_screen_glow(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_toggle_screen_glow(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     let next = !prefs::get().screen_glow;
     if let Err(e) = prefs::set_screen_glow(next) {
         logf!("menubar: failed to save screen_glow={next}: {e}");
@@ -929,7 +1061,11 @@ unsafe extern "C-unwind" fn on_toggle_screen_glow(_this: *mut AnyObject, _sel: S
     unsafe { refresh_button_on_main() };
 }
 
-unsafe extern "C-unwind" fn on_app_trust_action(_this: *mut AnyObject, _sel: Sel, sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_app_trust_action(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    sender: *mut AnyObject,
+) {
     let tag: isize = unsafe { msg_send![sender, tag] };
     if tag < APP_ACTION_TAG_BASE {
         return;
@@ -968,12 +1104,20 @@ unsafe extern "C-unwind" fn on_app_trust_action(_this: *mut AnyObject, _sel: Sel
     unsafe { refresh_button_on_main() };
 }
 
-unsafe extern "C-unwind" fn on_peek_ghost_pip(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_peek_ghost_pip(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     menubar_hooks::toggle_pip();
     unsafe { refresh_button_on_main() };
 }
 
-unsafe extern "C-unwind" fn on_pull_ghost_windows(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_pull_ghost_windows(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     std::thread::spawn(|| {
         let _ = menubar_hooks::pull_all_to_main();
         if !STATUS_ITEM.load(Ordering::SeqCst).is_null() {
@@ -991,14 +1135,22 @@ unsafe extern "C-unwind" fn on_destroy_ghost(_this: *mut AnyObject, _sel: Sel, _
     });
 }
 
-unsafe extern "C-unwind" fn on_start_recording(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_start_recording(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     if let Err(e) = menubar_hooks::start_recording() {
         logf!("menubar: start recording failed: {e}");
     }
     unsafe { refresh_button_on_main() };
 }
 
-unsafe extern "C-unwind" fn on_stop_save_recording(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_stop_save_recording(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     std::thread::spawn(|| {
         match menubar_hooks::stop_and_save_recording() {
             Ok(name) => logf!("menubar: saved workflow recording {name}"),
@@ -1010,7 +1162,11 @@ unsafe extern "C-unwind" fn on_stop_save_recording(_this: *mut AnyObject, _sel: 
     });
 }
 
-unsafe extern "C-unwind" fn on_cancel_recording(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_cancel_recording(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     menubar_hooks::cancel_recording();
     unsafe { refresh_button_on_main() };
 }
@@ -1030,13 +1186,21 @@ unsafe extern "C-unwind" fn on_open_recording(_this: *mut AnyObject, _sel: Sel, 
     }
 }
 
-unsafe extern "C-unwind" fn on_open_recordings_dir(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_open_recordings_dir(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     let dir = menubar_hooks::recordings_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = Command::new("/usr/bin/open").arg(dir).spawn();
 }
 
-unsafe extern "C-unwind" fn on_cancel_all_watchers(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_cancel_all_watchers(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     std::thread::spawn(|| {
         let n = menubar_hooks::cancel_all_watchers();
         logf!("menubar: cancelled {n} watcher(s)");
@@ -1071,36 +1235,43 @@ unsafe extern "C-unwind" fn on_quit_axle(_this: *mut AnyObject, _sel: Sel, _send
 fn controller() -> *mut AnyObject {
     static CTRL: OnceLock<usize> = OnceLock::new();
     *CTRL.get_or_init(|| {
-        let cls: &'static AnyClass = match ClassBuilder::new(c"AxleMenuBarController", class(c"NSObject")) {
-            Some(mut b) => {
-                type ActionFn = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
-                unsafe {
-                    b.add_method(sel!(menuNeedsUpdate:), on_menu_needs_update as ActionFn);
-                    b.add_method(sel!(togglePause:), on_toggle_pause as ActionFn);
-                    b.add_method(sel!(stopAction:), on_stop_action as ActionFn);
-                    b.add_method(sel!(selectBackground:), on_select_background as ActionFn);
-                    b.add_method(sel!(selectFront:), on_select_front as ActionFn);
-                    b.add_method(sel!(toggleSmartBgPointer:), on_toggle_smart_bg_pointer as ActionFn);
-                    b.add_method(sel!(toggleOverlayNarration:), on_toggle_overlay_narration as ActionFn);
-                    b.add_method(sel!(toggleScreenGlow:), on_toggle_screen_glow as ActionFn);
-                    b.add_method(sel!(onAppTrustAction:), on_app_trust_action as ActionFn);
-                    b.add_method(sel!(peekGhostPip:), on_peek_ghost_pip as ActionFn);
-                    b.add_method(sel!(pullGhostWindows:), on_pull_ghost_windows as ActionFn);
-                    b.add_method(sel!(destroyGhostDisplay:), on_destroy_ghost as ActionFn);
-                    b.add_method(sel!(startRecording:), on_start_recording as ActionFn);
-                    b.add_method(sel!(stopSaveRecording:), on_stop_save_recording as ActionFn);
-                    b.add_method(sel!(cancelRecording:), on_cancel_recording as ActionFn);
-                    b.add_method(sel!(openRecording:), on_open_recording as ActionFn);
-                    b.add_method(sel!(openRecordingsDir:), on_open_recordings_dir as ActionFn);
-                    b.add_method(sel!(cancelAllWatchers:), on_cancel_all_watchers as ActionFn);
-                    b.add_method(sel!(openPolicy:), on_open_policy as ActionFn);
-                    b.add_method(sel!(openLogs:), on_open_logs as ActionFn);
-                    b.add_method(sel!(quitAxle:), on_quit_axle as ActionFn);
+        let cls: &'static AnyClass =
+            match ClassBuilder::new(c"AxleMenuBarController", class(c"NSObject")) {
+                Some(mut b) => {
+                    type ActionFn = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
+                    unsafe {
+                        b.add_method(sel!(menuNeedsUpdate:), on_menu_needs_update as ActionFn);
+                        b.add_method(sel!(togglePause:), on_toggle_pause as ActionFn);
+                        b.add_method(sel!(stopAction:), on_stop_action as ActionFn);
+                        b.add_method(sel!(selectBackground:), on_select_background as ActionFn);
+                        b.add_method(sel!(selectFront:), on_select_front as ActionFn);
+                        b.add_method(
+                            sel!(toggleSmartBgPointer:),
+                            on_toggle_smart_bg_pointer as ActionFn,
+                        );
+                        b.add_method(
+                            sel!(toggleOverlayNarration:),
+                            on_toggle_overlay_narration as ActionFn,
+                        );
+                        b.add_method(sel!(toggleScreenGlow:), on_toggle_screen_glow as ActionFn);
+                        b.add_method(sel!(onAppTrustAction:), on_app_trust_action as ActionFn);
+                        b.add_method(sel!(peekGhostPip:), on_peek_ghost_pip as ActionFn);
+                        b.add_method(sel!(pullGhostWindows:), on_pull_ghost_windows as ActionFn);
+                        b.add_method(sel!(destroyGhostDisplay:), on_destroy_ghost as ActionFn);
+                        b.add_method(sel!(startRecording:), on_start_recording as ActionFn);
+                        b.add_method(sel!(stopSaveRecording:), on_stop_save_recording as ActionFn);
+                        b.add_method(sel!(cancelRecording:), on_cancel_recording as ActionFn);
+                        b.add_method(sel!(openRecording:), on_open_recording as ActionFn);
+                        b.add_method(sel!(openRecordingsDir:), on_open_recordings_dir as ActionFn);
+                        b.add_method(sel!(cancelAllWatchers:), on_cancel_all_watchers as ActionFn);
+                        b.add_method(sel!(openPolicy:), on_open_policy as ActionFn);
+                        b.add_method(sel!(openLogs:), on_open_logs as ActionFn);
+                        b.add_method(sel!(quitAxle:), on_quit_axle as ActionFn);
+                    }
+                    b.register()
                 }
-                b.register()
-            }
-            None => class(c"AxleMenuBarController"),
-        };
+                None => class(c"AxleMenuBarController"),
+            };
         let obj: *mut AnyObject = unsafe { msg_send![cls, new] };
         obj as usize
     }) as *mut AnyObject
@@ -1131,7 +1302,8 @@ unsafe fn add_item(
     target: *mut AnyObject,
 ) -> *mut AnyObject {
     let item: *mut AnyObject = msg_send![class(c"NSMenuItem"), alloc];
-    let item: *mut AnyObject = msg_send![item, initWithTitle: ns(title), action: action, keyEquivalent: ns(key_equiv)];
+    let item: *mut AnyObject =
+        msg_send![item, initWithTitle: ns(title), action: action, keyEquivalent: ns(key_equiv)];
     if action.is_some() {
         let _: () = msg_send![item, setTarget: target];
     } else {
@@ -1169,7 +1341,7 @@ pub fn install_on_main() {
         if bar.is_null() {
             return;
         }
-        let item: *mut AnyObject = msg_send![bar, statusItemWithLength: NS_SQUARE_STATUS_ITEM_LENGTH];
+        let item: *mut AnyObject = msg_send![bar, statusItemWithLength: NS_VARIABLE_STATUS_ITEM_LENGTH];
         if item.is_null() {
             return;
         }
@@ -1435,7 +1607,10 @@ mod tests {
             step_narration: Some("Clicking \"Save\" (2/4)".into()),
             ..base_status()
         };
-        assert_eq!(narrated.status_line(), "Axle · Clicking \"Save\" (2/4) · TextEdit");
+        assert_eq!(
+            narrated.status_line(),
+            "Axle · Clicking \"Save\" (2/4) · TextEdit"
+        );
 
         // When live_narration is disabled, Menu Bar header suppresses step narration too.
         let narration_off = MenuStatus {
@@ -1447,7 +1622,10 @@ mod tests {
         assert_eq!(narration_off.status_line(), "Axle · Acting on TextEdit…");
 
         // Even if a stale paused bit were set while idle, idle status never sticks on PAUSED.
-        let idle_stale_pause = MenuStatus { paused: true, ..base_status() };
+        let idle_stale_pause = MenuStatus {
+            paused: true,
+            ..base_status()
+        };
         assert_eq!(idle_stale_pause.status_line(), "Axle · Idle");
         assert_eq!(idle_stale_pause.button_tooltip(), "Axle — Background Use");
 
@@ -1485,15 +1663,24 @@ mod tests {
         assert_eq!(script.watchers_submenu_title(), "Watchers (3 active)");
         assert_eq!(script.status_line(), "Axle · Script Active… · Ghost Display (1)");
 
-        let rec = MenuStatus { recording_steps: Some(4), ..base_status() };
+        let rec = MenuStatus {
+            recording_steps: Some(4),
+            ..base_status()
+        };
         assert!(rec.has_icon_badge());
         assert_eq!(rec.status_line(), "Axle · Recording Workflow (4 steps)…");
     }
 
     #[test]
     fn app_trust_rows_format_hard_deny_temp_grants_and_ghost_eligibility() {
-        assert_eq!(format_app_trust_title("System Settings", Mode::Deny, true, None), "System Settings — Always Denied");
-        assert_eq!(format_app_trust_title("TextEdit", Mode::Full, false, None), "TextEdit — Full");
+        assert_eq!(
+            format_app_trust_title("System Settings", Mode::Deny, true, None),
+            "System Settings — Always Denied"
+        );
+        assert_eq!(
+            format_app_trust_title("TextEdit", Mode::Full, false, None),
+            "TextEdit — Full"
+        );
         assert_eq!(
             format_app_trust_title("TextEdit", Mode::Full, false, Some(Duration::from_secs(1700))),
             "TextEdit — Full (Temp 29m)"
@@ -1508,21 +1695,33 @@ mod tests {
         };
         let entries = vec![
             AppEntry {
-                app: AppInfo { name: "System Settings".into(), pid: 10, bundle_id: Some("com.apple.systempreferences".into()) },
+                app: AppInfo {
+                    name: "System Settings".into(),
+                    pid: 10,
+                    bundle_id: Some("com.apple.systempreferences".into()),
+                },
                 active: false,
                 hidden: false,
                 windows: vec![win.clone()],
                 mode: "deny".into(),
             },
             AppEntry {
-                app: AppInfo { name: "Terminal".into(), pid: 20, bundle_id: Some("com.apple.Terminal".into()) },
+                app: AppInfo {
+                    name: "Terminal".into(),
+                    pid: 20,
+                    bundle_id: Some("com.apple.Terminal".into()),
+                },
                 active: true,
                 hidden: false,
                 windows: vec![win.clone()],
                 mode: "click".into(),
             },
             AppEntry {
-                app: AppInfo { name: "Safari".into(), pid: 30, bundle_id: Some("com.apple.Safari".into()) },
+                app: AppInfo {
+                    name: "Safari".into(),
+                    pid: 30,
+                    bundle_id: Some("com.apple.Safari".into()),
+                },
                 active: false,
                 hidden: false,
                 windows: vec![win],
@@ -1543,7 +1742,10 @@ mod tests {
         assert!(rows[0].can_move_to_ghost());
         assert_eq!(rows[1].app.name, "Safari");
         assert!(!rows[1].hard_denied);
-        assert!(!rows[1].can_move_to_ghost(), "observe-only app cannot move to Ghost Display");
+        assert!(
+            !rows[1].can_move_to_ghost(),
+            "observe-only app cannot move to Ghost Display"
+        );
         assert_eq!(rows[2].app.name, "System Settings");
         assert!(rows[2].hard_denied);
         assert_eq!(rows[2].mode, Mode::Deny);
@@ -1559,8 +1761,14 @@ mod tests {
         assert_eq!(active.len(), ICON_PX * ICON_PX * 4);
 
         let alpha_sum = |buf: &[u8]| -> u64 { buf.iter().skip(3).step_by(4).map(|&a| a as u64).sum() };
-        assert!(alpha_sum(&idle) > 20_000, "idle Swiss AX icon must have visible pixels");
-        assert!(alpha_sum(&active) > alpha_sum(&idle), "active icon should draw additional badge dot");
+        assert!(
+            alpha_sum(&idle) > 20_000,
+            "idle Swiss AX icon must have visible pixels"
+        );
+        assert!(
+            alpha_sum(&active) > alpha_sum(&idle),
+            "active icon should draw additional badge dot"
+        );
 
         let diff_pixels: usize = idle
             .as_chunks::<4>()
@@ -1569,7 +1777,10 @@ mod tests {
             .zip(active.as_chunks::<4>().0.iter())
             .filter(|(a, b)| a[3] != b[3])
             .count();
-        assert!(diff_pixels >= 25, "active badge must differ distinctly from idle icon ({diff_pixels} px)");
+        assert!(
+            diff_pixels >= 25,
+            "active badge must differ distinctly from idle icon ({diff_pixels} px)"
+        );
 
         // Idle Swiss AX glyph must keep clean margin around all 4 canvas edges (no clipping).
         let alpha_at = |buf: &[u8], x: usize, y: usize| -> u8 { buf[(y * ICON_PX + x) * 4 + 3] };
@@ -1580,7 +1791,44 @@ mod tests {
             assert_eq!(alpha_at(&idle, ICON_PX - 1, i), 0, "right edge clipped at y={i}");
         }
         // Active dot sits in upper-right corner (top-down y ~ 4..5, x ~ 32).
-        assert!(alpha_at(&active, 32, 4) > 200, "active badge center should be opaque in upper-right");
-        assert_eq!(alpha_at(&idle, 32, 4), 0, "idle upper-right badge slot should stay clear");
+        assert!(
+            alpha_at(&active, 32, 4) > 200,
+            "active badge center should be opaque in upper-right"
+        );
+        assert_eq!(
+            alpha_at(&idle, 32, 4),
+            0,
+            "idle upper-right badge slot should stay clear"
+        );
+    }
+
+    #[test]
+    fn topbar_title_formats_idle_acting_paused_and_recording_states() {
+        let mut st = MenuStatus {
+            acting_app: None,
+            script_armed: false,
+            paused: false,
+            step_narration: None,
+            ghost_displays: 0,
+            ghost_windows: 0,
+            watchers_active: 0,
+            recording_steps: None,
+            use_mode: UseMode::Background,
+            cursor_overlay: true,
+            live_narration: true,
+            smart_bg_pointer: true,
+        };
+        assert_eq!(st.topbar_title(), " BG");
+        st.use_mode = UseMode::Front;
+        assert_eq!(st.topbar_title(), " FG");
+        st.acting_app = Some("TextEdit".into());
+        st.step_narration = Some("Press Save (1/2)".into());
+        assert_eq!(st.topbar_title(), " TextEdit · Press Save (1/2)");
+        st.paused = true;
+        assert_eq!(st.topbar_title(), " Paused · TextEdit");
+        st.acting_app = None;
+        st.paused = false;
+        st.recording_steps = Some(4);
+        assert_eq!(st.topbar_title(), " Rec (4)");
     }
 }

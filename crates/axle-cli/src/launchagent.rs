@@ -53,7 +53,10 @@ pub fn plist(agent_exe: &Path, log_dir: &Path) -> String {
 
 /// `launchctl print` succeeds: the service is loaded. Returns its pid when running.
 pub fn status() -> Option<Option<u32>> {
-    let out = Command::new("launchctl").args(["print", &service()]).output().ok()?;
+    let out = Command::new("launchctl")
+        .args(["print", &service()])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -66,7 +69,10 @@ pub fn status() -> Option<Option<u32>> {
 }
 
 fn launchctl(args: &[&str]) -> Result<(), String> {
-    let out = Command::new("launchctl").args(args).output().map_err(|e| e.to_string())?;
+    let out = Command::new("launchctl")
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())
     } else {
@@ -82,7 +88,10 @@ fn launchctl(args: &[&str]) -> Result<(), String> {
 pub fn install() -> Result<(), String> {
     let exe = paths::agent_exe();
     if !exe.exists() {
-        return Err(format!("{} is missing; build it with tools/build-app.sh", exe.display()));
+        return Err(format!(
+            "{} is missing; build it with tools/build-app.sh",
+            exe.display()
+        ));
     }
     let log_dir = paths::log_dir();
     std::fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
@@ -137,8 +146,13 @@ mod tests {
 
     #[test]
     fn plist_is_well_formed_and_escaped() {
-        let p = plist(Path::new("/Users/a&b/Applications/Axle.app/Contents/MacOS/axle-agent"), Path::new("/tmp/logs"));
-        assert!(p.contains("<string>/Users/a&amp;b/Applications/Axle.app/Contents/MacOS/axle-agent</string>"));
+        let p = plist(
+            Path::new("/Users/a&b/Applications/Axle.app/Contents/MacOS/axle-agent"),
+            Path::new("/tmp/logs"),
+        );
+        assert!(p.contains(
+            "<string>/Users/a&amp;b/Applications/Axle.app/Contents/MacOS/axle-agent</string>"
+        ));
         assert!(p.contains("<string>serve</string>"));
         assert!(p.contains(paths::LAUNCH_AGENT_LABEL));
         assert!(p.contains("<key>SuccessfulExit</key><false/>"));

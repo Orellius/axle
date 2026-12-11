@@ -32,7 +32,9 @@ use axle_core::input::{
 };
 use axle_core::prefs::UseMode;
 use axle_proto::Button;
-use core_graphics::event::{CGEvent, CGEventFlags, CGEventType, CGMouseButton, EventField, ScrollEventUnit};
+use core_graphics::event::{
+    CGEvent, CGEventFlags, CGEventType, CGMouseButton, EventField, ScrollEventUnit,
+};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint as CgPoint;
 use foreign_types::ForeignType;
@@ -45,7 +47,8 @@ use crate::logf;
 
 const SKYLIGHT_FRAMEWORK: &CStr = c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight";
 const COREGRAPHICS_FRAMEWORK: &CStr = c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
-const APPSERVICES_FRAMEWORK: &CStr = c"/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
+const APPSERVICES_FRAMEWORK: &CStr =
+    c"/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
 
 /// Default minimum hardware HID idle time (seconds) before foreground fallback is allowed.
 pub const DEFAULT_IDLE_THRESHOLD_SECS: f64 = 3.0;
@@ -91,7 +94,11 @@ pub enum BgInputError {
     Refused(String),
     /// The user is actively using keyboard/mouse (`idle_secs < threshold_secs`); foreground
     /// fallback was refused/deferred instead of stealing focus.
-    UserActive { idle_secs: f64, threshold_secs: f64, reason: String },
+    UserActive {
+        idle_secs: f64,
+        threshold_secs: f64,
+        reason: String,
+    },
     /// Aborted by the Esc kill switch or `axle stop`.
     Stopped(String),
     /// Underlying delivery or activation call failed (eligible for idle-gated fallback).
@@ -149,10 +156,13 @@ pub type EventGetWindowLocationFn = unsafe extern "C" fn(event: *mut c_void) -> 
 pub type SlEventSetAuthMessageFn = unsafe extern "C" fn(event: *mut c_void, msg: *const c_void);
 pub type SlEventCopyAuthMessageFn = unsafe extern "C" fn(event: *const c_void) -> *const c_void;
 pub type SlSigningKeyCreateFn = unsafe extern "C" fn() -> *const c_void;
-pub type SlSigningKeyCreateAuthMsgFn = unsafe extern "C" fn(key: *const c_void, event: *const c_void) -> *const c_void;
+pub type SlSigningKeyCreateAuthMsgFn =
+    unsafe extern "C" fn(key: *const c_void, event: *const c_void) -> *const c_void;
 pub type SlMainConnectionIdFn = unsafe extern "C" fn() -> i32;
-pub type SlpsPostEventRecordToFn = unsafe extern "C" fn(psn: *const ProcessSerialNumber, bytes: *const u8) -> i32;
-pub type SlpsSetFrontProcessWithOptionsFn = unsafe extern "C" fn(psn: *const ProcessSerialNumber, wid: u32, mode: u32) -> i32;
+pub type SlpsPostEventRecordToFn =
+    unsafe extern "C" fn(psn: *const ProcessSerialNumber, bytes: *const u8) -> i32;
+pub type SlpsSetFrontProcessWithOptionsFn =
+    unsafe extern "C" fn(psn: *const ProcessSerialNumber, wid: u32, mode: u32) -> i32;
 pub type GetProcessForPidFn = unsafe extern "C" fn(pid: i32, psn: *mut ProcessSerialNumber) -> i32;
 pub type CgEventSourceIdleFn = unsafe extern "C" fn(state_id: i32, event_type: u32) -> f64;
 
@@ -222,7 +232,9 @@ impl SkyLightCapabilities {
 }
 
 unsafe fn dlopen_opt(path: Option<&CStr>) -> *mut c_void {
-    let Some(p) = path else { return std::ptr::null_mut() };
+    let Some(p) = path else {
+        return std::ptr::null_mut();
+    };
     libc::dlopen(p.as_ptr() as *const c_char, libc::RTLD_LAZY | libc::RTLD_LOCAL)
 }
 
@@ -231,7 +243,11 @@ unsafe fn resolve_sym_ptr(handle: *mut c_void, name: &CStr) -> Option<*mut c_voi
         return None;
     }
     let ptr = libc::dlsym(handle, name.as_ptr() as *const c_char);
-    if ptr.is_null() { None } else { Some(ptr) }
+    if ptr.is_null() {
+        None
+    } else {
+        Some(ptr)
+    }
 }
 
 unsafe fn resolve_first_ptr(handles: &[*mut c_void], names: &[&CStr]) -> Option<*mut c_void> {
@@ -269,7 +285,11 @@ impl SkyLightSymbols {
 
     /// Resolve symbols from explicit framework paths (used directly by unit tests to verify
     /// graceful degradation when libraries are missing).
-    pub fn load_from_paths(skylight: Option<&CStr>, coregraphics: Option<&CStr>, appservices: Option<&CStr>) -> SkyLightSymbols {
+    pub fn load_from_paths(
+        skylight: Option<&CStr>,
+        coregraphics: Option<&CStr>,
+        appservices: Option<&CStr>,
+    ) -> SkyLightSymbols {
         unsafe {
             let sl = dlopen_opt(skylight);
             let cg = dlopen_opt(coregraphics);
@@ -279,10 +299,16 @@ impl SkyLightSymbols {
                 resolve_sym_ptr(sl, c"SLEventPostToPid").map(|p| std::mem::transmute(p));
             let cg_event_post_to_pid: Option<CgEventPostToPidFn> =
                 resolve_first_ptr(&[cg, sl], &[c"CGEventPostToPid"]).map(|p| std::mem::transmute(p));
-            let set_window_location: Option<EventSetWindowLocationFn> =
-                resolve_first_ptr(&[sl, cg], &[c"SLEventSetWindowLocation", c"CGEventSetWindowLocation"]).map(|p| std::mem::transmute(p));
-            let get_window_location: Option<EventGetWindowLocationFn> =
-                resolve_first_ptr(&[sl, cg], &[c"SLEventGetWindowLocation", c"CGEventGetWindowLocation"]).map(|p| std::mem::transmute(p));
+            let set_window_location: Option<EventSetWindowLocationFn> = resolve_first_ptr(
+                &[sl, cg],
+                &[c"SLEventSetWindowLocation", c"CGEventSetWindowLocation"],
+            )
+            .map(|p| std::mem::transmute(p));
+            let get_window_location: Option<EventGetWindowLocationFn> = resolve_first_ptr(
+                &[sl, cg],
+                &[c"SLEventGetWindowLocation", c"CGEventGetWindowLocation"],
+            )
+            .map(|p| std::mem::transmute(p));
             let sl_event_set_auth_message: Option<SlEventSetAuthMessageFn> =
                 resolve_sym_ptr(sl, c"SLEventSetAuthenticationMessage").map(|p| std::mem::transmute(p));
             let sl_event_copy_auth_message: Option<SlEventCopyAuthMessageFn> =
@@ -290,19 +316,29 @@ impl SkyLightSymbols {
             let sl_signing_key_create: Option<SlSigningKeyCreateFn> =
                 resolve_sym_ptr(sl, c"SLSSigningKeyCreate").map(|p| std::mem::transmute(p));
             let sl_signing_key_auth_msg: Option<SlSigningKeyCreateAuthMsgFn> =
-                resolve_sym_ptr(sl, c"SLSSigningKeyCreateAuthenticationMessageForEvent").map(|p| std::mem::transmute(p));
+                resolve_sym_ptr(sl, c"SLSSigningKeyCreateAuthenticationMessageForEvent")
+                    .map(|p| std::mem::transmute(p));
             let sl_main_connection_id: Option<SlMainConnectionIdFn> =
                 resolve_sym_ptr(sl, c"SLSMainConnectionID").map(|p| std::mem::transmute(p));
             let slps_post_event_record_to: Option<SlpsPostEventRecordToFn> =
                 resolve_sym_ptr(sl, c"SLPSPostEventRecordTo").map(|p| std::mem::transmute(p));
             let slps_set_front_process_with_options: Option<SlpsSetFrontProcessWithOptionsFn> =
-                resolve_first_ptr(&[sl], &[c"SLPSSetFrontProcessWithOptions", c"_SLPSSetFrontProcessWithOptions"]).map(|p| std::mem::transmute(p));
+                resolve_first_ptr(
+                    &[sl],
+                    &[
+                        c"SLPSSetFrontProcessWithOptions",
+                        c"_SLPSSetFrontProcessWithOptions",
+                    ],
+                )
+                .map(|p| std::mem::transmute(p));
             let get_process_for_pid: Option<GetProcessForPidFn> =
                 resolve_first_ptr(&[app, cg], &[c"GetProcessForPID"]).map(|p| std::mem::transmute(p));
             let cg_event_source_idle: Option<CgEventSourceIdleFn> =
-                resolve_first_ptr(&[cg, sl], &[c"CGEventSourceSecondsSinceLastEventType"]).map(|p| std::mem::transmute(p));
+                resolve_first_ptr(&[cg, sl], &[c"CGEventSourceSecondsSinceLastEventType"])
+                    .map(|p| std::mem::transmute(p));
             // Only probe the ObjC class when SkyLight itself loaded (so tests with missing paths see false).
-            let auth_message_class_present = !sl.is_null() && AnyClass::get(c"SLSEventAuthenticationMessage").is_some();
+            let auth_message_class_present =
+                !sl.is_null() && AnyClass::get(c"SLSEventAuthenticationMessage").is_some();
 
             SkyLightSymbols {
                 sl_event_post_to_pid,
@@ -353,7 +389,8 @@ impl SkyLightSymbols {
             has_auth_message_class: self.auth_message_class_present,
             has_set_auth_message: self.sl_event_set_auth_message.is_some(),
             has_copy_auth_message: self.sl_event_copy_auth_message.is_some(),
-            has_signing_key: self.sl_signing_key_create.is_some() && self.sl_signing_key_auth_msg.is_some(),
+            has_signing_key: self.sl_signing_key_create.is_some()
+                && self.sl_signing_key_auth_msg.is_some(),
             has_main_connection_id: self.sl_main_connection_id.is_some(),
             has_slps_post_event_record: self.slps_post_event_record_to.is_some(),
             has_get_process_for_pid: self.get_process_for_pid.is_some(),
@@ -386,15 +423,17 @@ impl SkyLightSymbols {
             return Err(BgInputError::DeliveryFailed("null CGEventRef".into()));
         }
         match backend {
-            BackgroundBackend::Accessibility => {
-                Err(BgInputError::Refused("Accessibility backend does not post CGEvents".into()))
-            }
+            BackgroundBackend::Accessibility => Err(BgInputError::Refused(
+                "Accessibility backend does not post CGEvents".into(),
+            )),
             BackgroundBackend::PublicPidEvents => {
                 if let Some(f) = self.cg_event_post_to_pid {
                     unsafe { f(pid, event_ptr) };
                     return Ok("CGEventPostToPid");
                 }
-                Err(BgInputError::SymbolsUnavailable { missing: "CGEventPostToPid" })
+                Err(BgInputError::SymbolsUnavailable {
+                    missing: "CGEventPostToPid",
+                })
             }
             BackgroundBackend::ExperimentalSkyLight => {
                 if let Some(f) = self.sl_event_post_to_pid {
@@ -405,7 +444,9 @@ impl SkyLightSymbols {
                     unsafe { f(pid, event_ptr) };
                     return Ok("CGEventPostToPid");
                 }
-                Err(BgInputError::SymbolsUnavailable { missing: "SLEventPostToPid/CGEventPostToPid" })
+                Err(BgInputError::SymbolsUnavailable {
+                    missing: "SLEventPostToPid/CGEventPostToPid",
+                })
             }
         }
     }
@@ -416,12 +457,18 @@ impl SkyLightSymbols {
     }
 
     /// Stamp window-local coordinates (`screen_point - window_origin`) onto `event_ptr`.
-    pub fn set_window_location(&self, event_ptr: *mut c_void, local: (f64, f64)) -> Result<(), BgInputError> {
+    pub fn set_window_location(
+        &self,
+        event_ptr: *mut c_void,
+        local: (f64, f64),
+    ) -> Result<(), BgInputError> {
         if event_ptr.is_null() {
             return Err(BgInputError::DeliveryFailed("null CGEventRef".into()));
         }
         let Some(f) = self.set_window_location else {
-            return Err(BgInputError::SymbolsUnavailable { missing: "CGEventSetWindowLocation" });
+            return Err(BgInputError::SymbolsUnavailable {
+                missing: "CGEventSetWindowLocation",
+            });
         };
         unsafe { f(event_ptr, CgPoint::new(local.0, local.1)) };
         Ok(())
@@ -461,7 +508,11 @@ pub fn smart_bg_pointer_pref() -> bool {
 
 /// Pure resolution of whether Smart Background Pointer is active given `AXLE_BG_INPUT`,
 /// persisted preference `pref_smart_bg_pointer`, and optional `AXLE_BG_POINTER` env override.
-pub fn resolve_bg_pointer_active(bg_input_on: bool, pref_smart_bg_pointer: bool, env_bg_pointer: Option<&str>) -> bool {
+pub fn resolve_bg_pointer_active(
+    bg_input_on: bool,
+    pref_smart_bg_pointer: bool,
+    env_bg_pointer: Option<&str>,
+) -> bool {
     if !bg_input_on {
         return false;
     }
@@ -475,7 +526,11 @@ pub fn resolve_bg_pointer_active(bg_input_on: bool, pref_smart_bg_pointer: bool,
 /// for the given Topbar preference (`pref_smart_bg_pointer`, default `false`), respecting
 /// `AXLE_BG_INPUT=0` (master kill-switch) and explicit `AXLE_BG_POINTER` env overrides.
 pub fn bg_pointer_active(pref_smart_bg_pointer: bool) -> bool {
-    resolve_bg_pointer_active(bg_input_enabled(), pref_smart_bg_pointer, std::env::var("AXLE_BG_POINTER").ok().as_deref())
+    resolve_bg_pointer_active(
+        bg_input_enabled(),
+        pref_smart_bg_pointer,
+        std::env::var("AXLE_BG_POINTER").ok().as_deref(),
+    )
 }
 
 /// Opt-in toggle for background pointer posting (`bg_click`/`bg_drag`/`bg_wheel`).
@@ -494,7 +549,12 @@ pub fn bg_pointer_enabled() -> bool {
 /// - `force_foreground` (`front: true` or batch already in foreground) always uses `Foreground`.
 /// - Otherwise requires opt-in `bg_pointer_flag` (`AXLE_BG_POINTER=1` or Topbar toggle) AND resolved symbols.
 #[allow(dead_code)]
-pub fn should_try_bg_pointer(bg_pointer_flag: bool, symbols_ok: bool, force_foreground: bool, hold_ms: u64) -> bool {
+pub fn should_try_bg_pointer(
+    bg_pointer_flag: bool,
+    symbols_ok: bool,
+    force_foreground: bool,
+    hold_ms: u64,
+) -> bool {
     bg_pointer_flag && symbols_ok && !force_foreground && hold_ms == 0
 }
 
@@ -508,7 +568,8 @@ pub fn should_try_bg_pointer_for_mode(
     force_foreground: bool,
     hold_ms: u64,
 ) -> bool {
-    use_mode == UseMode::Background && should_try_bg_pointer(bg_pointer_flag, symbols_ok, force_foreground, hold_ms)
+    use_mode == UseMode::Background
+        && should_try_bg_pointer(bg_pointer_flag, symbols_ok, force_foreground, hold_ms)
 }
 
 /// True if `window_id` is currently attached to an active Ghost Display (`CGVirtualDisplay`).
@@ -518,7 +579,10 @@ pub fn is_window_on_ghost_display(window_id: u32) -> bool {
     if window_id == 0 || crate::ghost_display::active_summary().1 == 0 {
         return false;
     }
-    crate::ghost_display::status().attached.iter().any(|w| w.window_id == window_id)
+    crate::ghost_display::status()
+        .attached
+        .iter()
+        .any(|w| w.window_id == window_id)
 }
 
 /// Compute the Spike S9b [`PointerRoute`] for a target window using live runtime capabilities
@@ -577,7 +641,9 @@ fn create_signing_key(symbols: &SkyLightSymbols) -> SigningKeyHandle {
 }
 
 fn system_signing_key() -> Option<*const c_void> {
-    SYSTEM_SIGNING_KEY.get_or_init(|| create_signing_key(SkyLightSymbols::load())).0
+    SYSTEM_SIGNING_KEY
+        .get_or_init(|| create_signing_key(SkyLightSymbols::load()))
+        .0
 }
 
 /// True when dynamic SkyLight signing symbols (`SLSSigningKeyCreate`,
@@ -614,7 +680,10 @@ pub struct SkyLightAuthenticator {
 
 impl SkyLightAuthenticator {
     pub fn from_symbols(symbols: &'static SkyLightSymbols) -> Self {
-        Self { symbols, local_key: OnceLock::new() }
+        Self {
+            symbols,
+            local_key: OnceLock::new(),
+        }
     }
 
     fn signing_key(&self) -> Option<*const c_void> {
@@ -628,7 +697,9 @@ impl SkyLightAuthenticator {
     #[cfg(test)]
     pub fn evaluate_capabilities(caps: SkyLightCapabilities) -> AuthOutcome {
         if !caps.has_auth_message_class || !caps.has_set_auth_message {
-            return AuthOutcome::Unavailable("SLSEventAuthenticationMessage or SLEventSetAuthenticationMessage missing");
+            return AuthOutcome::Unavailable(
+                "SLSEventAuthenticationMessage or SLEventSetAuthenticationMessage missing",
+            );
         }
         if caps.can_sign_events() {
             AuthOutcome::Attached
@@ -711,7 +782,11 @@ pub enum KeyScopeMode {
 /// Backend operations for [`WindowKeyScope`], abstracted for headless unit tests.
 pub trait KeyScopeOps: Send + Sync {
     fn resolve_psn(&self, pid: i32) -> Option<ProcessSerialNumber>;
-    fn post_event_record(&self, psn: &ProcessSerialNumber, bytes: &[u8; SLPS_RECORD_LEN]) -> Result<(), i32>;
+    fn post_event_record(
+        &self,
+        psn: &ProcessSerialNumber,
+        bytes: &[u8; SLPS_RECORD_LEN],
+    ) -> Result<(), i32>;
     fn set_ax_main(&self, pid: i32, window_id: u32) -> bool;
 }
 
@@ -722,7 +797,9 @@ pub struct SkyLightKeyScopeOps {
 
 impl SkyLightKeyScopeOps {
     pub fn system() -> Self {
-        Self { symbols: SkyLightSymbols::load() }
+        Self {
+            symbols: SkyLightSymbols::load(),
+        }
     }
 }
 
@@ -738,12 +815,20 @@ impl KeyScopeOps for SkyLightKeyScopeOps {
         }
     }
 
-    fn post_event_record(&self, psn: &ProcessSerialNumber, bytes: &[u8; SLPS_RECORD_LEN]) -> Result<(), i32> {
+    fn post_event_record(
+        &self,
+        psn: &ProcessSerialNumber,
+        bytes: &[u8; SLPS_RECORD_LEN],
+    ) -> Result<(), i32> {
         let Some(f) = self.symbols.slps_post_event_record_to else {
             return Err(-1);
         };
         let err = unsafe { f(psn as *const ProcessSerialNumber, bytes.as_ptr()) };
-        if err == 0 { Ok(()) } else { Err(err) }
+        if err == 0 {
+            Ok(())
+        } else {
+            Err(err)
+        }
     }
 
     fn set_ax_main(&self, pid: i32, window_id: u32) -> bool {
@@ -769,7 +854,10 @@ pub struct KeyScopeCoordinator {
 
 impl KeyScopeCoordinator {
     pub const fn new() -> Self {
-        Self { lock: Mutex::new(()), active: AtomicUsize::new(0) }
+        Self {
+            lock: Mutex::new(()),
+            active: AtomicUsize::new(0),
+        }
     }
 
     #[cfg(test)]
@@ -800,7 +888,12 @@ pub struct WindowKeyScope<'a, O: KeyScopeOps = SkyLightKeyScopeOps> {
 
 impl<'a, O: KeyScopeOps> WindowKeyScope<'a, O> {
     /// Enter a key-window scope using an explicit coordinator (or the global coordinator).
-    pub fn enter_with_coordinator(pid: i32, window_id: u32, ops: &'a O, coord: &'a KeyScopeCoordinator) -> Self {
+    pub fn enter_with_coordinator(
+        pid: i32,
+        window_id: u32,
+        ops: &'a O,
+        coord: &'a KeyScopeCoordinator,
+    ) -> Self {
         let guard = match coord.lock.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
@@ -920,7 +1013,12 @@ pub fn idle_guard_threshold(explicit_foreground: bool, strict: bool, env_thresho
 ///   users (policy, secure fields, Esc kill switch, occlusion, and cursor/clipboard hygiene
 ///   remain enforced).
 /// - [`UseMode::Background`]: default focus-preserving mode using [`idle_guard_threshold`].
-pub fn idle_guard_threshold_for_mode(use_mode: UseMode, explicit_foreground: bool, strict: bool, env_threshold: f64) -> f64 {
+pub fn idle_guard_threshold_for_mode(
+    use_mode: UseMode,
+    explicit_foreground: bool,
+    strict: bool,
+    env_threshold: f64,
+) -> f64 {
     match use_mode {
         UseMode::Front => 0.0,
         UseMode::Background => idle_guard_threshold(explicit_foreground, strict, env_threshold),
@@ -945,21 +1043,35 @@ impl UserIdleGuard<MacOsIdleSource> {
 
     /// Construct a guard respecting persistent user [`UseMode`] (`Background` vs `Front`).
     pub fn from_env_for_mode(use_mode: UseMode, explicit_foreground: bool) -> Self {
-        let threshold = idle_guard_threshold_for_mode(use_mode, explicit_foreground, idle_strict_mode(), Self::env_threshold_secs());
-        Self { source: MacOsIdleSource, threshold_secs: threshold }
+        let threshold = idle_guard_threshold_for_mode(
+            use_mode,
+            explicit_foreground,
+            idle_strict_mode(),
+            Self::env_threshold_secs(),
+        );
+        Self {
+            source: MacOsIdleSource,
+            threshold_secs: threshold,
+        }
     }
 
     /// Guard with threshold `0.0` (`IdleDecision::Bypassed`), used when a batch already holds
     /// foreground focus.
     pub fn bypassed() -> Self {
-        Self { source: MacOsIdleSource, threshold_secs: 0.0 }
+        Self {
+            source: MacOsIdleSource,
+            threshold_secs: 0.0,
+        }
     }
 }
 
 impl<S: IdleSource> UserIdleGuard<S> {
     #[cfg(test)]
     pub fn with_source(source: S, threshold_secs: f64) -> Self {
-        Self { source, threshold_secs }
+        Self {
+            source,
+            threshold_secs,
+        }
     }
 
     pub fn check(&self) -> IdleDecision {
@@ -972,7 +1084,10 @@ impl<S: IdleSource> UserIdleGuard<S> {
         let d = self.check();
         match d {
             IdleDecision::Idle { .. } | IdleDecision::Bypassed => Ok(d),
-            IdleDecision::UserActive { idle_secs, threshold_secs } => Err(BgInputError::UserActive {
+            IdleDecision::UserActive {
+                idle_secs,
+                threshold_secs,
+            } => Err(BgInputError::UserActive {
                 idle_secs,
                 threshold_secs,
                 reason: context.to_string(),
@@ -1054,7 +1169,15 @@ pub struct LeaseRegistry {
 
 impl LeaseRegistry {
     pub const fn new() -> Self {
-        Self { slot: Mutex::new(LeaseSlot { owner: None, depth: 0, foreground_depth: 0 }), cv: Condvar::new(), active: AtomicUsize::new(0) }
+        Self {
+            slot: Mutex::new(LeaseSlot {
+                owner: None,
+                depth: 0,
+                foreground_depth: 0,
+            }),
+            cv: Condvar::new(),
+            active: AtomicUsize::new(0),
+        }
     }
 
     #[cfg(test)]
@@ -1064,7 +1187,10 @@ impl LeaseRegistry {
 
     /// Acquire the registry slot for the current thread. Cross-thread callers block until the
     /// owning thread releases all nested leases; same-thread callers re-enter cleanly.
-    fn acquire_slot(&self, is_foreground: bool) -> (LeaseSlotToken<'_>, bool /* inherited_foreground */) {
+    fn acquire_slot(
+        &self,
+        is_foreground: bool,
+    ) -> (LeaseSlotToken<'_>, bool /* inherited_foreground */) {
         let me = std::thread::current().id();
         let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         while s.owner.is_some() && s.owner != Some(me) {
@@ -1082,7 +1208,14 @@ impl LeaseRegistry {
                 s.foreground_depth += 1;
             }
         }
-        (LeaseSlotToken { registry: self, is_foreground, released: false }, inherited_fg)
+        (
+            LeaseSlotToken {
+                registry: self,
+                is_foreground,
+                released: false,
+            },
+            inherited_fg,
+        )
     }
 
     fn release_slot(&self, is_foreground: bool) {
@@ -1159,7 +1292,14 @@ impl ActivationLease<'static, AppKitActivationBackend> {
         keep_front: bool,
         reason: &str,
     ) -> Result<Self, BgInputError> {
-        Self::acquire_foreground(target_pid, idle_guard, keep_front, reason, global_lease_registry(), &SYSTEM_ACTIVATION_BACKEND)
+        Self::acquire_foreground(
+            target_pid,
+            idle_guard,
+            keep_front,
+            reason,
+            global_lease_registry(),
+            &SYSTEM_ACTIVATION_BACKEND,
+        )
     }
 }
 
@@ -1177,7 +1317,9 @@ impl<'a, B: ActivationBackend> ActivationLease<'a, B> {
         backend: &'a B,
     ) -> Result<Self, BgInputError> {
         if target_pid <= 0 {
-            return Err(BgInputError::InvalidTarget(format!("invalid target pid {target_pid}")));
+            return Err(BgInputError::InvalidTarget(format!(
+                "invalid target pid {target_pid}"
+            )));
         }
         let (token, inherited_foreground) = registry.acquire_slot(true);
         let prev_pid = backend.frontmost_pid();
@@ -1191,7 +1333,9 @@ impl<'a, B: ActivationBackend> ActivationLease<'a, B> {
             false
         } else {
             if !backend.activate_pid(target_pid) {
-                return Err(BgInputError::DeliveryFailed(format!("could not bring pid {target_pid} to the front")));
+                return Err(BgInputError::DeliveryFailed(format!(
+                    "could not bring pid {target_pid} to the front"
+                )));
             }
             true
         };
@@ -1219,7 +1363,11 @@ impl<'a, B: ActivationBackend> ActivationLease<'a, B> {
     /// Re-entrant-safe: if the current thread already holds a `Foreground` lease on `registry`,
     /// this becomes a non-blocking nested no-op so multi-step batches never self-deadlock and
     /// never disturb the held foreground app.
-    pub fn suppress_for_background(target_pid: i32, registry: &'a LeaseRegistry, backend: &'a B) -> Self {
+    pub fn suppress_for_background(
+        target_pid: i32,
+        registry: &'a LeaseRegistry,
+        backend: &'a B,
+    ) -> Self {
         let (token, inherited_foreground) = registry.acquire_slot(false);
         let prev_pid = backend.frontmost_pid();
         let prev_cursor = backend.cursor_pos();
@@ -1299,7 +1447,14 @@ impl<'a, B: ActivationBackend> ActivationLease<'a, B> {
                     self.backend.set_front_held(false);
                     logf!(
                         "{}",
-                        Self::release_log_line(self.target_pid, self.away_ms(), self.prev_pid, self.activated_target, self.keep_front, false)
+                        Self::release_log_line(
+                            self.target_pid,
+                            self.away_ms(),
+                            self.prev_pid,
+                            self.activated_target,
+                            self.keep_front,
+                            false
+                        )
                     );
                 }
             }
@@ -1393,9 +1548,22 @@ pub trait BgEventSink: Send + Sync {
         dx: i32,
     ) -> Result<(&'static str, AuthOutcome), BgInputError>;
 
-    fn post_key(&self, pid: i32, window_id: u32, code: u16, down: bool, flags: u64) -> Result<(&'static str, AuthOutcome), BgInputError>;
+    fn post_key(
+        &self,
+        pid: i32,
+        window_id: u32,
+        code: u16,
+        down: bool,
+        flags: u64,
+    ) -> Result<(&'static str, AuthOutcome), BgInputError>;
 
-    fn post_unicode(&self, pid: i32, window_id: u32, ch: char, down: bool) -> Result<(&'static str, AuthOutcome), BgInputError>;
+    fn post_unicode(
+        &self,
+        pid: i32,
+        window_id: u32,
+        ch: char,
+        down: bool,
+    ) -> Result<(&'static str, AuthOutcome), BgInputError>;
 }
 
 /// Production macOS event sink backed by [`SkyLightSymbols`] + [`SkyLightAuthenticator`].
@@ -1407,18 +1575,34 @@ pub struct MacOsEventSink {
 impl MacOsEventSink {
     pub fn system() -> Self {
         let symbols = SkyLightSymbols::load();
-        Self { symbols, auth: SkyLightAuthenticator::from_symbols(symbols) }
+        Self {
+            symbols,
+            auth: SkyLightAuthenticator::from_symbols(symbols),
+        }
     }
 
     fn event_source() -> Result<CGEventSource, BgInputError> {
-        CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| BgInputError::DeliveryFailed("failed to create Private CGEventSource".into()))
+        CGEventSource::new(CGEventSourceStateID::Private)
+            .map_err(|_| BgInputError::DeliveryFailed("failed to create Private CGEventSource".into()))
     }
 
-    fn stamp_window_fields(&self, e: &CGEvent, pid: i32, window_id: u32, local_pt: (f64, f64)) -> Result<AuthOutcome, BgInputError> {
+    fn stamp_window_fields(
+        &self,
+        e: &CGEvent,
+        pid: i32,
+        window_id: u32,
+        local_pt: (f64, f64),
+    ) -> Result<AuthOutcome, BgInputError> {
         let ptr = e.as_ptr() as *mut c_void;
         self.symbols.set_window_location(ptr, local_pt)?;
-        e.set_integer_value_field(EventField::MOUSE_EVENT_WINDOW_UNDER_MOUSE_POINTER, window_id as i64);
-        e.set_integer_value_field(EventField::MOUSE_EVENT_WINDOW_UNDER_MOUSE_POINTER_THAT_CAN_HANDLE_THIS_EVENT, window_id as i64);
+        e.set_integer_value_field(
+            EventField::MOUSE_EVENT_WINDOW_UNDER_MOUSE_POINTER,
+            window_id as i64,
+        );
+        e.set_integer_value_field(
+            EventField::MOUSE_EVENT_WINDOW_UNDER_MOUSE_POINTER_THAT_CAN_HANDLE_THIS_EVENT,
+            window_id as i64,
+        );
         e.set_integer_value_field(EventField::EVENT_TARGET_UNIX_PROCESS_ID, pid as i64);
         Ok(self.auth.authenticate(ptr, pid, window_id))
     }
@@ -1484,7 +1668,14 @@ impl BgEventSink for MacOsEventSink {
         Ok((transport, auth))
     }
 
-    fn post_key(&self, pid: i32, window_id: u32, code: u16, down: bool, flags: u64) -> Result<(&'static str, AuthOutcome), BgInputError> {
+    fn post_key(
+        &self,
+        pid: i32,
+        window_id: u32,
+        code: u16,
+        down: bool,
+        flags: u64,
+    ) -> Result<(&'static str, AuthOutcome), BgInputError> {
         let src = Self::event_source()?;
         let e = CGEvent::new_keyboard_event(src, code, down)
             .map_err(|_| BgInputError::DeliveryFailed("CGEvent::new_keyboard_event failed".into()))?;
@@ -1496,10 +1687,17 @@ impl BgEventSink for MacOsEventSink {
         Ok((transport, auth))
     }
 
-    fn post_unicode(&self, pid: i32, window_id: u32, ch: char, down: bool) -> Result<(&'static str, AuthOutcome), BgInputError> {
+    fn post_unicode(
+        &self,
+        pid: i32,
+        window_id: u32,
+        ch: char,
+        down: bool,
+    ) -> Result<(&'static str, AuthOutcome), BgInputError> {
         let src = Self::event_source()?;
-        let e = CGEvent::new_keyboard_event(src, 0, down)
-            .map_err(|_| BgInputError::DeliveryFailed("CGEvent::new_keyboard_event(unicode) failed".into()))?;
+        let e = CGEvent::new_keyboard_event(src, 0, down).map_err(|_| {
+            BgInputError::DeliveryFailed("CGEvent::new_keyboard_event(unicode) failed".into())
+        })?;
         let mut buf = [0u16; 2];
         e.set_string_from_utf16_unchecked(ch.encode_utf16(&mut buf));
         e.set_integer_value_field(EventField::EVENT_TARGET_UNIX_PROCESS_ID, pid as i64);
@@ -1550,7 +1748,9 @@ where
     sleep_fn: Arc<dyn Fn(Duration) -> bool + Send + Sync>,
 }
 
-static SYSTEM_ENGINE: OnceLock<BgPostEngine<MacOsEventSink, SkyLightKeyScopeOps, AppKitActivationBackend>> = OnceLock::new();
+static SYSTEM_ENGINE: OnceLock<
+    BgPostEngine<MacOsEventSink, SkyLightKeyScopeOps, AppKitActivationBackend>,
+> = OnceLock::new();
 
 impl BgPostEngine<MacOsEventSink, SkyLightKeyScopeOps, AppKitActivationBackend> {
     /// Process-wide macOS background post engine sharing the global key-scope and activation
@@ -1580,7 +1780,15 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
         stopped_fn: Arc<dyn Fn() -> bool + Send + Sync>,
         sleep_fn: Arc<dyn Fn(Duration) -> bool + Send + Sync>,
     ) -> Self {
-        Self::with_backends_and_registry(sink, key_ops, activation, Arc::new(LeaseRegistry::new()), own_pid, stopped_fn, sleep_fn)
+        Self::with_backends_and_registry(
+            sink,
+            key_ops,
+            activation,
+            Arc::new(LeaseRegistry::new()),
+            own_pid,
+            stopped_fn,
+            sleep_fn,
+        )
     }
 
     #[cfg(test)]
@@ -1632,13 +1840,20 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
 
     fn validate_target(&self, target: BgTarget, need_window: bool) -> Result<(), BgInputError> {
         if target.pid <= 0 {
-            return Err(BgInputError::InvalidTarget(format!("invalid target pid {}", target.pid)));
+            return Err(BgInputError::InvalidTarget(format!(
+                "invalid target pid {}",
+                target.pid
+            )));
         }
         if target.pid == self.own_pid {
-            return Err(BgInputError::Refused("refused: axle never injects input into its own process".into()));
+            return Err(BgInputError::Refused(
+                "refused: axle never injects input into its own process".into(),
+            ));
         }
         if need_window && target.window_id == 0 {
-            return Err(BgInputError::InvalidTarget("background pointer input requires a valid CGWindowID".into()));
+            return Err(BgInputError::InvalidTarget(
+                "background pointer input requires a valid CGWindowID".into(),
+            ));
         }
         Ok(())
     }
@@ -1668,7 +1883,8 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
                 } else {
                     held &= !bit;
                 }
-                self.sink.post_key(target.pid, target.window_id, code, down, held)?;
+                self.sink
+                    .post_key(target.pid, target.window_id, code, down, held)?;
                 count += 1;
             }
         }
@@ -1677,17 +1893,31 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
 
     /// Post a background mouse-move at window-local `(wx, wy)`.
     #[allow(dead_code)]
-    pub fn move_mouse(&self, target: BgTarget, wx: f64, wy: f64, flags: u64) -> Result<BgPostReport, BgInputError> {
+    pub fn move_mouse(
+        &self,
+        target: BgTarget,
+        wx: f64,
+        wy: f64,
+        flags: u64,
+    ) -> Result<BgPostReport, BgInputError> {
         if !self.sink.can_post_mouse() {
-            return Err(BgInputError::SymbolsUnavailable { missing: "SLEventPostToPid+CGEventSetWindowLocation" });
+            return Err(BgInputError::SymbolsUnavailable {
+                missing: "SLEventPostToPid+CGEventSetWindowLocation",
+            });
         }
         self.validate_target(target, true)?;
         Self::validate_local_point(target, wx, wy)?;
         if self.stopped() {
             return Err(BgInputError::Stopped(crate::stop::STOPPED_MSG.into()));
         }
-        let _lease = ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
-        let scope = WindowKeyScope::enter_with_coordinator(target.pid, target.window_id, &self.key_ops, &self.key_coord);
+        let _lease =
+            ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
+        let scope = WindowKeyScope::enter_with_coordinator(
+            target.pid,
+            target.window_id,
+            &self.key_ops,
+            &self.key_coord,
+        );
         let (transport, auth) = self.sink.post_mouse(
             target.pid,
             target.window_id,
@@ -1699,13 +1929,27 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
             0,
             0,
         )?;
-        Ok(BgPostReport { transport, key_scope: scope.mode(), auth, events_posted: 1 })
+        Ok(BgPostReport {
+            transport,
+            key_scope: scope.mode(),
+            auth,
+            events_posted: 1,
+        })
     }
 
     /// Post a background click (hover -> down -> hold -> up, repeated `count` times) at
     /// window-local `(wx, wy)`.
     #[allow(dead_code, clippy::too_many_arguments)]
-    pub fn click(&self, target: BgTarget, wx: f64, wy: f64, button: Button, count: u32, flags: u64, hold_ms: u64) -> Result<BgPostReport, BgInputError> {
+    pub fn click(
+        &self,
+        target: BgTarget,
+        wx: f64,
+        wy: f64,
+        button: Button,
+        count: u32,
+        flags: u64,
+        hold_ms: u64,
+    ) -> Result<BgPostReport, BgInputError> {
         self.click_inner(target, wx, wy, button, count, flags, hold_ms, true)
     }
 
@@ -1713,15 +1957,40 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
     /// selected by [`decide_system_pointer_route`] (checks mouse symbols without requiring the
     /// legacy `AXLE_BG_POINTER` env var).
     #[allow(clippy::too_many_arguments)]
-    pub fn click_signed(&self, target: BgTarget, wx: f64, wy: f64, button: Button, count: u32, flags: u64, hold_ms: u64) -> Result<BgPostReport, BgInputError> {
+    pub fn click_signed(
+        &self,
+        target: BgTarget,
+        wx: f64,
+        wy: f64,
+        button: Button,
+        count: u32,
+        flags: u64,
+        hold_ms: u64,
+    ) -> Result<BgPostReport, BgInputError> {
         self.click_inner(target, wx, wy, button, count, flags, hold_ms, false)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn click_inner(&self, target: BgTarget, wx: f64, wy: f64, button: Button, count: u32, flags: u64, hold_ms: u64, require_opt_in: bool) -> Result<BgPostReport, BgInputError> {
-        let ok = if require_opt_in { self.sink.can_post_mouse() } else { self.sink.has_mouse_symbols() };
+    fn click_inner(
+        &self,
+        target: BgTarget,
+        wx: f64,
+        wy: f64,
+        button: Button,
+        count: u32,
+        flags: u64,
+        hold_ms: u64,
+        require_opt_in: bool,
+    ) -> Result<BgPostReport, BgInputError> {
+        let ok = if require_opt_in {
+            self.sink.can_post_mouse()
+        } else {
+            self.sink.has_mouse_symbols()
+        };
         if !ok {
-            return Err(BgInputError::SymbolsUnavailable { missing: "SLEventPostToPid+CGEventSetWindowLocation" });
+            return Err(BgInputError::SymbolsUnavailable {
+                missing: "SLEventPostToPid+CGEventSetWindowLocation",
+            });
         }
         self.validate_target(target, true)?;
         Self::validate_local_point(target, wx, wy)?;
@@ -1729,8 +1998,14 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
             return Err(BgInputError::Stopped(crate::stop::STOPPED_MSG.into()));
         }
 
-        let _lease = ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
-        let scope = WindowKeyScope::enter_with_coordinator(target.pid, target.window_id, &self.key_ops, &self.key_coord);
+        let _lease =
+            ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
+        let scope = WindowKeyScope::enter_with_coordinator(
+            target.pid,
+            target.window_id,
+            &self.key_ops,
+            &self.key_coord,
+        );
 
         let mut events = 0usize;
         let mut last_transport = "SLEventPostToPid";
@@ -1809,7 +2084,8 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
                 events += 1;
 
                 // Button MUST always come back up even if STOP fires during hold_ms.
-                let stopped_during_hold = !self.sleep_stoppable(Duration::from_millis(hold_ms.clamp(15, 5000)));
+                let stopped_during_hold =
+                    !self.sleep_stoppable(Duration::from_millis(hold_ms.clamp(15, 5000)));
 
                 match self.sink.post_mouse(
                     target.pid,
@@ -1850,28 +2126,60 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
         if let Some(e) = first_err {
             return Err(e);
         }
-        Ok(BgPostReport { transport: last_transport, key_scope: scope.mode(), auth: last_auth, events_posted: events })
+        Ok(BgPostReport {
+            transport: last_transport,
+            key_scope: scope.mode(),
+            auth: last_auth,
+            events_posted: events,
+        })
     }
 
     /// Post a background drag along `local_pts` (all points inside `target`). On `STOP`,
     /// drags back to the starting point before releasing so nothing drops unexpectedly.
     #[allow(dead_code)]
-    pub fn drag(&self, target: BgTarget, local_pts: &[(f64, f64)], flags: u64, duration_ms: u64) -> Result<BgPostReport, BgInputError> {
+    pub fn drag(
+        &self,
+        target: BgTarget,
+        local_pts: &[(f64, f64)],
+        flags: u64,
+        duration_ms: u64,
+    ) -> Result<BgPostReport, BgInputError> {
         self.drag_inner(target, local_pts, flags, duration_ms, true)
     }
 
     /// Spike S9b signed background drag when `PointerRoute::SignedBgPost` was explicitly selected.
-    pub fn drag_signed(&self, target: BgTarget, local_pts: &[(f64, f64)], flags: u64, duration_ms: u64) -> Result<BgPostReport, BgInputError> {
+    pub fn drag_signed(
+        &self,
+        target: BgTarget,
+        local_pts: &[(f64, f64)],
+        flags: u64,
+        duration_ms: u64,
+    ) -> Result<BgPostReport, BgInputError> {
         self.drag_inner(target, local_pts, flags, duration_ms, false)
     }
 
-    fn drag_inner(&self, target: BgTarget, local_pts: &[(f64, f64)], flags: u64, duration_ms: u64, require_opt_in: bool) -> Result<BgPostReport, BgInputError> {
-        let ok = if require_opt_in { self.sink.can_post_mouse() } else { self.sink.has_mouse_symbols() };
+    fn drag_inner(
+        &self,
+        target: BgTarget,
+        local_pts: &[(f64, f64)],
+        flags: u64,
+        duration_ms: u64,
+        require_opt_in: bool,
+    ) -> Result<BgPostReport, BgInputError> {
+        let ok = if require_opt_in {
+            self.sink.can_post_mouse()
+        } else {
+            self.sink.has_mouse_symbols()
+        };
         if !ok {
-            return Err(BgInputError::SymbolsUnavailable { missing: "SLEventPostToPid+CGEventSetWindowLocation" });
+            return Err(BgInputError::SymbolsUnavailable {
+                missing: "SLEventPostToPid+CGEventSetWindowLocation",
+            });
         }
         if local_pts.len() < 2 {
-            return Err(BgInputError::InvalidInput("a drag path needs at least two points".into()));
+            return Err(BgInputError::InvalidInput(
+                "a drag path needs at least two points".into(),
+            ));
         }
         self.validate_target(target, true)?;
         for &(wx, wy) in local_pts {
@@ -1881,8 +2189,14 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
             return Err(BgInputError::Stopped(crate::stop::STOPPED_MSG.into()));
         }
 
-        let _lease = ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
-        let scope = WindowKeyScope::enter_with_coordinator(target.pid, target.window_id, &self.key_ops, &self.key_coord);
+        let _lease =
+            ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
+        let scope = WindowKeyScope::enter_with_coordinator(
+            target.pid,
+            target.window_id,
+            &self.key_ops,
+            &self.key_coord,
+        );
 
         let first = local_pts[0];
         let last = *local_pts.last().unwrap();
@@ -2027,24 +2341,57 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
         if let Some(e) = abort_err {
             return Err(e);
         }
-        Ok(BgPostReport { transport: last_transport, key_scope: scope.mode(), auth: last_auth, events_posted: events })
+        Ok(BgPostReport {
+            transport: last_transport,
+            key_scope: scope.mode(),
+            auth: last_auth,
+            events_posted: events,
+        })
     }
 
     /// Post background scroll-wheel events in ≤60 px chunks at window-local `(wx, wy)`.
     #[allow(dead_code)]
-    pub fn scroll(&self, target: BgTarget, wx: f64, wy: f64, dy: i32, dx: i32) -> Result<BgPostReport, BgInputError> {
+    pub fn scroll(
+        &self,
+        target: BgTarget,
+        wx: f64,
+        wy: f64,
+        dy: i32,
+        dx: i32,
+    ) -> Result<BgPostReport, BgInputError> {
         self.scroll_inner(target, wx, wy, dy, dx, true)
     }
 
     /// Spike S9b signed background scroll when `PointerRoute::SignedBgPost` was explicitly selected.
-    pub fn scroll_signed(&self, target: BgTarget, wx: f64, wy: f64, dy: i32, dx: i32) -> Result<BgPostReport, BgInputError> {
+    pub fn scroll_signed(
+        &self,
+        target: BgTarget,
+        wx: f64,
+        wy: f64,
+        dy: i32,
+        dx: i32,
+    ) -> Result<BgPostReport, BgInputError> {
         self.scroll_inner(target, wx, wy, dy, dx, false)
     }
 
-    fn scroll_inner(&self, target: BgTarget, wx: f64, wy: f64, dy: i32, dx: i32, require_opt_in: bool) -> Result<BgPostReport, BgInputError> {
-        let ok = if require_opt_in { self.sink.can_post_mouse() } else { self.sink.has_mouse_symbols() };
+    fn scroll_inner(
+        &self,
+        target: BgTarget,
+        wx: f64,
+        wy: f64,
+        dy: i32,
+        dx: i32,
+        require_opt_in: bool,
+    ) -> Result<BgPostReport, BgInputError> {
+        let ok = if require_opt_in {
+            self.sink.can_post_mouse()
+        } else {
+            self.sink.has_mouse_symbols()
+        };
         if !ok {
-            return Err(BgInputError::SymbolsUnavailable { missing: "SLEventPostToPid+CGEventSetWindowLocation" });
+            return Err(BgInputError::SymbolsUnavailable {
+                missing: "SLEventPostToPid+CGEventSetWindowLocation",
+            });
         }
         self.validate_target(target, true)?;
         Self::validate_local_point(target, wx, wy)?;
@@ -2052,8 +2399,14 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
             return Err(BgInputError::Stopped(crate::stop::STOPPED_MSG.into()));
         }
 
-        let _lease = ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
-        let scope = WindowKeyScope::enter_with_coordinator(target.pid, target.window_id, &self.key_ops, &self.key_coord);
+        let _lease =
+            ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
+        let scope = WindowKeyScope::enter_with_coordinator(
+            target.pid,
+            target.window_id,
+            &self.key_ops,
+            &self.key_coord,
+        );
 
         let (mut ry, mut rx) = (dy, dx);
         let mut events = 0usize;
@@ -2078,7 +2431,14 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
             }
             let sy = ry.clamp(-60, 60);
             let sx = rx.clamp(-60, 60);
-            let (tr, au) = self.sink.post_scroll(target.pid, target.window_id, target.global_point(wx, wy), (wx, wy), sy, sx)?;
+            let (tr, au) = self.sink.post_scroll(
+                target.pid,
+                target.window_id,
+                target.global_point(wx, wy),
+                (wx, wy),
+                sy,
+                sx,
+            )?;
             last_transport = tr;
             last_auth = au;
             events += 1;
@@ -2088,23 +2448,43 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
                 return Err(BgInputError::Stopped(crate::stop::STOPPED_MSG.into()));
             }
         }
-        Ok(BgPostReport { transport: last_transport, key_scope: scope.mode(), auth: last_auth, events_posted: events })
+        Ok(BgPostReport {
+            transport: last_transport,
+            key_scope: scope.mode(),
+            auth: last_auth,
+            events_posted: events,
+        })
     }
 
     /// Post a keyboard chord in the background via `SLEventPostToPid` + `WindowKeyScope`.
     /// Enforces `axle_core::input::system_chord` before posting any event.
-    pub fn key_chord(&self, target: BgTarget, chord: &str, repeat: u32) -> Result<BgPostReport, BgInputError> {
+    pub fn key_chord(
+        &self,
+        target: BgTarget,
+        chord: &str,
+        repeat: u32,
+    ) -> Result<BgPostReport, BgInputError> {
         if !self.sink.can_post_keyboard() {
-            return Err(BgInputError::SymbolsUnavailable { missing: "SLEventPostToPid/CGEventPostToPid" });
+            return Err(BgInputError::SymbolsUnavailable {
+                missing: "SLEventPostToPid/CGEventPostToPid",
+            });
         }
         self.validate_target(target, false)?;
         let (flags, code, mods) = input::parse_chord(chord).map_err(BgInputError::InvalidInput)?;
         if let Some(why) = system_chord(input::mods_of(flags), code) {
-            return Err(BgInputError::Refused(format!("refused: {chord} {why} (a system shortcut)")));
+            return Err(BgInputError::Refused(format!(
+                "refused: {chord} {why} (a system shortcut)"
+            )));
         }
 
-        let _lease = ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
-        let scope = WindowKeyScope::enter_with_coordinator(target.pid, target.window_id, &self.key_ops, &self.key_coord);
+        let _lease =
+            ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
+        let scope = WindowKeyScope::enter_with_coordinator(
+            target.pid,
+            target.window_id,
+            &self.key_ops,
+            &self.key_coord,
+        );
 
         let mut events = 0usize;
         let mut last_transport = "SLEventPostToPid";
@@ -2131,12 +2511,18 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
                 }
             }
             if step_err.is_none() {
-                if let Err(e) = self.sink.post_key(target.pid, target.window_id, code, true, flags) {
+                if let Err(e) = self
+                    .sink
+                    .post_key(target.pid, target.window_id, code, true, flags)
+                {
                     step_err = Some(e);
                 } else {
                     events += 1;
                     let _ = self.sleep_stoppable(Duration::from_millis(4));
-                    match self.sink.post_key(target.pid, target.window_id, code, false, flags) {
+                    match self
+                        .sink
+                        .post_key(target.pid, target.window_id, code, false, flags)
+                    {
                         Ok((tr, au)) => {
                             last_transport = tr;
                             last_auth = au;
@@ -2160,19 +2546,32 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
                 return Err(BgInputError::Stopped(crate::stop::STOPPED_MSG.into()));
             }
         }
-        Ok(BgPostReport { transport: last_transport, key_scope: scope.mode(), auth: last_auth, events_posted: events })
+        Ok(BgPostReport {
+            transport: last_transport,
+            key_scope: scope.mode(),
+            auth: last_auth,
+            events_posted: events,
+        })
     }
 
     /// Type Unicode text in the background via `SLEventPostToPid` + `WindowKeyScope`.
     /// Returns the number of characters typed (fewer if stopped mid-string).
     pub fn type_text(&self, target: BgTarget, text: &str) -> Result<usize, BgInputError> {
         if !self.sink.can_post_keyboard() {
-            return Err(BgInputError::SymbolsUnavailable { missing: "SLEventPostToPid/CGEventPostToPid" });
+            return Err(BgInputError::SymbolsUnavailable {
+                missing: "SLEventPostToPid/CGEventPostToPid",
+            });
         }
         self.validate_target(target, false)?;
 
-        let _lease = ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
-        let _scope = WindowKeyScope::enter_with_coordinator(target.pid, target.window_id, &self.key_ops, &self.key_coord);
+        let _lease =
+            ActivationLease::suppress_for_background(target.pid, &self.lease_registry, &self.activation);
+        let _scope = WindowKeyScope::enter_with_coordinator(
+            target.pid,
+            target.window_id,
+            &self.key_ops,
+            &self.key_coord,
+        );
 
         let mut typed = 0usize;
         for ch in text.chars() {
@@ -2236,21 +2635,34 @@ where
         match bg_op() {
             Ok((value, report)) => return Ok(DispatchOutcome::Background { value, report }),
             Err(e) if e.is_terminal() => return Err(e),
-            Err(e) => return Err(BgInputError::RequiresForeground { reason: e.to_string() }),
+            Err(e) => {
+                return Err(BgInputError::RequiresForeground {
+                    reason: e.to_string(),
+                })
+            }
         }
     };
 
     match decide_foreground_fallback(&bg_reason, idle_guard.check()) {
         ForegroundFallbackDecision::AllowExplicitForeground { reason } => {
             let value = fg_op()?;
-            Ok(DispatchOutcome::ForegroundFallback { value, bg_reason: reason })
+            Ok(DispatchOutcome::ForegroundFallback {
+                value,
+                bg_reason: reason,
+            })
         }
         ForegroundFallbackDecision::RequiresForeground { reason } => {
             Err(BgInputError::RequiresForeground { reason })
         }
-        ForegroundFallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
-            Err(BgInputError::UserActive { idle_secs, threshold_secs, reason })
-        }
+        ForegroundFallbackDecision::RefuseUserActive {
+            reason,
+            idle_secs,
+            threshold_secs,
+        } => Err(BgInputError::UserActive {
+            idle_secs,
+            threshold_secs,
+            reason,
+        }),
     }
 }
 
@@ -2299,7 +2711,11 @@ where
         PointerRoute::GhostDisplayRoute => match ghost_op() {
             Ok(value) => return Ok(SmartPointerOutcome::GhostDisplay { value }),
             Err(e) if e.is_terminal() => return Err(e),
-            Err(e) => return Err(BgInputError::RequiresForeground { reason: e.to_string() }),
+            Err(e) => {
+                return Err(BgInputError::RequiresForeground {
+                    reason: e.to_string(),
+                })
+            }
         },
         PointerRoute::SignedBgPost => match signed_bg_op() {
             Ok((value, report)) => {
@@ -2309,7 +2725,11 @@ where
                 return Ok(SmartPointerOutcome::SignedBackground { value, report });
             }
             Err(e) if e.is_terminal() => return Err(e),
-            Err(e) => return Err(BgInputError::RequiresForeground { reason: e.to_string() }),
+            Err(e) => {
+                return Err(BgInputError::RequiresForeground {
+                    reason: e.to_string(),
+                })
+            }
         },
     };
 
@@ -2321,9 +2741,15 @@ where
         ForegroundFallbackDecision::RequiresForeground { reason } => {
             Err(BgInputError::RequiresForeground { reason })
         }
-        ForegroundFallbackDecision::RefuseUserActive { reason, idle_secs, threshold_secs } => {
-            Err(BgInputError::UserActive { idle_secs, threshold_secs, reason })
-        }
+        ForegroundFallbackDecision::RefuseUserActive {
+            reason,
+            idle_secs,
+            threshold_secs,
+        } => Err(BgInputError::UserActive {
+            idle_secs,
+            threshold_secs,
+            reason,
+        }),
     }
 }
 
@@ -2345,8 +2771,15 @@ mod tests {
 
     #[derive(Clone, Debug, PartialEq)]
     enum KeyOpLog {
-        PostRecord { psn: ProcessSerialNumber, kind: u8, window_id: u32 },
-        AxMain { pid: i32, window_id: u32 },
+        PostRecord {
+            psn: ProcessSerialNumber,
+            kind: u8,
+            window_id: u32,
+        },
+        AxMain {
+            pid: i32,
+            window_id: u32,
+        },
     }
 
     struct MockKeyOps {
@@ -2359,14 +2792,22 @@ mod tests {
     impl MockKeyOps {
         fn skylight() -> Self {
             Self {
-                psn: Some(ProcessSerialNumber { high_long_of_psn: 0, low_long_of_psn: 42 }),
+                psn: Some(ProcessSerialNumber {
+                    high_long_of_psn: 0,
+                    low_long_of_psn: 42,
+                }),
                 fail_post: false,
                 ax_main_ok: true,
                 log: Mutex::new(Vec::new()),
             }
         }
         fn unavailable(ax_main_ok: bool) -> Self {
-            Self { psn: None, fail_post: true, ax_main_ok, log: Mutex::new(Vec::new()) }
+            Self {
+                psn: None,
+                fail_post: true,
+                ax_main_ok,
+                log: Mutex::new(Vec::new()),
+            }
         }
         fn entries(&self) -> Vec<KeyOpLog> {
             self.log.lock().unwrap().clone()
@@ -2377,12 +2818,24 @@ mod tests {
         fn resolve_psn(&self, _pid: i32) -> Option<ProcessSerialNumber> {
             self.psn
         }
-        fn post_event_record(&self, psn: &ProcessSerialNumber, bytes: &[u8; SLPS_RECORD_LEN]) -> Result<(), i32> {
+        fn post_event_record(
+            &self,
+            psn: &ProcessSerialNumber,
+            bytes: &[u8; SLPS_RECORD_LEN],
+        ) -> Result<(), i32> {
             if self.fail_post {
                 return Err(-50);
             }
-            let wid = u32::from_ne_bytes(bytes[SLPS_OFFSET_WINDOW_ID..SLPS_OFFSET_WINDOW_ID + 4].try_into().unwrap());
-            self.log.lock().unwrap().push(KeyOpLog::PostRecord { psn: *psn, kind: bytes[SLPS_OFFSET_KIND], window_id: wid });
+            let wid = u32::from_ne_bytes(
+                bytes[SLPS_OFFSET_WINDOW_ID..SLPS_OFFSET_WINDOW_ID + 4]
+                    .try_into()
+                    .unwrap(),
+            );
+            self.log.lock().unwrap().push(KeyOpLog::PostRecord {
+                psn: *psn,
+                kind: bytes[SLPS_OFFSET_KIND],
+                window_id: wid,
+            });
             Ok(())
         }
         fn set_ax_main(&self, pid: i32, window_id: u32) -> bool {
@@ -2408,7 +2861,12 @@ mod tests {
 
     impl MockActivation {
         fn new(front: i32, cursor: (f64, f64)) -> Self {
-            Self { front_pid: Mutex::new(front), cursor: Mutex::new(cursor), fail_activate: false, log: Mutex::new(Vec::new()) }
+            Self {
+                front_pid: Mutex::new(front),
+                cursor: Mutex::new(cursor),
+                fail_activate: false,
+                log: Mutex::new(Vec::new()),
+            }
         }
         fn set_front(&self, pid: i32) {
             *self.front_pid.lock().unwrap() = pid;
@@ -2491,10 +2949,20 @@ mod tests {
 
     impl MockEventSink {
         fn ready() -> Self {
-            Self { mouse_ok: true, key_ok: true, fail_delivery: false, events: Mutex::new(Vec::new()) }
+            Self {
+                mouse_ok: true,
+                key_ok: true,
+                fail_delivery: false,
+                events: Mutex::new(Vec::new()),
+            }
         }
         fn unavailable() -> Self {
-            Self { mouse_ok: false, key_ok: false, fail_delivery: false, events: Mutex::new(Vec::new()) }
+            Self {
+                mouse_ok: false,
+                key_ok: false,
+                fail_delivery: false,
+                events: Mutex::new(Vec::new()),
+            }
         }
         fn events(&self) -> Vec<RecordedEvent> {
             self.events.lock().unwrap().clone()
@@ -2547,27 +3015,68 @@ mod tests {
             if self.fail_delivery {
                 return Err(BgInputError::DeliveryFailed("simulated scroll error".into()));
             }
-            self.events.lock().unwrap().push(RecordedEvent::Scroll { pid, window_id, global_pt, local_pt, dy, dx });
+            self.events.lock().unwrap().push(RecordedEvent::Scroll {
+                pid,
+                window_id,
+                global_pt,
+                local_pt,
+                dy,
+                dx,
+            });
             Ok(("SLEventPostToPid", AuthOutcome::Attached))
         }
-        fn post_key(&self, pid: i32, window_id: u32, code: u16, down: bool, flags: u64) -> Result<(&'static str, AuthOutcome), BgInputError> {
+        fn post_key(
+            &self,
+            pid: i32,
+            window_id: u32,
+            code: u16,
+            down: bool,
+            flags: u64,
+        ) -> Result<(&'static str, AuthOutcome), BgInputError> {
             if self.fail_delivery {
                 return Err(BgInputError::DeliveryFailed("simulated key error".into()));
             }
-            self.events.lock().unwrap().push(RecordedEvent::Key { pid, window_id, code, down, flags });
+            self.events.lock().unwrap().push(RecordedEvent::Key {
+                pid,
+                window_id,
+                code,
+                down,
+                flags,
+            });
             Ok(("SLEventPostToPid", AuthOutcome::Attached))
         }
-        fn post_unicode(&self, pid: i32, window_id: u32, ch: char, down: bool) -> Result<(&'static str, AuthOutcome), BgInputError> {
-            self.events.lock().unwrap().push(RecordedEvent::Unicode { pid, window_id, ch, down });
+        fn post_unicode(
+            &self,
+            pid: i32,
+            window_id: u32,
+            ch: char,
+            down: bool,
+        ) -> Result<(&'static str, AuthOutcome), BgInputError> {
+            self.events.lock().unwrap().push(RecordedEvent::Unicode {
+                pid,
+                window_id,
+                ch,
+                down,
+            });
             Ok(("SLEventPostToPid", AuthOutcome::Attached))
         }
     }
 
     fn target() -> BgTarget {
-        BgTarget { pid: 9001, window_id: 777, win_origin: (100.0, 50.0), win_size: (800.0, 600.0) }
+        BgTarget {
+            pid: 9001,
+            window_id: 777,
+            win_origin: (100.0, 50.0),
+            win_size: (800.0, 600.0),
+        }
     }
 
-    fn test_engine(sink: MockEventSink, key_ops: MockKeyOps, act: MockActivation, stop: Arc<AtomicBool>) -> BgPostEngine<MockEventSink, MockKeyOps, MockActivation> {
+    fn test_engine(
+        sink: MockEventSink,
+        key_ops: MockKeyOps,
+        act: MockActivation,
+        stop: Arc<AtomicBool>,
+    ) -> BgPostEngine<MockEventSink, MockKeyOps, MockActivation> {
         let s1 = stop.clone();
         let s2 = stop;
         BgPostEngine::with_backends(
@@ -2595,16 +3104,28 @@ mod tests {
         assert!(!c.can_window_key_scope());
         assert!(!c.has_auth_message_class);
         assert!(!c.has_idle_query);
-        assert!(matches!(missing.post_to_pid(123, std::ptr::dangling_mut::<c_void>()), Err(BgInputError::SymbolsUnavailable { .. })));
-        assert!(matches!(missing.set_window_location(std::ptr::dangling_mut::<c_void>(), (1.0, 2.0)), Err(BgInputError::SymbolsUnavailable { .. })));
-        assert!(matches!(SkyLightAuthenticator::evaluate_capabilities(c), AuthOutcome::Unavailable(_)));
+        assert!(matches!(
+            missing.post_to_pid(123, std::ptr::dangling_mut::<c_void>()),
+            Err(BgInputError::SymbolsUnavailable { .. })
+        ));
+        assert!(matches!(
+            missing.set_window_location(std::ptr::dangling_mut::<c_void>(), (1.0, 2.0)),
+            Err(BgInputError::SymbolsUnavailable { .. })
+        ));
+        assert!(matches!(
+            SkyLightAuthenticator::evaluate_capabilities(c),
+            AuthOutcome::Unavailable(_)
+        ));
     }
 
     #[test]
     fn empty_symbol_table_reports_all_unavailable() {
         let empty = SkyLightSymbols::empty();
         assert_eq!(empty.capabilities(), SkyLightCapabilities::default());
-        assert!(matches!(empty.post_to_pid(1, std::ptr::null_mut()), Err(BgInputError::DeliveryFailed(_))));
+        assert!(matches!(
+            empty.post_to_pid(1, std::ptr::null_mut()),
+            Err(BgInputError::DeliveryFailed(_))
+        ));
     }
 
     #[test]
@@ -2612,8 +3133,14 @@ mod tests {
         // Pure read-only dlopen/dlsym probe (zero GUI windows, zero OS events).
         let syms = SkyLightSymbols::load();
         let caps = syms.capabilities();
-        assert!(caps.has_cg_post_to_pid, "CoreGraphics CGEventPostToPid must resolve on macOS");
-        assert!(caps.has_idle_query, "CGEventSourceSecondsSinceLastEventType must resolve on macOS");
+        assert!(
+            caps.has_cg_post_to_pid,
+            "CoreGraphics CGEventPostToPid must resolve on macOS"
+        );
+        assert!(
+            caps.has_idle_query,
+            "CGEventSourceSecondsSinceLastEventType must resolve on macOS"
+        );
     }
 
     // --- 2. SLPS 0xf8 key record & WindowKeyScope RAII ---
@@ -2640,13 +3167,43 @@ mod tests {
             assert_eq!(scope.mode(), KeyScopeMode::SkyLightPsn);
             assert_eq!(coord.active_count(), 1);
             assert_eq!(ops.entries().len(), 2);
-            assert_eq!(ops.entries()[0], KeyOpLog::PostRecord { psn: ProcessSerialNumber { high_long_of_psn: 0, low_long_of_psn: 42 }, kind: 0x01, window_id: 777 });
-            assert_eq!(ops.entries()[1], KeyOpLog::PostRecord { psn: ProcessSerialNumber { high_long_of_psn: 0, low_long_of_psn: 42 }, kind: 0x02, window_id: 777 });
+            assert_eq!(
+                ops.entries()[0],
+                KeyOpLog::PostRecord {
+                    psn: ProcessSerialNumber {
+                        high_long_of_psn: 0,
+                        low_long_of_psn: 42
+                    },
+                    kind: 0x01,
+                    window_id: 777
+                }
+            );
+            assert_eq!(
+                ops.entries()[1],
+                KeyOpLog::PostRecord {
+                    psn: ProcessSerialNumber {
+                        high_long_of_psn: 0,
+                        low_long_of_psn: 42
+                    },
+                    kind: 0x02,
+                    window_id: 777
+                }
+            );
             scope.release();
             scope.release(); // idempotent!
             assert_eq!(coord.active_count(), 0);
             assert_eq!(ops.entries().len(), 3);
-            assert_eq!(ops.entries()[2], KeyOpLog::PostRecord { psn: ProcessSerialNumber { high_long_of_psn: 0, low_long_of_psn: 42 }, kind: 0x02, window_id: 777 });
+            assert_eq!(
+                ops.entries()[2],
+                KeyOpLog::PostRecord {
+                    psn: ProcessSerialNumber {
+                        high_long_of_psn: 0,
+                        low_long_of_psn: 42
+                    },
+                    kind: 0x02,
+                    window_id: 777
+                }
+            );
         }
         // Drop after explicit release must not post a second exit packet or underflow.
         assert_eq!(coord.active_count(), 0);
@@ -2660,7 +3217,13 @@ mod tests {
         {
             let scope = WindowKeyScope::enter_with_coordinator(9001, 777, &ops, &coord);
             assert_eq!(scope.mode(), KeyScopeMode::AxMainFallback);
-            assert_eq!(ops.entries(), vec![KeyOpLog::AxMain { pid: 9001, window_id: 777 }]);
+            assert_eq!(
+                ops.entries(),
+                vec![KeyOpLog::AxMain {
+                    pid: 9001,
+                    window_id: 777
+                }]
+            );
         }
         assert_eq!(coord.active_count(), 0);
     }
@@ -2672,8 +3235,11 @@ mod tests {
         let act = MockActivation::new(100, (50.0, 60.0));
         let reg = LeaseRegistry::new();
         let active_guard = UserIdleGuard::with_source(FakeIdleSource(0.5), 3.0);
-        let res = ActivationLease::acquire_foreground(200, &active_guard, false, "test fallback", &reg, &act);
-        assert!(matches!(res, Err(BgInputError::UserActive { idle_secs, threshold_secs, .. }) if (idle_secs - 0.5).abs() < 1e-6 && (threshold_secs - 3.0).abs() < 1e-6));
+        let res =
+            ActivationLease::acquire_foreground(200, &active_guard, false, "test fallback", &reg, &act);
+        assert!(
+            matches!(res, Err(BgInputError::UserActive { idle_secs, threshold_secs, .. }) if (idle_secs - 0.5).abs() < 1e-6 && (threshold_secs - 3.0).abs() < 1e-6)
+        );
         // Must NOT have activated or touched cursor or front_held!
         assert!(act.log().is_empty());
         assert_eq!(act.frontmost_pid(), 100);
@@ -2686,7 +3252,15 @@ mod tests {
         let reg = LeaseRegistry::new();
         let idle_guard = UserIdleGuard::with_source(FakeIdleSource(5.0), 3.0);
         {
-            let lease = ActivationLease::acquire_foreground(200, &idle_guard, false, "test fallback", &reg, &act).unwrap();
+            let lease = ActivationLease::acquire_foreground(
+                200,
+                &idle_guard,
+                false,
+                "test fallback",
+                &reg,
+                &act,
+            )
+            .unwrap();
             assert_eq!(lease.mode(), LeaseMode::Foreground);
             assert!(lease.activated_target());
             assert_eq!(lease.prev_pid(), 100);
@@ -2712,7 +3286,9 @@ mod tests {
         let reg = LeaseRegistry::new();
         let idle_guard = UserIdleGuard::with_source(FakeIdleSource(10.0), 3.0);
         {
-            let _lease = ActivationLease::acquire_foreground(200, &idle_guard, true, "raise stay", &reg, &act).unwrap();
+            let _lease =
+                ActivationLease::acquire_foreground(200, &idle_guard, true, "raise stay", &reg, &act)
+                    .unwrap();
         }
         assert_eq!(act.frontmost_pid(), 200);
         assert!(!act.log().contains(&ActLog::RestoreFront(100)));
@@ -2755,7 +3331,11 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
-        assert_eq!(max_seen.load(Ordering::SeqCst), 1, "at most one lease active concurrently");
+        assert_eq!(
+            max_seen.load(Ordering::SeqCst),
+            1,
+            "at most one lease active concurrently"
+        );
         assert_eq!(reg.active_count(), 0);
     }
 
@@ -2764,11 +3344,26 @@ mod tests {
     #[test]
     fn user_idle_guard_decisions() {
         let active = UserIdleGuard::with_source(FakeIdleSource(1.5), 3.0);
-        assert_eq!(active.check(), IdleDecision::UserActive { idle_secs: 1.5, threshold_secs: 3.0 });
-        assert!(matches!(active.require_idle("click"), Err(BgInputError::UserActive { .. })));
+        assert_eq!(
+            active.check(),
+            IdleDecision::UserActive {
+                idle_secs: 1.5,
+                threshold_secs: 3.0
+            }
+        );
+        assert!(matches!(
+            active.require_idle("click"),
+            Err(BgInputError::UserActive { .. })
+        ));
 
         let idle = UserIdleGuard::with_source(FakeIdleSource(3.0), 3.0);
-        assert_eq!(idle.check(), IdleDecision::Idle { idle_secs: 3.0, threshold_secs: 3.0 });
+        assert_eq!(
+            idle.check(),
+            IdleDecision::Idle {
+                idle_secs: 3.0,
+                threshold_secs: 3.0
+            }
+        );
         assert!(idle.require_idle("click").is_ok());
 
         let bypassed = UserIdleGuard::with_source(FakeIdleSource(0.0), 0.0);
@@ -2781,8 +3376,15 @@ mod tests {
     #[test]
     fn bg_click_stamps_window_local_and_global_coords_without_stealing_focus() {
         let stop = Arc::new(AtomicBool::new(false));
-        let eng = test_engine(MockEventSink::ready(), MockKeyOps::skylight(), MockActivation::new(100, (5.0, 5.0)), stop);
-        let rep = eng.click(target(), 40.0, 60.0, Button::Left, 1, FLAG_SHIFT, 20).unwrap();
+        let eng = test_engine(
+            MockEventSink::ready(),
+            MockKeyOps::skylight(),
+            MockActivation::new(100, (5.0, 5.0)),
+            stop,
+        );
+        let rep = eng
+            .click(target(), 40.0, 60.0, Button::Left, 1, FLAG_SHIFT, 20)
+            .unwrap();
         assert_eq!(rep.transport, "SLEventPostToPid");
         assert_eq!(rep.key_scope, KeyScopeMode::SkyLightPsn);
         assert_eq!(rep.auth, AuthOutcome::Attached);
@@ -2794,25 +3396,87 @@ mod tests {
         let evs = eng.sink.events();
         // Modifier down + 2 hover moves + mouse down + mouse up + modifier up = 6 events.
         assert_eq!(evs.len(), 6, "{evs:?}");
-        assert!(matches!(evs[0], RecordedEvent::Key { code: 56, down: true, flags: FLAG_SHIFT, .. }));
-        assert!(matches!(evs[3], RecordedEvent::Mouse { pid: 9001, window_id: 777, global_pt: (140.0, 110.0), local_pt: (40.0, 60.0), click_state: 1, event_number: 1, .. }));
-        assert!(matches!(evs[4], RecordedEvent::Mouse { pid: 9001, window_id: 777, global_pt: (140.0, 110.0), local_pt: (40.0, 60.0), click_state: 1, event_number: 1, .. }));
-        assert!(matches!(evs[5], RecordedEvent::Key { code: 56, down: false, flags: 0, .. }));
+        assert!(matches!(
+            evs[0],
+            RecordedEvent::Key {
+                code: 56,
+                down: true,
+                flags: FLAG_SHIFT,
+                ..
+            }
+        ));
+        assert!(matches!(
+            evs[3],
+            RecordedEvent::Mouse {
+                pid: 9001,
+                window_id: 777,
+                global_pt: (140.0, 110.0),
+                local_pt: (40.0, 60.0),
+                click_state: 1,
+                event_number: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            evs[4],
+            RecordedEvent::Mouse {
+                pid: 9001,
+                window_id: 777,
+                global_pt: (140.0, 110.0),
+                local_pt: (40.0, 60.0),
+                click_state: 1,
+                event_number: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            evs[5],
+            RecordedEvent::Key {
+                code: 56,
+                down: false,
+                flags: 0,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn bg_drag_and_scroll_respect_stop_and_release_cleanly() {
         let stop = Arc::new(AtomicBool::new(false));
-        let eng = test_engine(MockEventSink::ready(), MockKeyOps::skylight(), MockActivation::new(100, (0.0, 0.0)), stop.clone());
+        let eng = test_engine(
+            MockEventSink::ready(),
+            MockKeyOps::skylight(),
+            MockActivation::new(100, (0.0, 0.0)),
+            stop.clone(),
+        );
         let rep = eng.drag(target(), &[(10.0, 10.0), (50.0, 10.0)], 0, 50).unwrap();
         assert!(rep.events_posted >= 7); // move + down + >=5 interpolated drags + up
-        assert!(matches!(eng.sink.events().last(), Some(RecordedEvent::Mouse { local_pt: (50.0, 10.0), .. })));
+        assert!(matches!(
+            eng.sink.events().last(),
+            Some(RecordedEvent::Mouse {
+                local_pt: (50.0, 10.0),
+                ..
+            })
+        ));
 
         // Scroll splits 150 px into 60 + 60 + 30 chunks (plus initial hover move).
-        let eng2 = test_engine(MockEventSink::ready(), MockKeyOps::skylight(), MockActivation::new(100, (0.0, 0.0)), stop.clone());
+        let eng2 = test_engine(
+            MockEventSink::ready(),
+            MockKeyOps::skylight(),
+            MockActivation::new(100, (0.0, 0.0)),
+            stop.clone(),
+        );
         let rep2 = eng2.scroll(target(), 200.0, 200.0, -150, 0).unwrap();
         assert_eq!(rep2.events_posted, 4);
-        let dys: Vec<i32> = eng2.sink.events().into_iter().filter_map(|e| match e { RecordedEvent::Scroll { dy, .. } => Some(dy), _ => None }).collect();
+        let dys: Vec<i32> = eng2
+            .sink
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                RecordedEvent::Scroll { dy, .. } => Some(dy),
+                _ => None,
+            })
+            .collect();
         assert_eq!(dys, vec![-60, -60, -30]);
 
         // Stop mid-click always releases mouse button and returns Stopped.
@@ -2838,30 +3502,51 @@ mod tests {
                 }
             }),
         );
-        let err = eng3.click(target(), 20.0, 20.0, Button::Left, 2, 0, 100).unwrap_err();
+        let err = eng3
+            .click(target(), 20.0, 20.0, Button::Left, 2, 0, 100)
+            .unwrap_err();
         assert!(matches!(err, BgInputError::Stopped(_)));
         // Must have posted MouseUp after MouseDown before returning Stopped!
         let last = eng3.sink.events().pop().unwrap();
-        assert!(matches!(last, RecordedEvent::Mouse { ty, .. } if ty == CGEventType::LeftMouseUp as u32));
+        assert!(
+            matches!(last, RecordedEvent::Mouse { ty, .. } if ty == CGEventType::LeftMouseUp as u32)
+        );
     }
 
     #[test]
     fn bg_engine_enforces_system_chords_own_pid_and_bounds() {
         let stop = Arc::new(AtomicBool::new(false));
-        let eng = test_engine(MockEventSink::ready(), MockKeyOps::skylight(), MockActivation::new(100, (0.0, 0.0)), stop);
+        let eng = test_engine(
+            MockEventSink::ready(),
+            MockKeyOps::skylight(),
+            MockActivation::new(100, (0.0, 0.0)),
+            stop,
+        );
 
         // System chords refused.
         for c in ["cmd+tab", "command+space", "ctrl+cmd+q", "cmd+shift+4"] {
-            assert!(matches!(eng.key_chord(target(), c, 1), Err(BgInputError::Refused(_))), "{c} must be refused");
+            assert!(
+                matches!(eng.key_chord(target(), c, 1), Err(BgInputError::Refused(_))),
+                "{c} must be refused"
+            );
         }
         assert!(eng.sink.events().is_empty());
 
         // Own pid refused.
-        let self_tgt = BgTarget { pid: 4242, ..target() };
-        assert!(matches!(eng.click(self_tgt, 10.0, 10.0, Button::Left, 1, 0, 0), Err(BgInputError::Refused(_))));
+        let self_tgt = BgTarget {
+            pid: 4242,
+            ..target()
+        };
+        assert!(matches!(
+            eng.click(self_tgt, 10.0, 10.0, Button::Left, 1, 0, 0),
+            Err(BgInputError::Refused(_))
+        ));
 
         // Out-of-bounds local point refused.
-        assert!(matches!(eng.click(target(), 900.0, 10.0, Button::Left, 1, 0, 0), Err(BgInputError::InvalidInput(_))));
+        assert!(matches!(
+            eng.click(target(), 900.0, 10.0, Button::Left, 1, 0, 0),
+            Err(BgInputError::InvalidInput(_))
+        ));
 
         // Normal chord & typing succeed cleanly.
         assert!(eng.key_chord(target(), "cmd+s", 1).is_ok());
@@ -2877,12 +3562,20 @@ mod tests {
         let active_guard = UserIdleGuard::with_source(FakeIdleSource(0.2), 3.0);
 
         // 1. Background succeeds even when user is active -> zero foreground calls!
-        let eng = test_engine(MockEventSink::ready(), MockKeyOps::skylight(), MockActivation::new(100, (0.0, 0.0)), stop.clone());
+        let eng = test_engine(
+            MockEventSink::ready(),
+            MockKeyOps::skylight(),
+            MockActivation::new(100, (0.0, 0.0)),
+            stop.clone(),
+        );
         let fg_called = AtomicBool::new(false);
         let out = dispatch_bg_or_fg(
             false,
             &active_guard,
-            || eng.click(target(), 10.0, 10.0, Button::Left, 1, 0, 0).map(|r| ((), r)),
+            || {
+                eng.click(target(), 10.0, 10.0, Button::Left, 1, 0, 0)
+                    .map(|r| ((), r))
+            },
             || {
                 fg_called.store(true, Ordering::SeqCst);
                 Ok(())
@@ -2893,12 +3586,21 @@ mod tests {
         assert!(!fg_called.load(Ordering::SeqCst));
 
         // 2. Background unavailable + user active -> returns RequiresForeground (fg NOT called).
-        let unavail = test_engine(MockEventSink::unavailable(), MockKeyOps::skylight(), MockActivation::new(100, (0.0, 0.0)), stop.clone());
+        let unavail = test_engine(
+            MockEventSink::unavailable(),
+            MockKeyOps::skylight(),
+            MockActivation::new(100, (0.0, 0.0)),
+            stop.clone(),
+        );
         let fg_called = AtomicBool::new(false);
         let err = dispatch_bg_or_fg(
             false,
             &active_guard,
-            || unavail.click(target(), 10.0, 10.0, Button::Left, 1, 0, 0).map(|r| ((), r)),
+            || {
+                unavail
+                    .click(target(), 10.0, 10.0, Button::Left, 1, 0, 0)
+                    .map(|r| ((), r))
+            },
             || {
                 fg_called.store(true, Ordering::SeqCst);
                 Ok(())
@@ -2913,7 +3615,11 @@ mod tests {
         let err = dispatch_bg_or_fg(
             false,
             &idle_guard,
-            || unavail.click(target(), 10.0, 10.0, Button::Left, 1, 0, 0).map(|r| (42usize, r)),
+            || {
+                unavail
+                    .click(target(), 10.0, 10.0, Button::Left, 1, 0, 0)
+                    .map(|r| (42usize, r))
+            },
             || {
                 fg_called.store(true, Ordering::SeqCst);
                 Ok(42usize)
@@ -2936,7 +3642,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(matches!(out, DispatchOutcome::ForegroundFallback { value: 42, .. }));
+        assert!(matches!(
+            out,
+            DispatchOutcome::ForegroundFallback { value: 42, .. }
+        ));
         assert!(fg_called.load(Ordering::SeqCst));
 
         // 4. Terminal error (system chord refusal) MUST NOT fall back even when user is idle!
@@ -2959,7 +3668,12 @@ mod tests {
     fn bg_move_and_drag_stop_rewind_and_raii_panic_unwind() {
         // 1. Background move_mouse stamps both global and window-local coordinates.
         let stop = Arc::new(AtomicBool::new(false));
-        let eng = test_engine(MockEventSink::ready(), MockKeyOps::skylight(), MockActivation::new(100, (0.0, 0.0)), stop);
+        let eng = test_engine(
+            MockEventSink::ready(),
+            MockKeyOps::skylight(),
+            MockActivation::new(100, (0.0, 0.0)),
+            stop,
+        );
         let rep = eng.move_mouse(target(), 25.0, 35.0, 0).unwrap();
         assert_eq!(rep.events_posted, 1);
         assert_eq!(
@@ -2998,7 +3712,9 @@ mod tests {
                 }
             }),
         );
-        let err = eng_drag.drag(target(), &[(10.0, 20.0), (100.0, 20.0)], 0, 100).unwrap_err();
+        let err = eng_drag
+            .drag(target(), &[(10.0, 20.0), (100.0, 20.0)], 0, 100)
+            .unwrap_err();
         assert!(matches!(err, BgInputError::Stopped(_)));
         let evs = eng_drag.sink.events();
         let last = evs.last().unwrap();
@@ -3014,7 +3730,9 @@ mod tests {
         let coord = KeyScopeCoordinator::new();
         let idle = UserIdleGuard::with_source(FakeIdleSource(9.0), 3.0);
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _lease = ActivationLease::acquire_foreground(200, &idle, false, "panic test", &reg, &act).unwrap();
+            let _lease =
+                ActivationLease::acquire_foreground(200, &idle, false, "panic test", &reg, &act)
+                    .unwrap();
             let _scope = WindowKeyScope::enter_with_coordinator(200, 555, &ops, &coord);
             panic!("simulated mid-step unwind");
         }));
@@ -3030,9 +3748,19 @@ mod tests {
         let act = MockActivation::new(200, (10.0, 20.0));
         let reg = LeaseRegistry::new();
         let active_guard = UserIdleGuard::with_source(FakeIdleSource(0.1), 3.0);
-        let res = ActivationLease::acquire_foreground(200, &active_guard, false, "same-app fg click", &reg, &act);
+        let res = ActivationLease::acquire_foreground(
+            200,
+            &active_guard,
+            false,
+            "same-app fg click",
+            &reg,
+            &act,
+        );
         assert!(matches!(res, Err(BgInputError::UserActive { .. })));
-        assert!(act.log().is_empty(), "must not touch front_held or cursor when user is active");
+        assert!(
+            act.log().is_empty(),
+            "must not touch front_held or cursor when user is active"
+        );
         assert_eq!(reg.active_count(), 0);
     }
 
@@ -3044,8 +3772,12 @@ mod tests {
             events: Mutex<Vec<RecordedEvent>>,
         }
         impl BgEventSink for FailOnNthMouse {
-            fn can_post_mouse(&self) -> bool { true }
-            fn can_post_keyboard(&self) -> bool { true }
+            fn can_post_mouse(&self) -> bool {
+                true
+            }
+            fn can_post_keyboard(&self) -> bool {
+                true
+            }
             fn post_mouse(
                 &self,
                 pid: i32,
@@ -3074,20 +3806,51 @@ mod tests {
                 });
                 Ok(("SLEventPostToPid", AuthOutcome::Attached))
             }
-            fn post_scroll(&self, _: i32, _: u32, _: (f64, f64), _: (f64, f64), _: i32, _: i32) -> Result<(&'static str, AuthOutcome), BgInputError> {
+            fn post_scroll(
+                &self,
+                _: i32,
+                _: u32,
+                _: (f64, f64),
+                _: (f64, f64),
+                _: i32,
+                _: i32,
+            ) -> Result<(&'static str, AuthOutcome), BgInputError> {
                 Ok(("SLEventPostToPid", AuthOutcome::Attached))
             }
-            fn post_key(&self, pid: i32, window_id: u32, code: u16, down: bool, flags: u64) -> Result<(&'static str, AuthOutcome), BgInputError> {
-                self.events.lock().unwrap().push(RecordedEvent::Key { pid, window_id, code, down, flags });
+            fn post_key(
+                &self,
+                pid: i32,
+                window_id: u32,
+                code: u16,
+                down: bool,
+                flags: u64,
+            ) -> Result<(&'static str, AuthOutcome), BgInputError> {
+                self.events.lock().unwrap().push(RecordedEvent::Key {
+                    pid,
+                    window_id,
+                    code,
+                    down,
+                    flags,
+                });
                 Ok(("SLEventPostToPid", AuthOutcome::Attached))
             }
-            fn post_unicode(&self, _: i32, _: u32, _: char, _: bool) -> Result<(&'static str, AuthOutcome), BgInputError> {
+            fn post_unicode(
+                &self,
+                _: i32,
+                _: u32,
+                _: char,
+                _: bool,
+            ) -> Result<(&'static str, AuthOutcome), BgInputError> {
                 Ok(("SLEventPostToPid", AuthOutcome::Attached))
             }
         }
 
         // Mouse call 0 = hover, 1 = LeftMouseDown, 2 = first LeftMouseDragged (fails!).
-        let sink = FailOnNthMouse { fail_on: 2, calls: AtomicUsize::new(0), events: Mutex::new(Vec::new()) };
+        let sink = FailOnNthMouse {
+            fail_on: 2,
+            calls: AtomicUsize::new(0),
+            events: Mutex::new(Vec::new()),
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let eng = BgPostEngine::with_backends(
             sink,
@@ -3097,11 +3860,24 @@ mod tests {
             Arc::new(move || stop.load(Ordering::SeqCst)),
             Arc::new(|_| true),
         );
-        let err = eng.drag(target(), &[(10.0, 20.0), (80.0, 20.0)], FLAG_SHIFT, 60).unwrap_err();
+        let err = eng
+            .drag(target(), &[(10.0, 20.0), (80.0, 20.0)], FLAG_SHIFT, 60)
+            .unwrap_err();
         assert!(matches!(err, BgInputError::DeliveryFailed(_)));
         let evs = eng.sink.events.lock().unwrap().clone();
         assert!(evs.iter().any(|e| matches!(e, RecordedEvent::Mouse { ty, local_pt: (10.0, 20.0), .. } if *ty == CGEventType::LeftMouseUp as u32)), "button up must be posted at start point: {evs:?}");
-        assert!(matches!(evs.last(), Some(RecordedEvent::Key { code: 56, down: false, flags: 0, .. })), "held Shift modifier must be released: {evs:?}");
+        assert!(
+            matches!(
+                evs.last(),
+                Some(RecordedEvent::Key {
+                    code: 56,
+                    down: false,
+                    flags: 0,
+                    ..
+                })
+            ),
+            "held Shift modifier must be released: {evs:?}"
+        );
     }
 
     #[test]
@@ -3112,12 +3888,24 @@ mod tests {
         let act = Arc::new(MockActivation::new(100, (12.0, 34.0)));
         struct ArcAct(Arc<MockActivation>);
         impl ActivationBackend for ArcAct {
-            fn frontmost_pid(&self) -> i32 { self.0.frontmost_pid() }
-            fn cursor_pos(&self) -> (f64, f64) { self.0.cursor_pos() }
-            fn activate_pid(&self, pid: i32) -> bool { self.0.activate_pid(pid) }
-            fn restore_frontmost(&self, pid: i32) -> bool { self.0.restore_frontmost(pid) }
-            fn restore_cursor(&self, pos: (f64, f64)) { self.0.restore_cursor(pos) }
-            fn set_front_held(&self, held: bool) { self.0.set_front_held(held) }
+            fn frontmost_pid(&self) -> i32 {
+                self.0.frontmost_pid()
+            }
+            fn cursor_pos(&self) -> (f64, f64) {
+                self.0.cursor_pos()
+            }
+            fn activate_pid(&self, pid: i32) -> bool {
+                self.0.activate_pid(pid)
+            }
+            fn restore_frontmost(&self, pid: i32) -> bool {
+                self.0.restore_frontmost(pid)
+            }
+            fn restore_cursor(&self, pos: (f64, f64)) {
+                self.0.restore_cursor(pos)
+            }
+            fn set_front_held(&self, held: bool) {
+                self.0.set_front_held(held)
+            }
         }
 
         let idle_guard = UserIdleGuard::with_source(FakeIdleSource(8.0), 3.0);
@@ -3135,7 +3923,15 @@ mod tests {
 
         {
             // Outer Foreground lease holds target pid 9001 in front.
-            let _fg_lease = ActivationLease::acquire_foreground(9001, &idle_guard, false, "raise", &shared_reg, &*act).unwrap();
+            let _fg_lease = ActivationLease::acquire_foreground(
+                9001,
+                &idle_guard,
+                false,
+                "raise",
+                &shared_reg,
+                &*act,
+            )
+            .unwrap();
             assert_eq!(act.frontmost_pid(), 9001);
             assert_eq!(shared_reg.active_count(), 1);
 
@@ -3165,7 +3961,15 @@ mod tests {
         let reg = LeaseRegistry::new();
         let idle_guard = UserIdleGuard::with_source(FakeIdleSource(6.0), 3.0);
         {
-            let lease = ActivationLease::acquire_foreground(200, &idle_guard, false, "already-front click", &reg, &act).unwrap();
+            let lease = ActivationLease::acquire_foreground(
+                200,
+                &idle_guard,
+                false,
+                "already-front click",
+                &reg,
+                &act,
+            )
+            .unwrap();
             assert!(!lease.activated_target());
             assert_eq!(lease.prev_pid(), 200);
         }
@@ -3194,7 +3998,11 @@ mod tests {
         // count=5 clamps to 3: 2 hover sleeps + 3 hold sleeps + 2 inter-click sleeps = 7 (not 8!).
         let rep = eng.click(target(), 20.0, 20.0, Button::Left, 5, 0, 20).unwrap();
         assert_eq!(rep.events_posted, 8); // 2 hovers + 3 * (down + up)
-        assert_eq!(sleeps.load(Ordering::SeqCst), 7, "no extra trailing sleep after 3rd clamped click");
+        assert_eq!(
+            sleeps.load(Ordering::SeqCst),
+            7,
+            "no extra trailing sleep after 3rd clamped click"
+        );
     }
 
     #[test]
@@ -3231,7 +4039,10 @@ mod tests {
         assert_eq!(idle_guard_threshold(false, false, 3.0), 3.0);
         assert_eq!(idle_guard_threshold(false, true, 5.0), 5.0);
         // Non-finite env value falls back safely to default.
-        assert_eq!(idle_guard_threshold(false, false, f64::NAN), DEFAULT_IDLE_THRESHOLD_SECS);
+        assert_eq!(
+            idle_guard_threshold(false, false, f64::NAN),
+            DEFAULT_IDLE_THRESHOLD_SECS
+        );
     }
 
     #[test]
@@ -3243,19 +4054,41 @@ mod tests {
         }
         impl IdleSource for TapBackedIdle {
             fn hid_idle_secs(&self) -> f64 {
-                crate::stop::compute_effective_idle_secs(true, Some(self.tap_idle), Some(self.os_idle), self.since_syn)
+                crate::stop::compute_effective_idle_secs(
+                    true,
+                    Some(self.tap_idle),
+                    Some(self.os_idle),
+                    self.since_syn,
+                )
             }
         }
 
         // Axle just posted 0.03s ago, resetting OS HID idle to 0.03s, while real user has been idle 20s.
-        let non_poisoned = UserIdleGuard::with_source(TapBackedIdle { tap_idle: 20.0, os_idle: 0.03, since_syn: Some(0.03) }, 3.0);
+        let non_poisoned = UserIdleGuard::with_source(
+            TapBackedIdle {
+                tap_idle: 20.0,
+                os_idle: 0.03,
+                since_syn: Some(0.03),
+            },
+            3.0,
+        );
         assert!(non_poisoned.check().allows_foreground());
         assert!(non_poisoned.require_idle("follow-up step").is_ok());
 
         // Real physical user typed 0.1s ago -> MUST refuse automatic foreground fallback!
-        let real_active = UserIdleGuard::with_source(TapBackedIdle { tap_idle: 0.1, os_idle: 0.1, since_syn: Some(0.2) }, 3.0);
+        let real_active = UserIdleGuard::with_source(
+            TapBackedIdle {
+                tap_idle: 0.1,
+                os_idle: 0.1,
+                since_syn: Some(0.2),
+            },
+            3.0,
+        );
         assert!(real_active.check().is_user_active());
-        assert!(matches!(real_active.require_idle("auto fallback"), Err(BgInputError::UserActive { .. })));
+        assert!(matches!(
+            real_active.require_idle("auto fallback"),
+            Err(BgInputError::UserActive { .. })
+        ));
     }
 
     #[test]
@@ -3264,7 +4097,9 @@ mod tests {
         let reg = LeaseRegistry::new();
         let idle = UserIdleGuard::with_source(FakeIdleSource(10.0), 3.0);
         {
-            let mut lease = ActivationLease::acquire_foreground(200, &idle, false, "raise stay", &reg, &act).unwrap();
+            let mut lease =
+                ActivationLease::acquire_foreground(200, &idle, false, "raise stay", &reg, &act)
+                    .unwrap();
             lease.set_keep_front(true);
             assert_eq!(act.frontmost_pid(), 200);
         }
@@ -3276,31 +4111,66 @@ mod tests {
         assert_eq!(reg.active_count(), 0);
 
         // Log lines accurately describe restored vs kept-in-front vs unchanged.
-        let restored = ActivationLease::<MockActivation>::release_log_line(200, 15, 100, true, false, true);
+        let restored =
+            ActivationLease::<MockActivation>::release_log_line(200, 15, 100, true, false, true);
         assert!(restored.contains("restored front app to 100"));
         assert!(!restored.contains("kept in front"));
 
         let kept = ActivationLease::<MockActivation>::release_log_line(200, 15, 100, true, true, false);
         assert!(kept.contains("kept in front (keep_front=true)"));
-        assert!(!kept.contains("restored front app"), "keep_front log must not falsely claim restore: {kept}");
+        assert!(
+            !kept.contains("restored front app"),
+            "keep_front log must not falsely claim restore: {kept}"
+        );
 
-        let unchanged = ActivationLease::<MockActivation>::release_log_line(200, 15, 200, false, false, false);
+        let unchanged =
+            ActivationLease::<MockActivation>::release_log_line(200, 15, 200, false, false, false);
         assert!(unchanged.contains("front app unchanged"));
-        assert!(!unchanged.contains("restored front app"), "already-front log must not falsely claim restore: {unchanged}");
+        assert!(
+            !unchanged.contains("restored front app"),
+            "already-front log must not falsely claim restore: {unchanged}"
+        );
     }
 
     #[test]
     fn use_mode_front_bypasses_idle_guard_while_background_protects_active_user() {
         // Background mode protects active user on unrequested fallback.
-        assert_eq!(idle_guard_threshold_for_mode(UseMode::Background, false, false, 3.0), 3.0);
-        assert_eq!(idle_guard_threshold_for_mode(UseMode::Background, true, false, 3.0), 0.0);
-        assert_eq!(idle_guard_threshold_for_mode(UseMode::Background, true, true, 3.0), 3.0);
-        assert!(should_try_bg_pointer_for_mode(UseMode::Background, true, true, false, 0));
+        assert_eq!(
+            idle_guard_threshold_for_mode(UseMode::Background, false, false, 3.0),
+            3.0
+        );
+        assert_eq!(
+            idle_guard_threshold_for_mode(UseMode::Background, true, false, 3.0),
+            0.0
+        );
+        assert_eq!(
+            idle_guard_threshold_for_mode(UseMode::Background, true, true, 3.0),
+            3.0
+        );
+        assert!(should_try_bg_pointer_for_mode(
+            UseMode::Background,
+            true,
+            true,
+            false,
+            0
+        ));
 
         // Front mode bypasses UserIdleGuard and skips experimental background pointer posting.
-        assert_eq!(idle_guard_threshold_for_mode(UseMode::Front, false, false, 3.0), 0.0);
-        assert_eq!(idle_guard_threshold_for_mode(UseMode::Front, false, true, 3.0), 0.0);
-        assert!(!should_try_bg_pointer_for_mode(UseMode::Front, true, true, false, 0));
+        assert_eq!(
+            idle_guard_threshold_for_mode(UseMode::Front, false, false, 3.0),
+            0.0
+        );
+        assert_eq!(
+            idle_guard_threshold_for_mode(UseMode::Front, false, true, 3.0),
+            0.0
+        );
+        assert!(!should_try_bg_pointer_for_mode(
+            UseMode::Front,
+            true,
+            true,
+            false,
+            0
+        ));
 
         // End-to-end ActivationLease check while user is actively typing (0.1s idle):
         let act = MockActivation::new(100, (12.0, 34.0));
@@ -3323,7 +4193,9 @@ mod tests {
             idle_guard_threshold_for_mode(UseMode::Front, false, false, 3.0),
         );
         {
-            let lease = ActivationLease::acquire_foreground(200, &front_guard, false, "front use", &reg, &act).unwrap();
+            let lease =
+                ActivationLease::acquire_foreground(200, &front_guard, false, "front use", &reg, &act)
+                    .unwrap();
             assert_eq!(lease.mode(), LeaseMode::Foreground);
             assert_eq!(act.frontmost_pid(), 200);
         }
@@ -3341,29 +4213,48 @@ mod tests {
         // + SLEventSetAuthenticationMessage round-trip via SLEventCopyAuthenticationMessage.
         let syms = SkyLightSymbols::load();
         let caps = syms.capabilities();
-        assert!(caps.can_sign_events(), "macOS SkyLight signing SPIs must resolve dynamically: {caps:?}");
-        assert!(signed_auth_available(), "cached SLSSigningKey must initialize cleanly");
+        assert!(
+            caps.can_sign_events(),
+            "macOS SkyLight signing SPIs must resolve dynamically: {caps:?}"
+        );
+        assert!(
+            signed_auth_available(),
+            "cached SLSSigningKey must initialize cleanly"
+        );
 
         let auth = SkyLightAuthenticator::from_symbols(syms);
         let src = CGEventSource::new(CGEventSourceStateID::Private).expect("Private CGEventSource");
-        let ev = CGEvent::new_mouse_event(src, CGEventType::LeftMouseDown, CgPoint::new(10.0, 20.0), CGMouseButton::Left)
-            .expect("in-memory CGEvent");
+        let ev = CGEvent::new_mouse_event(
+            src,
+            CGEventType::LeftMouseDown,
+            CgPoint::new(10.0, 20.0),
+            CGMouseButton::Left,
+        )
+        .expect("in-memory CGEvent");
         let ptr = ev.as_ptr() as *mut c_void;
 
         // First call signs and attaches the message.
         assert_eq!(auth.authenticate(ptr, 9001, 777), AuthOutcome::Attached);
 
         // Verify SLEventCopyAuthenticationMessage reads back a non-null signed payload.
-        let copy_fn = syms.sl_event_copy_auth_message.expect("SLEventCopyAuthenticationMessage");
+        let copy_fn = syms
+            .sl_event_copy_auth_message
+            .expect("SLEventCopyAuthenticationMessage");
         let copied = unsafe { copy_fn(ptr as *const c_void) };
-        assert!(!copied.is_null(), "signed SLSEventAuthenticationMessage must be attached to event");
+        assert!(
+            !copied.is_null(),
+            "signed SLSEventAuthenticationMessage must be attached to event"
+        );
         unsafe { core_foundation::base::CFRelease(copied) };
 
         // Second call preserves the already-attached authentication message.
         assert_eq!(auth.authenticate(ptr, 9001, 777), AuthOutcome::Attached);
 
         // Null event pointer returns Unavailable safely without dereferencing.
-        assert!(matches!(auth.authenticate(std::ptr::null_mut(), 9001, 777), AuthOutcome::Unavailable(_)));
+        assert!(matches!(
+            auth.authenticate(std::ptr::null_mut(), 9001, 777),
+            AuthOutcome::Unavailable(_)
+        ));
     }
 
     #[test]
@@ -3408,8 +4299,15 @@ mod tests {
         });
         let before = SET_CALLED.load(Ordering::SeqCst);
         let auth_nk = SkyLightAuthenticator::from_symbols(syms_nk);
-        assert_eq!(auth_nk.authenticate(std::ptr::dangling_mut::<c_void>(), 10, 20), AuthOutcome::DelegatedToWindowServer);
-        assert_eq!(SET_CALLED.load(Ordering::SeqCst), before, "must not attach when signing key is null");
+        assert_eq!(
+            auth_nk.authenticate(std::ptr::dangling_mut::<c_void>(), 10, 20),
+            AuthOutcome::DelegatedToWindowServer
+        );
+        assert_eq!(
+            SET_CALLED.load(Ordering::SeqCst),
+            before,
+            "must not attach when signing key is null"
+        );
 
         // Case 2: SLSSigningKeyCreateAuthenticationMessageForEvent returns null -> DelegatedToWindowServer.
         static SYMS_NULL_MSG: OnceLock<SkyLightSymbols> = OnceLock::new();
@@ -3422,8 +4320,15 @@ mod tests {
             ..SkyLightSymbols::empty()
         });
         let auth_nm = SkyLightAuthenticator::from_symbols(syms_nm);
-        assert_eq!(auth_nm.authenticate(std::ptr::dangling_mut::<c_void>(), 10, 20), AuthOutcome::DelegatedToWindowServer);
-        assert_eq!(SET_CALLED.load(Ordering::SeqCst), before, "must not attach null auth message");
+        assert_eq!(
+            auth_nm.authenticate(std::ptr::dangling_mut::<c_void>(), 10, 20),
+            AuthOutcome::DelegatedToWindowServer
+        );
+        assert_eq!(
+            SET_CALLED.load(Ordering::SeqCst),
+            before,
+            "must not attach null auth message"
+        );
 
         // Case 3: Both succeed -> attaches via SLEventSetAuthenticationMessage and returns Attached.
         static SYMS_OK: OnceLock<SkyLightSymbols> = OnceLock::new();
@@ -3436,17 +4341,29 @@ mod tests {
             ..SkyLightSymbols::empty()
         });
         let auth_ok = SkyLightAuthenticator::from_symbols(syms_ok);
-        assert_eq!(auth_ok.authenticate(std::ptr::dangling_mut::<c_void>(), 10, 20), AuthOutcome::Attached);
+        assert_eq!(
+            auth_ok.authenticate(std::ptr::dangling_mut::<c_void>(), 10, 20),
+            AuthOutcome::Attached
+        );
         assert_eq!(SET_CALLED.load(Ordering::SeqCst), before + 1);
 
         // Capability evaluator covers Unavailable / Delegated / Attached cleanly.
         let mut c = SkyLightCapabilities::default();
-        assert!(matches!(SkyLightAuthenticator::evaluate_capabilities(c), AuthOutcome::Unavailable(_)));
+        assert!(matches!(
+            SkyLightAuthenticator::evaluate_capabilities(c),
+            AuthOutcome::Unavailable(_)
+        ));
         c.has_auth_message_class = true;
         c.has_set_auth_message = true;
-        assert_eq!(SkyLightAuthenticator::evaluate_capabilities(c), AuthOutcome::DelegatedToWindowServer);
+        assert_eq!(
+            SkyLightAuthenticator::evaluate_capabilities(c),
+            AuthOutcome::DelegatedToWindowServer
+        );
         c.has_signing_key = true;
-        assert_eq!(SkyLightAuthenticator::evaluate_capabilities(c), AuthOutcome::Attached);
+        assert_eq!(
+            SkyLightAuthenticator::evaluate_capabilities(c),
+            AuthOutcome::Attached
+        );
     }
 
     #[test]
@@ -3468,7 +4385,10 @@ mod tests {
         let syms = SkyLightSymbols::load();
         let mouse_syms = syms.capabilities().can_bg_mouse();
         let sign_ok = signed_auth_available();
-        assert!(mouse_syms && sign_ok, "macOS SkyLight bg mouse & signing SPIs must resolve");
+        assert!(
+            mouse_syms && sign_ok,
+            "macOS SkyLight bg mouse & signing SPIs must resolve"
+        );
         assert_eq!(
             decide_pointer_route(PointerRouteContext {
                 smart_bg_pointer: resolve_bg_pointer_active(true, false, None),
@@ -3507,9 +4427,18 @@ mod tests {
         );
         // When no AXLE_BG_POINTER/AXLE_BG_INPUT env override is set, verify the system wrapper too.
         if std::env::var_os("AXLE_BG_POINTER").is_none() && std::env::var_os("AXLE_BG_INPUT").is_none() {
-            assert_eq!(decide_system_pointer_route(false, UseMode::Background, false, 0, 777), PointerRoute::ForegroundLease);
-            assert_eq!(decide_system_pointer_route(true, UseMode::Background, false, 100, 777), PointerRoute::ForegroundLease);
-            assert_eq!(decide_system_pointer_route(true, UseMode::Background, false, 0, 777), PointerRoute::SignedBgPost);
+            assert_eq!(
+                decide_system_pointer_route(false, UseMode::Background, false, 0, 777),
+                PointerRoute::ForegroundLease
+            );
+            assert_eq!(
+                decide_system_pointer_route(true, UseMode::Background, false, 100, 777),
+                PointerRoute::ForegroundLease
+            );
+            assert_eq!(
+                decide_system_pointer_route(true, UseMode::Background, false, 0, 777),
+                PointerRoute::SignedBgPost
+            );
         }
     }
 
@@ -3547,7 +4476,13 @@ mod tests {
             || panic!("fg must not run when signed bg verified"),
         )
         .unwrap();
-        assert_eq!(out, SmartPointerOutcome::SignedBackground { value: "signed-ok", report: rep.clone() });
+        assert_eq!(
+            out,
+            SmartPointerOutcome::SignedBackground {
+                value: "signed-ok",
+                report: rep.clone()
+            }
+        );
 
         // 3. SignedBgPost delivery ok without AX delta -> still returns SignedBackground (never silently escalates!).
         let r3 = rep.clone();
@@ -3560,7 +4495,13 @@ mod tests {
             || panic!("must NOT escalate to foreground on absent AX delta"),
         )
         .unwrap();
-        assert!(matches!(out, SmartPointerOutcome::SignedBackground { value: "delivered", .. }));
+        assert!(matches!(
+            out,
+            SmartPointerOutcome::SignedBackground {
+                value: "delivered",
+                ..
+            }
+        ));
 
         // 4. SignedBgPost delivery failure + user IDLE -> returns RequiresForeground (zero silent fallback!).
         let err = dispatch_smart_pointer::<&str, _, _, _, _, _>(
@@ -3597,7 +4538,13 @@ mod tests {
             || Ok("fg-direct"),
         )
         .unwrap();
-        assert!(matches!(out, SmartPointerOutcome::Foreground { value: "fg-direct", .. }));
+        assert!(matches!(
+            out,
+            SmartPointerOutcome::Foreground {
+                value: "fg-direct",
+                ..
+            }
+        ));
 
         let err = dispatch_smart_pointer::<&str, _, _, _, _, _>(
             PointerRoute::ForegroundLease,

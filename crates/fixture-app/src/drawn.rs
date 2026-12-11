@@ -10,6 +10,7 @@
 //! - a spinner (right) repainted every 120 ms: pixels that change by themselves;
 //! - a label `drawn-log` (AX) with the last event, "#N …"; every event also goes to stderr
 //!   as "drawn #N …".
+//!
 //! With `--hostile` the panel also paints a line that tries to break out of `<ui-data>`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,7 +19,7 @@ use std::sync::Mutex;
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{msg_send, sel};
 
-use super::{class, nsarray, ns, rect, set_text, CGPoint, CGRect, NSRectFill, Ptr};
+use super::{class, ns, nsarray, rect, set_text, CGPoint, CGRect, NSRectFill, Ptr};
 
 pub const DW: f64 = 520.0;
 pub const DH: f64 = 360.0;
@@ -95,7 +96,11 @@ unsafe extern "C-unwind" fn panel_draw(this: *mut AnyObject, _sel: Sel, _dirty: 
             text(t, LIST_X + indent, LIST_Y + k as f64 * ROW_H);
         }
         text("Transparency", PROP_X, LIST_Y);
-        text(if HALF.load(Ordering::SeqCst) { "0.5" } else { "0" }, VALUE_X, LIST_Y);
+        text(
+            if HALF.load(Ordering::SeqCst) { "0.5" } else { "0" },
+            VALUE_X,
+            LIST_Y,
+        );
         let (x, y, w, h) = DEVICE_BTN;
         fill(0.82, rect(x, y, w, h));
         fill(0.99, rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0));
@@ -121,7 +126,8 @@ unsafe extern "C-unwind" fn panel_down(this: *mut AnyObject, _sel: Sel, event: *
         unsafe { open_popup(this) };
         return;
     }
-    if p.x >= VALUE_X - 6.0 && p.x < VALUE_X + 50.0 && p.y >= LIST_Y - 4.0 && p.y < LIST_Y + ROW_H - 4.0 {
+    if p.x >= VALUE_X - 6.0 && p.x < VALUE_X + 50.0 && p.y >= LIST_Y - 4.0 && p.y < LIST_Y + ROW_H - 4.0
+    {
         let half = !HALF.load(Ordering::SeqCst);
         HALF.store(half, Ordering::SeqCst);
         log(&format!("value Transparency={}", if half { "0.5" } else { "0" }));
@@ -153,7 +159,8 @@ unsafe fn open_popup(panel: *mut AnyObject) {
     let mut slot = POPUP.lock().unwrap();
     if slot.0.is_null() {
         let w: *mut AnyObject = msg_send![class(c"NSWindow"), alloc];
-        let w: *mut AnyObject = msg_send![w, initWithContentRect: frame, styleMask: 0usize, backing: 2usize, defer: false];
+        let w: *mut AnyObject =
+            msg_send![w, initWithContentRect: frame, styleMask: 0usize, backing: 2usize, defer: false];
         let _: () = msg_send![w, setReleasedWhenClosed: false];
         let _: () = msg_send![w, setLevel: 101isize];
         let _: () = msg_send![w, setHasShadow: true];
@@ -219,14 +226,27 @@ unsafe extern "C-unwind" fn no(_this: *mut AnyObject, _sel: Sel) -> Bool {
     Bool::NO
 }
 
-fn view_class(name: &std::ffi::CStr, draw: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, CGRect), down: Option<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject)>) -> &'static AnyClass {
+fn view_class(
+    name: &std::ffi::CStr,
+    draw: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, CGRect),
+    down: Option<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject)>,
+) -> &'static AnyClass {
     let mut b = ClassBuilder::new(name, class(c"NSView")).expect("class already defined");
     unsafe {
         b.add_method(sel!(drawRect:), draw);
-        b.add_method(sel!(isFlipped), yes as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
-        b.add_method(sel!(acceptsFirstMouse:), yes1 as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool);
+        b.add_method(
+            sel!(isFlipped),
+            yes as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+        );
+        b.add_method(
+            sel!(acceptsFirstMouse:),
+            yes1 as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool,
+        );
         // No AX at all: not an element, no children (the point of this window).
-        b.add_method(sel!(isAccessibilityElement), no as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
+        b.add_method(
+            sel!(isAccessibilityElement),
+            no as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+        );
         if let Some(d) = down {
             b.add_method(sel!(mouseDown:), d);
         }
@@ -246,12 +266,18 @@ fn popup_class() -> &'static AnyClass {
 /// Open the drawn window, its bottom-left at `at` (Cocoa points; to the right of window 1 by
 /// default), ordered strictly behind `below_win_num` so it never steals front/key status from
 /// the main window when launched in the background. `target` gets `spin:` every 120 ms.
-pub unsafe fn open(target: *mut AnyObject, hostile: bool, at: (f64, f64), below_win_num: isize) -> *mut AnyObject {
+pub unsafe fn open(
+    target: *mut AnyObject,
+    hostile: bool,
+    at: (f64, f64),
+    below_win_num: isize,
+) -> *mut AnyObject {
     HOSTILE.store(hostile, Ordering::SeqCst);
     let win = super::window("Axle Drawn", rect(at.0, at.1, DW, DH));
     let view: *mut AnyObject = msg_send![win, contentView];
 
-    let panel: *mut AnyObject = msg_send![view_class(c"AxleDrawnPanel", panel_draw, Some(panel_down)), alloc];
+    let panel: *mut AnyObject =
+        msg_send![view_class(c"AxleDrawnPanel", panel_draw, Some(panel_down)), alloc];
     let panel: *mut AnyObject = msg_send![panel, initWithFrame: top(0.0, 0.0, 352.0, 320.0)];
     let _: () = msg_send![view, addSubview: panel];
     PANEL.lock().unwrap().0 = panel;

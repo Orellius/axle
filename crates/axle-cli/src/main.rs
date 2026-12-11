@@ -8,11 +8,16 @@ use std::process::{Command, ExitCode};
 
 use axle_core::page::{page_for_index, paginate, DEFAULT_TOKEN_BUDGET};
 use axle_core::prefs::{
-    load_from_path, parse_toggle, resolve_cursor_overlay, resolve_live_narration, resolve_smart_bg_pointer, save_to_path, UseMode,
+    load_from_path, parse_toggle, resolve_cursor_overlay, resolve_live_narration,
+    resolve_smart_bg_pointer, save_to_path, UseMode,
 };
 use axle_core::serialize::{lines, render, Options};
 use axle_core::{diff, flatten, Fingerprint};
-use axle_proto::{method, paths, ActParams, ActResult, AppsResult, CaptureParams, CaptureResult, Client, ClientError, Hello, ImageFormat, OcrParams, OcrResult, OpenParams, OpenResult, PolicyResult, Rect, Snapshot, Step, Target, TreeParams, WindowSel};
+use axle_proto::{
+    method, paths, ActParams, ActResult, AppsResult, CaptureParams, CaptureResult, Client, ClientError,
+    Hello, ImageFormat, OcrParams, OcrResult, OpenParams, OpenResult, PolicyResult, Rect, Snapshot,
+    Step, Target, TreeParams, WindowSel,
+};
 
 const USAGE: &str = "\
 usage: axle <command> [args]
@@ -81,11 +86,21 @@ fn main() -> ExitCode {
         Some("job") => return cmd_job(&args[1..]),
         Some("grants") => cmd_grants(),
         Some("request-grants") => cmd_request_grants(),
-        Some("install") => launchagent::install().map(|_| println!("installed and started {}", paths::LAUNCH_AGENT_LABEL)),
+        Some("install") => launchagent::install()
+            .map(|_| println!("installed and started {}", paths::LAUNCH_AGENT_LABEL)),
         Some("uninstall") => launchagent::uninstall().map(|did| {
-            println!("{}", if did { "LaunchAgent removed (Axle.app, its grants and the logs stay)" } else { "nothing to uninstall" })
+            println!(
+                "{}",
+                if did {
+                    "LaunchAgent removed (Axle.app, its grants and the logs stay)"
+                } else {
+                    "nothing to uninstall"
+                }
+            )
         }),
-        Some("restart") => launchagent::restart().map(|_| println!("restarted {}", paths::LAUNCH_AGENT_LABEL)),
+        Some("restart") => {
+            launchagent::restart().map(|_| println!("restarted {}", paths::LAUNCH_AGENT_LABEL))
+        }
         Some("logs") => cmd_logs(&args[1..]),
         Some("-h") | Some("--help") | Some("help") | None => {
             println!("{USAGE}");
@@ -130,10 +145,18 @@ impl Flags {
         self.opts.iter().any(|(k, _)| k == f)
     }
     fn get(&self, f: &str) -> Option<&str> {
-        self.opts.iter().find(|(k, _)| k == f).and_then(|(_, v)| v.as_deref())
+        self.opts
+            .iter()
+            .find(|(k, _)| k == f)
+            .and_then(|(_, v)| v.as_deref())
     }
     fn num(&self, f: &str) -> Result<Option<usize>, String> {
-        self.get(f).map(|v| v.parse::<usize>().map_err(|_| format!("{f} wants a number, got {v:?}"))).transpose()
+        self.get(f)
+            .map(|v| {
+                v.parse::<usize>()
+                    .map_err(|_| format!("{f} wants a number, got {v:?}"))
+            })
+            .transpose()
     }
 }
 
@@ -146,7 +169,17 @@ fn err(e: ClientError) -> String {
 }
 
 fn snapshot(c: &mut Client, target: &str, max_depth: Option<usize>) -> Result<Snapshot, String> {
-    c.call(method::TREE, &TreeParams { target: target.into(), window: WindowSel::default(), max_nodes: None, max_depth, settle: None }).map_err(err)
+    c.call(
+        method::TREE,
+        &TreeParams {
+            target: target.into(),
+            window: WindowSel::default(),
+            max_nodes: None,
+            max_depth,
+            settle: None,
+        },
+    )
+    .map_err(err)
 }
 
 fn load_snapshot(path: &str) -> Result<Snapshot, String> {
@@ -182,7 +215,10 @@ fn cmd_tree(args: &[String]) -> Result<(), String> {
         println!("{}", serde_json::to_string_pretty(&snap).unwrap());
         return Ok(());
     }
-    let opts = Options { prune: !fl.has("--no-prune"), max_depth: fl.num("--max-depth")? };
+    let opts = Options {
+        prune: !fl.has("--no-prune"),
+        max_depth: fl.num("--max-depth")?,
+    };
     let ls = lines(&snap.root, opts);
     let total = snap.root.count();
     println!("{}", header(&snap));
@@ -202,7 +238,13 @@ fn cmd_tree(args: &[String]) -> Result<(), String> {
         n - 1
     };
     let p = &pages[pi];
-    println!("# nodes {total} · shown {} · page {}/{} · ~{} tokens", ls.len(), p.number, p.of, p.tokens);
+    println!(
+        "# nodes {total} · shown {} · page {}/{} · ~{} tokens",
+        ls.len(),
+        p.number,
+        p.of,
+        p.tokens
+    );
     print!("{}", render(&ls[p.start..p.end]));
     if p.number < p.of {
         println!("# more: --page {} (or --from {})", p.number + 1, ls[p.end].index);
@@ -219,14 +261,21 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
     let old = load_snapshot(file)?;
     let mut c = client()?;
     let new = snapshot(&mut c, target, None)?;
-    print!("{}", diff::render(&diff::diff(&old.root, &new.root), &old.root, &new.root));
+    print!(
+        "{}",
+        diff::render(&diff::diff(&old.root, &new.root), &old.root, &new.root)
+    );
     Ok(())
 }
 
 fn cmd_press(args: &[String]) -> Result<(), String> {
     let fl = Flags::parse(args, &["--seen"])?;
     let (target, index) = match fl.positional.as_slice() {
-        [t, i, ..] => (t, i.parse::<usize>().map_err(|_| format!("index must be a number, got {i:?}"))?),
+        [t, i, ..] => (
+            t,
+            i.parse::<usize>()
+                .map_err(|_| format!("index must be a number, got {i:?}"))?,
+        ),
         _ => return Err("press needs <app> <index>".into()),
     };
     let mut c = client()?;
@@ -235,11 +284,19 @@ fn cmd_press(args: &[String]) -> Result<(), String> {
         None => snapshot(&mut c, target, None)?,
     };
     let flat = flatten(&seen.root);
-    let fingerprint = Fingerprint::of(&flat, index).ok_or_else(|| format!("index {index} is not in the snapshot ({} nodes)", flat.len()))?;
+    let fingerprint = Fingerprint::of(&flat, index)
+        .ok_or_else(|| format!("index {index} is not in the snapshot ({} nodes)", flat.len()))?;
     let p = ActParams {
         target: target.clone(),
-        window: WindowSel { id: Some(seen.window.cg_window_id), title: None, pid: Some(seen.app.pid) },
-        steps: vec![Step::Press { target: Target::Index { index, fingerprint }, front: false }],
+        window: WindowSel {
+            id: Some(seen.window.cg_window_id),
+            title: None,
+            pid: Some(seen.app.pid),
+        },
+        steps: vec![Step::Press {
+            target: Target::Index { index, fingerprint },
+            front: false,
+        }],
         settle: Default::default(),
         snapshot_after: true,
         prompt_timeout_ms: None,
@@ -250,13 +307,26 @@ fn cmd_press(args: &[String]) -> Result<(), String> {
     if let Some(e) = &s.error {
         return Err(format!("{} (code {})", e.message, e.code));
     }
-    println!("pressed [{}] via {} ({:?}) · settle {} ms, {} events", s.index.unwrap_or(index), s.method.as_deref().unwrap_or("?"), s.resolved, r.settle.waited_ms, r.settle.events);
+    println!(
+        "pressed [{}] via {} ({:?}) · settle {} ms, {} events",
+        s.index.unwrap_or(index),
+        s.method.as_deref().unwrap_or("?"),
+        s.resolved,
+        r.settle.waited_ms,
+        r.settle.events
+    );
     let Some(after) = r.snapshot else { return Ok(()) };
     if after.window.cg_window_id != seen.window.cg_window_id {
-        println!("# focus is now on another window ({:?}); no diff", after.window.title);
+        println!(
+            "# focus is now on another window ({:?}); no diff",
+            after.window.title
+        );
         return Ok(());
     }
-    print!("{}", diff::render(&diff::diff(&seen.root, &after.root), &seen.root, &after.root));
+    print!(
+        "{}",
+        diff::render(&diff::diff(&seen.root, &after.root), &seen.root, &after.root)
+    );
     Ok(())
 }
 
@@ -273,7 +343,11 @@ fn read_arg(a: &str) -> Result<String, String> {
 }
 
 fn parse_rect(s: &str) -> Result<Rect, String> {
-    let v: Vec<f64> = s.split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| format!("rect wants x,y,w,h, got {s:?}"))?;
+    let v: Vec<f64> = s
+        .split(',')
+        .map(|x| x.trim().parse::<f64>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| format!("rect wants x,y,w,h, got {s:?}"))?;
     match v.as_slice() {
         [x, y, w, h] => Ok(Rect::new(*x, *y, *w, *h)),
         _ => Err(format!("rect wants x,y,w,h, got {s:?}")),
@@ -287,8 +361,24 @@ fn cmd_act(args: &[String]) -> Result<(), String> {
         _ => return Err("act needs <app> <steps.json|->".into()),
     };
     let steps: Vec<Step> = serde_json::from_str(&read_arg(steps)?).map_err(|e| format!("steps: {e}"))?;
-    let window = WindowSel { id: fl.num("--window-id")?.map(|n| n as u32), ..Default::default() };
-    let r: ActResult = client()?.call(method::ACT, &ActParams { target: target.clone(), window, steps, settle: Default::default(), snapshot_after: false, prompt_timeout_ms: fl.num("--prompt-timeout-ms")?.map(|n| n as u64), execution_policy: None }).map_err(err)?;
+    let window = WindowSel {
+        id: fl.num("--window-id")?.map(|n| n as u32),
+        ..Default::default()
+    };
+    let r: ActResult = client()?
+        .call(
+            method::ACT,
+            &ActParams {
+                target: target.clone(),
+                window,
+                steps,
+                settle: Default::default(),
+                snapshot_after: false,
+                prompt_timeout_ms: fl.num("--prompt-timeout-ms")?.map(|n| n as u64),
+                execution_policy: None,
+            },
+        )
+        .map_err(err)?;
     println!("{}", serde_json::to_string_pretty(&r).unwrap());
     if r.stopped_at.is_some() {
         return Err("a step failed".into());
@@ -297,15 +387,47 @@ fn cmd_act(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_apps() -> Result<(), String> {
-    let r: AppsResult = client()?.call(method::APPS, &serde_json::json!({})).map_err(err)?;
+    let r: AppsResult = client()?
+        .call(method::APPS, &serde_json::json!({}))
+        .map_err(err)?;
     for d in &r.displays {
-        println!("# display {} {}x{} at {},{} scale {}{}", d.index, d.frame.w, d.frame.h, d.frame.x, d.frame.y, d.scale, if d.main { " main" } else { "" });
+        println!(
+            "# display {} {}x{} at {},{} scale {}{}",
+            d.index,
+            d.frame.w,
+            d.frame.h,
+            d.frame.x,
+            d.frame.y,
+            d.scale,
+            if d.main { " main" } else { "" }
+        );
     }
     for a in &r.apps {
-        let front = if a.app.pid == r.frontmost_pid { " FRONT" } else { "" };
-        println!("{} (pid {}, {}) mode={}{}{}", a.app.name, a.app.pid, a.app.bundle_id.as_deref().unwrap_or("-"), a.mode, front, if a.hidden { " hidden" } else { "" });
+        let front = if a.app.pid == r.frontmost_pid {
+            " FRONT"
+        } else {
+            ""
+        };
+        println!(
+            "{} (pid {}, {}) mode={}{}{}",
+            a.app.name,
+            a.app.pid,
+            a.app.bundle_id.as_deref().unwrap_or("-"),
+            a.mode,
+            front,
+            if a.hidden { " hidden" } else { "" }
+        );
         for w in &a.windows {
-            println!("    window {} {:?} {}x{} at {},{}{}", w.cg_window_id, w.title, w.frame.w, w.frame.h, w.frame.x, w.frame.y, if w.on_screen { "" } else { " off-screen" });
+            println!(
+                "    window {} {:?} {}x{} at {},{}{}",
+                w.cg_window_id,
+                w.title,
+                w.frame.w,
+                w.frame.h,
+                w.frame.x,
+                w.frame.y,
+                if w.on_screen { "" } else { " off-screen" }
+            );
         }
     }
     Ok(())
@@ -320,16 +442,38 @@ fn cmd_capture(args: &[String]) -> Result<(), String> {
         window: WindowSel::default(),
         rect: fl.get("--rect").map(parse_rect).transpose()?,
         max_dim: fl.num("--max-dim")?.map(|n| n as u32),
-        scale: fl.get("--scale").map(|s| s.parse::<f64>().map_err(|_| format!("--scale wants a number, got {s:?}"))).transpose()?,
+        scale: fl
+            .get("--scale")
+            .map(|s| {
+                s.parse::<f64>()
+                    .map_err(|_| format!("--scale wants a number, got {s:?}"))
+            })
+            .transpose()?,
         format: if png { ImageFormat::Png } else { ImageFormat::Jpeg },
         quality: fl.get("--quality").and_then(|s| s.parse().ok()),
         tile_hashes: fl.has("--tiles"),
         marks: vec![],
     };
     let r: CaptureResult = client()?.call(method::CAPTURE, &p).map_err(err)?;
-    let out = fl.get("--out").map(str::to_string).unwrap_or_else(|| format!("capture.{}", if png { "png" } else { "jpg" }));
+    let out = fl
+        .get("--out")
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("capture.{}", if png { "png" } else { "jpg" }));
     std::fs::write(&out, decode_b64(&r.data_b64)?).map_err(|e| format!("{out}: {e}"))?;
-    println!("{out}: {}x{} px, {:.2} px/pt, covers {:?} of {:?}, {} ms{}", r.width, r.height, r.px_per_pt, r.origin, r.window.title, r.ms, if r.tiles.is_empty() { String::new() } else { format!(", {} tiles", r.tiles.len()) });
+    println!(
+        "{out}: {}x{} px, {:.2} px/pt, covers {:?} of {:?}, {} ms{}",
+        r.width,
+        r.height,
+        r.px_per_pt,
+        r.origin,
+        r.window.title,
+        r.ms,
+        if r.tiles.is_empty() {
+            String::new()
+        } else {
+            format!(", {} tiles", r.tiles.len())
+        }
+    );
     Ok(())
 }
 
@@ -378,7 +522,10 @@ fn cmd_ocr(args: &[String]) -> Result<(), String> {
     }
     for l in &r.lines {
         let pop = l.popup.map(|p| format!(" popup={p}")).unwrap_or_default();
-        println!("{:?} @{},{},{},{} conf={:.2}{pop}", l.text, l.frame.x, l.frame.y, l.frame.w, l.frame.h, l.confidence);
+        println!(
+            "{:?} @{},{},{},{} conf={:.2}{pop}",
+            l.text, l.frame.x, l.frame.y, l.frame.w, l.frame.h, l.confidence
+        );
     }
     Ok(())
 }
@@ -386,13 +533,29 @@ fn cmd_ocr(args: &[String]) -> Result<(), String> {
 fn cmd_open(args: &[String]) -> Result<(), String> {
     let fl = Flags::parse(args, &["--with"])?;
     let what = fl.positional.first().ok_or("open needs <what>")?;
-    let r: OpenResult = client()?.call(method::OPEN, &OpenParams { what: what.clone(), with: fl.get("--with").map(str::to_string), activate: fl.has("--activate") }).map_err(err)?;
-    println!("{} (pid {}){}", r.app.name, r.app.pid, if r.launched { " launched" } else { "" });
+    let r: OpenResult = client()?
+        .call(
+            method::OPEN,
+            &OpenParams {
+                what: what.clone(),
+                with: fl.get("--with").map(str::to_string),
+                activate: fl.has("--activate"),
+            },
+        )
+        .map_err(err)?;
+    println!(
+        "{} (pid {}){}",
+        r.app.name,
+        r.app.pid,
+        if r.launched { " launched" } else { "" }
+    );
     Ok(())
 }
 
 fn cmd_policy() -> Result<(), String> {
-    let r: PolicyResult = client()?.call(method::POLICY, &serde_json::json!({})).map_err(err)?;
+    let r: PolicyResult = client()?
+        .call(method::POLICY, &serde_json::json!({}))
+        .map_err(err)?;
     println!("# {} · default {}", r.path, r.default_mode);
     for e in &r.entries {
         println!("{:<8} {:<40} {}", e.mode, e.app, e.why);
@@ -443,9 +606,12 @@ fn cmd_mode(args: &[String]) -> Result<(), String> {
             let env_ov = std::env::var("AXLE_OVERLAY").ok();
             let env_nar = std::env::var("AXLE_NARRATION").ok();
             let env_bg = std::env::var("AXLE_BG_POINTER").ok();
-            let effective_overlay = resolve_cursor_overlay(loaded.prefs.cursor_overlay, env_ov.as_deref());
-            let effective_narration = resolve_live_narration(loaded.prefs.live_narration, env_nar.as_deref());
-            let effective_bg_pointer = resolve_smart_bg_pointer(loaded.prefs.smart_bg_pointer, env_bg.as_deref());
+            let effective_overlay =
+                resolve_cursor_overlay(loaded.prefs.cursor_overlay, env_ov.as_deref());
+            let effective_narration =
+                resolve_live_narration(loaded.prefs.live_narration, env_nar.as_deref());
+            let effective_bg_pointer =
+                resolve_smart_bg_pointer(loaded.prefs.smart_bg_pointer, env_bg.as_deref());
             if json {
                 println!(
                     "{}",
@@ -464,25 +630,62 @@ fn cmd_mode(args: &[String]) -> Result<(), String> {
                     })
                 );
             } else {
-                println!("use_mode={} ({})", loaded.prefs.use_mode.as_str(), loaded.prefs.use_mode.label());
+                println!(
+                    "use_mode={} ({})",
+                    loaded.prefs.use_mode.as_str(),
+                    loaded.prefs.use_mode.label()
+                );
                 let ov_note = match env_ov {
-                    Some(v) if effective_overlay != loaded.prefs.cursor_overlay => format!(" (overridden by AXLE_OVERLAY={v})"),
+                    Some(v) if effective_overlay != loaded.prefs.cursor_overlay => {
+                        format!(" (overridden by AXLE_OVERLAY={v})")
+                    }
                     _ => String::new(),
                 };
-                println!("cursor_overlay={}{}", if loaded.prefs.cursor_overlay { "on" } else { "off" }, ov_note);
+                println!(
+                    "cursor_overlay={}{}",
+                    if loaded.prefs.cursor_overlay { "on" } else { "off" },
+                    ov_note
+                );
                 let nar_note = match env_nar {
-                    Some(v) if effective_narration != loaded.prefs.live_narration => format!(" (overridden by AXLE_NARRATION={v})"),
+                    Some(v) if effective_narration != loaded.prefs.live_narration => {
+                        format!(" (overridden by AXLE_NARRATION={v})")
+                    }
                     _ => String::new(),
                 };
-                println!("live_narration={}{}", if loaded.prefs.live_narration { "on" } else { "off" }, nar_note);
+                println!(
+                    "live_narration={}{}",
+                    if loaded.prefs.live_narration { "on" } else { "off" },
+                    nar_note
+                );
                 let bg_note = match env_bg {
-                    Some(v) if effective_bg_pointer != loaded.prefs.smart_bg_pointer => format!(" (overridden by AXLE_BG_POINTER={v})"),
+                    Some(v) if effective_bg_pointer != loaded.prefs.smart_bg_pointer => {
+                        format!(" (overridden by AXLE_BG_POINTER={v})")
+                    }
                     _ => String::new(),
                 };
-                println!("smart_bg_pointer={}{}", if loaded.prefs.smart_bg_pointer { "on" } else { "off" }, bg_note);
-                println!("prefs={}{}", p.display(), if loaded.exists { "" } else { " (default; not yet written)" });
+                println!(
+                    "smart_bg_pointer={}{}",
+                    if loaded.prefs.smart_bg_pointer {
+                        "on"
+                    } else {
+                        "off"
+                    },
+                    bg_note
+                );
+                println!(
+                    "prefs={}{}",
+                    p.display(),
+                    if loaded.exists {
+                        ""
+                    } else {
+                        " (default; not yet written)"
+                    }
+                );
                 if let Some(e) = loaded.error {
-                    eprintln!("axle: warning: {} is malformed ({e}); using safe defaults", p.display());
+                    eprintln!(
+                        "axle: warning: {} is malformed ({e}); using safe defaults",
+                        p.display()
+                    );
                 }
             }
             Ok(())
@@ -491,7 +694,12 @@ fn cmd_mode(args: &[String]) -> Result<(), String> {
             let mut prefs = load_from_path(&p).prefs;
             prefs.use_mode = mode;
             save_to_path(&p, &prefs)?;
-            println!("use_mode={} ({}) saved to {}", prefs.use_mode.as_str(), prefs.use_mode.label(), p.display());
+            println!(
+                "use_mode={} ({}) saved to {}",
+                prefs.use_mode.as_str(),
+                prefs.use_mode.label(),
+                p.display()
+            );
             Ok(())
         }
     }
@@ -508,7 +716,10 @@ fn cmd_overlay(args: &[String]) -> Result<(), String> {
                 "cursor_overlay={}{}",
                 if loaded.prefs.cursor_overlay { "on" } else { "off" },
                 match env_ov {
-                    Some(v) => format!(" (effective={}, AXLE_OVERLAY={v})", if effective { "on" } else { "off" }),
+                    Some(v) => format!(
+                        " (effective={}, AXLE_OVERLAY={v})",
+                        if effective { "on" } else { "off" }
+                    ),
                     None => String::new(),
                 }
             );
@@ -518,7 +729,11 @@ fn cmd_overlay(args: &[String]) -> Result<(), String> {
             let mut prefs = load_from_path(&p).prefs;
             prefs.cursor_overlay = on;
             save_to_path(&p, &prefs)?;
-            println!("cursor_overlay={} saved to {}", if on { "on" } else { "off" }, p.display());
+            println!(
+                "cursor_overlay={} saved to {}",
+                if on { "on" } else { "off" },
+                p.display()
+            );
             Ok(())
         }
     }
@@ -535,7 +750,10 @@ fn cmd_narration(args: &[String]) -> Result<(), String> {
                 "live_narration={}{}",
                 if loaded.prefs.live_narration { "on" } else { "off" },
                 match env_val {
-                    Some(v) => format!(" (effective={}, AXLE_NARRATION={v})", if effective { "on" } else { "off" }),
+                    Some(v) => format!(
+                        " (effective={}, AXLE_NARRATION={v})",
+                        if effective { "on" } else { "off" }
+                    ),
                     None => String::new(),
                 }
             );
@@ -545,7 +763,11 @@ fn cmd_narration(args: &[String]) -> Result<(), String> {
             let mut prefs = load_from_path(&p).prefs;
             prefs.live_narration = on;
             save_to_path(&p, &prefs)?;
-            println!("live_narration={} saved to {}", if on { "on" } else { "off" }, p.display());
+            println!(
+                "live_narration={} saved to {}",
+                if on { "on" } else { "off" },
+                p.display()
+            );
             Ok(())
         }
     }
@@ -560,9 +782,16 @@ fn cmd_bg_pointer(args: &[String]) -> Result<(), String> {
             let effective = resolve_smart_bg_pointer(loaded.prefs.smart_bg_pointer, env_val.as_deref());
             println!(
                 "smart_bg_pointer={}{}",
-                if loaded.prefs.smart_bg_pointer { "on" } else { "off" },
+                if loaded.prefs.smart_bg_pointer {
+                    "on"
+                } else {
+                    "off"
+                },
                 match env_val {
-                    Some(v) => format!(" (effective={}, AXLE_BG_POINTER={v})", if effective { "on" } else { "off" }),
+                    Some(v) => format!(
+                        " (effective={}, AXLE_BG_POINTER={v})",
+                        if effective { "on" } else { "off" }
+                    ),
                     None => String::new(),
                 }
             );
@@ -572,7 +801,11 @@ fn cmd_bg_pointer(args: &[String]) -> Result<(), String> {
             let mut prefs = load_from_path(&p).prefs;
             prefs.smart_bg_pointer = on;
             save_to_path(&p, &prefs)?;
-            println!("smart_bg_pointer={} saved to {}", if on { "on" } else { "off" }, p.display());
+            println!(
+                "smart_bg_pointer={} saved to {}",
+                if on { "on" } else { "off" },
+                p.display()
+            );
             Ok(())
         }
     }
@@ -625,7 +858,9 @@ fn cmd_quit() -> Result<(), String> {
     }
     let still: Vec<i32> = pids.iter().copied().filter(|&p| pid_alive(p)).collect();
     if !still.is_empty() {
-        return Err(format!("Axle pid(s) {still:?} did not exit within 3 s after SIGTERM"));
+        return Err(format!(
+            "Axle pid(s) {still:?} did not exit within 3 s after SIGTERM"
+        ));
     }
     let list: Vec<String> = pids.iter().map(i32::to_string).collect();
     println!("Axle stopped cleanly (pid {})", list.join(", "));
@@ -633,8 +868,17 @@ fn cmd_quit() -> Result<(), String> {
 }
 
 fn cmd_stop() -> Result<(), String> {
-    let r: axle_proto::StopResult = client()?.call(method::STOP, &serde_json::json!({})).map_err(err)?;
-    println!("{}", if r.was_running { "stopping the running batch" } else { "no batch is running" });
+    let r: axle_proto::StopResult = client()?
+        .call(method::STOP, &serde_json::json!({}))
+        .map_err(err)?;
+    println!(
+        "{}",
+        if r.was_running {
+            "stopping the running batch"
+        } else {
+            "no batch is running"
+        }
+    );
     if !r.esc_available {
         println!("note: the Esc kill switch is unavailable (no keyboard event tap); see axle logs");
     }
@@ -663,7 +907,10 @@ fn cmd_call(args: &[String]) -> Result<(), String> {
                 std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
                 println!("(+ image {mime}, saved to {})", path.display());
             }
-            None => println!("(+ image {mime}, {} base64 chars; set AXLE_CALL_IMAGES=DIR to save it)", data.len()),
+            None => println!(
+                "(+ image {mime}, {} base64 chars; set AXLE_CALL_IMAGES=DIR to save it)",
+                data.len()
+            ),
         }
     }
     if out.is_error {
@@ -685,8 +932,13 @@ fn cmd_rpc(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_grants() -> Result<(), String> {
-    let h: Hello = client()?.call(method::HELLO, &serde_json::json!({})).map_err(err)?;
-    println!("accessibility={} screen_recording={}", h.grants.accessibility, h.grants.screen_recording);
+    let h: Hello = client()?
+        .call(method::HELLO, &serde_json::json!({}))
+        .map_err(err)?;
+    println!(
+        "accessibility={} screen_recording={}",
+        h.grants.accessibility, h.grants.screen_recording
+    );
     Ok(())
 }
 
@@ -854,11 +1106,26 @@ mod tests {
     #[test]
     fn mode_arg_parsing_handles_show_set_and_errors() {
         assert_eq!(parse_mode_args(&s(&[])).unwrap(), ModeCmd::Show { json: false });
-        assert_eq!(parse_mode_args(&s(&["--json"])).unwrap(), ModeCmd::Show { json: true });
-        assert_eq!(parse_mode_args(&s(&["background"])).unwrap(), ModeCmd::Set(UseMode::Background));
-        assert_eq!(parse_mode_args(&s(&["BG"])).unwrap(), ModeCmd::Set(UseMode::Background));
-        assert_eq!(parse_mode_args(&s(&["front"])).unwrap(), ModeCmd::Set(UseMode::Front));
-        assert_eq!(parse_mode_args(&s(&["fg"])).unwrap(), ModeCmd::Set(UseMode::Front));
+        assert_eq!(
+            parse_mode_args(&s(&["--json"])).unwrap(),
+            ModeCmd::Show { json: true }
+        );
+        assert_eq!(
+            parse_mode_args(&s(&["background"])).unwrap(),
+            ModeCmd::Set(UseMode::Background)
+        );
+        assert_eq!(
+            parse_mode_args(&s(&["BG"])).unwrap(),
+            ModeCmd::Set(UseMode::Background)
+        );
+        assert_eq!(
+            parse_mode_args(&s(&["front"])).unwrap(),
+            ModeCmd::Set(UseMode::Front)
+        );
+        assert_eq!(
+            parse_mode_args(&s(&["fg"])).unwrap(),
+            ModeCmd::Set(UseMode::Front)
+        );
         assert!(parse_mode_args(&s(&["bogus"])).is_err());
         assert!(parse_mode_args(&s(&["front", "extra"])).is_err());
     }
@@ -869,8 +1136,14 @@ mod tests {
             assert_eq!(parse_toggle_args(cmd, &s(&[])).unwrap(), ToggleCmd::Show);
             assert_eq!(parse_toggle_args(cmd, &s(&["on"])).unwrap(), ToggleCmd::Set(true));
             assert_eq!(parse_toggle_args(cmd, &s(&["1"])).unwrap(), ToggleCmd::Set(true));
-            assert_eq!(parse_toggle_args(cmd, &s(&["off"])).unwrap(), ToggleCmd::Set(false));
-            assert_eq!(parse_toggle_args(cmd, &s(&["false"])).unwrap(), ToggleCmd::Set(false));
+            assert_eq!(
+                parse_toggle_args(cmd, &s(&["off"])).unwrap(),
+                ToggleCmd::Set(false)
+            );
+            assert_eq!(
+                parse_toggle_args(cmd, &s(&["false"])).unwrap(),
+                ToggleCmd::Set(false)
+            );
             assert!(parse_toggle_args(cmd, &s(&["maybe"])).is_err());
             assert!(parse_toggle_args(cmd, &s(&["on", "off"])).is_err());
         }

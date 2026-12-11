@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use axle_core::ocr_cache::{self, CachedTextBox, DirtyConfig, OcrCache, OcrCacheKey, OcrCacheStats, OcrPlan};
+use axle_core::ocr_cache::{
+    self, CachedTextBox, DirtyConfig, OcrCache, OcrCacheKey, OcrCacheStats, OcrPlan,
+};
 use axle_core::Rect;
 use axle_proto::OcrLine;
 
@@ -37,7 +39,13 @@ pub struct IncrementalOcrOptions {
 
 impl Default for IncrementalOcrOptions {
     fn default() -> Self {
-        IncrementalOcrOptions { fast: false, words: false, upscale: None, max_dim: 8000, allow_stream: true }
+        IncrementalOcrOptions {
+            fast: false,
+            words: false,
+            upscale: None,
+            max_dim: 8000,
+            allow_stream: true,
+        }
     }
 }
 
@@ -67,6 +75,7 @@ pub struct StreamSnapshot {
 /// unit-testable headlessly without live ScreenCaptureKit or Vision calls.
 pub trait OcrBackend: Sync {
     fn fetch_stream(&self, window_id: u32, since_gen: u64) -> Result<StreamSnapshot, String>;
+    #[allow(clippy::too_many_arguments)]
     fn ocr_crop(
         &self,
         window_id: u32,
@@ -78,6 +87,7 @@ pub trait OcrBackend: Sync {
         fast: bool,
         words: bool,
     ) -> Result<Vec<Read>, String>;
+    #[allow(clippy::too_many_arguments)]
     fn ocr_direct(
         &self,
         window_id: u32,
@@ -96,11 +106,19 @@ pub struct RealOcrBackend;
 impl OcrBackend for RealOcrBackend {
     fn fetch_stream(&self, window_id: u32, since_gen: u64) -> Result<StreamSnapshot, String> {
         stream_watch::ensure_watching(window_id)?;
-        let (frame, poll) = stream_watch::wait_snapshot_and_poll(window_id, since_gen, FIRST_FRAME_TIMEOUT)
-            .ok_or_else(|| format!("stream for window {window_id} produced no frame within {} ms", FIRST_FRAME_TIMEOUT.as_millis()))?;
+        let (frame, poll) =
+            stream_watch::wait_snapshot_and_poll(window_id, since_gen, FIRST_FRAME_TIMEOUT).ok_or_else(
+                || {
+                    format!(
+                        "stream for window {window_id} produced no frame within {} ms",
+                        FIRST_FRAME_TIMEOUT.as_millis()
+                    )
+                },
+            )?;
         Ok(StreamSnapshot { frame, poll })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ocr_crop(
         &self,
         window_id: u32,
@@ -130,6 +148,7 @@ impl OcrBackend for RealOcrBackend {
         capture::ocr_words(&shot, origin, fast, words)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ocr_direct(
         &self,
         window_id: u32,
@@ -157,7 +176,12 @@ fn read_to_cached(r: Read) -> CachedTextBox {
 
 fn cached_to_read(b: CachedTextBox) -> Read {
     Read {
-        line: OcrLine { text: b.text, confidence: b.confidence, frame: b.frame, popup: b.popup },
+        line: OcrLine {
+            text: b.text,
+            confidence: b.confidence,
+            frame: b.frame,
+            popup: b.popup,
+        },
         words: b.words,
     }
 }
@@ -165,7 +189,13 @@ fn cached_to_read(b: CachedTextBox) -> Read {
 type RegionKey = (u32, i64, i64, i64, i64);
 
 fn region_key(window_id: u32, r: Rect) -> RegionKey {
-    (window_id, r.x.round() as i64, r.y.round() as i64, r.w.round() as i64, r.h.round() as i64)
+    (
+        window_id,
+        r.x.round() as i64,
+        r.y.round() as i64,
+        r.w.round() as i64,
+        r.h.round() as i64,
+    )
 }
 
 /// Incremental OCR coordinator holding whole-window and per-region [`OcrCache`] instances.
@@ -223,22 +253,47 @@ impl IncrementalOcrEngine {
     ) -> Result<IncrementalOcrOutput, String> {
         let t0 = Instant::now();
         let default_full = Rect::new(0.0, 0.0, win_size_pt.0.max(1.0), win_size_pt.1.max(1.0));
-        let full_upscale = opts.upscale.unwrap_or_else(|| crate::drawn::upscale_for(&default_full));
+        let full_upscale = opts
+            .upscale
+            .unwrap_or_else(|| crate::drawn::upscale_for(&default_full));
 
         if !opts.allow_stream || window_id == 0 {
-            let reads = backend.ocr_direct(window_id, origin, None, full_upscale, opts.max_dim, opts.fast, opts.words)?;
+            let reads = backend.ocr_direct(
+                window_id,
+                origin,
+                None,
+                full_upscale,
+                opts.max_dim,
+                opts.fast,
+                opts.words,
+            )?;
             return Ok(IncrementalOcrOutput {
                 reads,
-                mode: IncrementalMode::DirectFallback { reason: "stream_disabled".into() },
+                mode: IncrementalMode::DirectFallback {
+                    reason: "stream_disabled".into(),
+                },
                 ms: t0.elapsed().as_millis() as u64,
             });
         }
 
-        let cached_gen = self.window_cache.lock().unwrap().cached_generation(window_id).unwrap_or(0);
+        let cached_gen = self
+            .window_cache
+            .lock()
+            .unwrap()
+            .cached_generation(window_id)
+            .unwrap_or(0);
         let snap = match backend.fetch_stream(window_id, cached_gen) {
             Ok(s) => s,
             Err(reason) => {
-                let reads = backend.ocr_direct(window_id, origin, None, full_upscale, opts.max_dim, opts.fast, opts.words)?;
+                let reads = backend.ocr_direct(
+                    window_id,
+                    origin,
+                    None,
+                    full_upscale,
+                    opts.max_dim,
+                    opts.fast,
+                    opts.words,
+                )?;
                 return Ok(IncrementalOcrOutput {
                     reads,
                     mode: IncrementalMode::DirectFallback { reason },
@@ -247,10 +302,25 @@ impl IncrementalOcrEngine {
             }
         };
 
-        let key = OcrCacheKey::new(window_id, snap.frame.width_pt, snap.frame.height_pt, snap.frame.px_per_pt);
-        let raw_dirty = if snap.poll.full_invalidated { None } else { Some(snap.poll.dirty_rects.as_slice()) };
+        let key = OcrCacheKey::new(
+            window_id,
+            snap.frame.width_pt,
+            snap.frame.height_pt,
+            snap.frame.px_per_pt,
+        );
+        let raw_dirty = if snap.poll.full_invalidated {
+            None
+        } else {
+            Some(snap.poll.dirty_rects.as_slice())
+        };
         let accurate = !opts.fast;
-        let plan = self.window_cache.lock().unwrap().plan(key, snap.poll.generation, raw_dirty, opts.words, accurate);
+        let plan = self.window_cache.lock().unwrap().plan(
+            key,
+            snap.poll.generation,
+            raw_dirty,
+            opts.words,
+            accurate,
+        );
 
         match plan {
             OcrPlan::CacheHit { boxes, .. } => {
@@ -261,39 +331,74 @@ impl IncrementalOcrEngine {
                     ms,
                 })
             }
-            OcrPlan::Incremental { dirty_crops, coverage } => {
+            OcrPlan::Incremental {
+                dirty_crops,
+                coverage,
+            } => {
                 let frame = &snap.frame;
                 let parts: Result<Vec<Vec<Read>>, String> = std::thread::scope(|sc| {
                     let handles: Vec<_> = dirty_crops
                         .iter()
                         .map(|&crop| {
                             let up = opts.upscale.unwrap_or_else(|| crate::drawn::upscale_for(&crop));
-                            sc.spawn(move || backend.ocr_crop(window_id, origin, frame, crop, up, opts.max_dim, opts.fast, opts.words))
+                            sc.spawn(move || {
+                                backend.ocr_crop(
+                                    window_id,
+                                    origin,
+                                    frame,
+                                    crop,
+                                    up,
+                                    opts.max_dim,
+                                    opts.fast,
+                                    opts.words,
+                                )
+                            })
                         })
                         .collect();
                     let mut all = Vec::with_capacity(handles.len());
                     for h in handles {
-                        all.push(h.join().map_err(|_| "incremental OCR worker panicked".to_string())??);
+                        all.push(
+                            h.join()
+                                .map_err(|_| "incremental OCR worker panicked".to_string())??,
+                        );
                     }
                     Ok(all)
                 });
-                let fresh: Vec<CachedTextBox> = parts?.into_iter().flatten().map(read_to_cached).collect();
-                let merged = self
-                    .window_cache
-                    .lock()
-                    .unwrap()
-                    .apply_incremental(key, snap.poll.generation, opts.words, accurate, &dirty_crops, fresh);
+                let fresh: Vec<CachedTextBox> =
+                    parts?.into_iter().flatten().map(read_to_cached).collect();
+                let merged = self.window_cache.lock().unwrap().apply_incremental(
+                    key,
+                    snap.poll.generation,
+                    opts.words,
+                    accurate,
+                    &dirty_crops,
+                    fresh,
+                );
                 let ms = t0.elapsed().as_millis() as u64;
                 Ok(IncrementalOcrOutput {
                     reads: merged.into_iter().map(cached_to_read).collect(),
-                    mode: IncrementalMode::Incremental { crops: dirty_crops.len(), coverage },
+                    mode: IncrementalMode::Incremental {
+                        crops: dirty_crops.len(),
+                        coverage,
+                    },
                     ms,
                 })
             }
             OcrPlan::FullFrame { reason } => {
                 let full_rect = key.bounds();
-                let up = opts.upscale.unwrap_or_else(|| crate::drawn::upscale_for(&full_rect));
-                let reads = backend.ocr_crop(window_id, origin, &snap.frame, full_rect, up, opts.max_dim, opts.fast, opts.words)?;
+                let up = opts
+                    .upscale
+                    .unwrap_or_else(|| crate::drawn::upscale_for(&full_rect));
+                let reads = backend.ocr_crop(
+                    window_id,
+                    origin,
+                    &snap.frame,
+                    full_rect,
+                    up,
+                    opts.max_dim,
+                    opts.fast,
+                    opts.words,
+                )?;
                 let boxes: Vec<CachedTextBox> = reads.into_iter().map(read_to_cached).collect();
                 let stored = self
                     .window_cache
@@ -304,7 +409,9 @@ impl IncrementalOcrEngine {
                 let ms = t0.elapsed().as_millis() as u64;
                 Ok(IncrementalOcrOutput {
                     reads: stored.into_iter().map(cached_to_read).collect(),
-                    mode: IncrementalMode::FullFrame { reason: reason.label().into() },
+                    mode: IncrementalMode::FullFrame {
+                        reason: reason.label().into(),
+                    },
                     ms,
                 })
             }
@@ -325,10 +432,20 @@ impl IncrementalOcrEngine {
         let t0 = Instant::now();
         let region_up = opts.upscale.unwrap_or_else(|| crate::drawn::upscale_for(&region));
         if !opts.allow_stream || window_id == 0 || region.is_empty() {
-            let reads = backend.ocr_direct(window_id, origin, Some(region), region_up, opts.max_dim, opts.fast, opts.words)?;
+            let reads = backend.ocr_direct(
+                window_id,
+                origin,
+                Some(region),
+                region_up,
+                opts.max_dim,
+                opts.fast,
+                opts.words,
+            )?;
             return Ok(IncrementalOcrOutput {
                 reads,
-                mode: IncrementalMode::DirectFallback { reason: "stream_disabled".into() },
+                mode: IncrementalMode::DirectFallback {
+                    reason: "stream_disabled".into(),
+                },
                 ms: t0.elapsed().as_millis() as u64,
             });
         }
@@ -345,7 +462,15 @@ impl IncrementalOcrEngine {
         let snap = match backend.fetch_stream(window_id, cached_gen) {
             Ok(s) => s,
             Err(reason) => {
-                let reads = backend.ocr_direct(window_id, origin, Some(region), region_up, opts.max_dim, opts.fast, opts.words)?;
+                let reads = backend.ocr_direct(
+                    window_id,
+                    origin,
+                    Some(region),
+                    region_up,
+                    opts.max_dim,
+                    opts.fast,
+                    opts.words,
+                )?;
                 return Ok(IncrementalOcrOutput {
                     reads,
                     mode: IncrementalMode::DirectFallback { reason },
@@ -378,17 +503,31 @@ impl IncrementalOcrEngine {
                 }
             }
             let cache = map.entry(rkey).or_insert_with(|| OcrCache::new(1, self.config));
-            cache.plan(key, snap.poll.generation, local_dirty.as_deref(), opts.words, accurate)
+            cache.plan(
+                key,
+                snap.poll.generation,
+                local_dirty.as_deref(),
+                opts.words,
+                accurate,
+            )
         };
 
         let to_local = |b: CachedTextBox| CachedTextBox {
             frame: Rect::new(b.frame.x - region.x, b.frame.y - region.y, b.frame.w, b.frame.h),
-            words: b.words.into_iter().map(|w| Rect::new(w.x - region.x, w.y - region.y, w.w, w.h)).collect(),
+            words: b
+                .words
+                .into_iter()
+                .map(|w| Rect::new(w.x - region.x, w.y - region.y, w.w, w.h))
+                .collect(),
             ..b
         };
         let to_window = |b: CachedTextBox| CachedTextBox {
             frame: ocr_cache::remap_crop_box(region, b.frame),
-            words: b.words.into_iter().map(|w| ocr_cache::remap_crop_box(region, w)).collect(),
+            words: b
+                .words
+                .into_iter()
+                .map(|w| ocr_cache::remap_crop_box(region, w))
+                .collect(),
             ..b
         };
 
@@ -398,46 +537,99 @@ impl IncrementalOcrEngine {
                 mode: IncrementalMode::CacheHit,
                 ms: t0.elapsed().as_millis() as u64,
             }),
-            OcrPlan::Incremental { dirty_crops, coverage } => {
+            OcrPlan::Incremental {
+                dirty_crops,
+                coverage,
+            } => {
                 let frame = &snap.frame;
                 let parts: Result<Vec<Vec<Read>>, String> = std::thread::scope(|sc| {
                     let handles: Vec<_> = dirty_crops
                         .iter()
                         .map(|&local_crop| {
-                            let win_crop = Rect::new(region.x + local_crop.x, region.y + local_crop.y, local_crop.w, local_crop.h);
-                            let up = opts.upscale.unwrap_or_else(|| crate::drawn::upscale_for(&win_crop));
-                            sc.spawn(move || backend.ocr_crop(window_id, origin, frame, win_crop, up, opts.max_dim, opts.fast, opts.words))
+                            let win_crop = Rect::new(
+                                region.x + local_crop.x,
+                                region.y + local_crop.y,
+                                local_crop.w,
+                                local_crop.h,
+                            );
+                            let up = opts
+                                .upscale
+                                .unwrap_or_else(|| crate::drawn::upscale_for(&win_crop));
+                            sc.spawn(move || {
+                                backend.ocr_crop(
+                                    window_id,
+                                    origin,
+                                    frame,
+                                    win_crop,
+                                    up,
+                                    opts.max_dim,
+                                    opts.fast,
+                                    opts.words,
+                                )
+                            })
                         })
                         .collect();
                     let mut all = Vec::with_capacity(handles.len());
                     for h in handles {
-                        all.push(h.join().map_err(|_| "incremental region OCR worker panicked".to_string())??);
+                        all.push(
+                            h.join()
+                                .map_err(|_| "incremental region OCR worker panicked".to_string())??,
+                        );
                     }
                     Ok(all)
                 });
-                let fresh_local: Vec<CachedTextBox> = parts?.into_iter().flatten().map(read_to_cached).map(to_local).collect();
+                let fresh_local: Vec<CachedTextBox> = parts?
+                    .into_iter()
+                    .flatten()
+                    .map(read_to_cached)
+                    .map(to_local)
+                    .collect();
                 let merged = {
                     let mut map = self.region_caches.lock().unwrap();
                     let cache = map.entry(rkey).or_insert_with(|| OcrCache::new(1, self.config));
-                    cache.apply_incremental(key, snap.poll.generation, opts.words, accurate, &dirty_crops, fresh_local)
+                    cache.apply_incremental(
+                        key,
+                        snap.poll.generation,
+                        opts.words,
+                        accurate,
+                        &dirty_crops,
+                        fresh_local,
+                    )
                 };
                 Ok(IncrementalOcrOutput {
                     reads: merged.into_iter().map(to_window).map(cached_to_read).collect(),
-                    mode: IncrementalMode::Incremental { crops: dirty_crops.len(), coverage },
+                    mode: IncrementalMode::Incremental {
+                        crops: dirty_crops.len(),
+                        coverage,
+                    },
                     ms: t0.elapsed().as_millis() as u64,
                 })
             }
             OcrPlan::FullFrame { reason } => {
-                let reads = backend.ocr_crop(window_id, origin, &snap.frame, region, region_up, opts.max_dim, opts.fast, opts.words)?;
-                let local_boxes: Vec<CachedTextBox> = reads.into_iter().map(read_to_cached).map(to_local).collect();
+                let reads = backend.ocr_crop(
+                    window_id,
+                    origin,
+                    &snap.frame,
+                    region,
+                    region_up,
+                    opts.max_dim,
+                    opts.fast,
+                    opts.words,
+                )?;
+                let local_boxes: Vec<CachedTextBox> =
+                    reads.into_iter().map(read_to_cached).map(to_local).collect();
                 let stored = {
                     let mut map = self.region_caches.lock().unwrap();
                     let cache = map.entry(rkey).or_insert_with(|| OcrCache::new(1, self.config));
-                    cache.put_full(key, snap.poll.generation, opts.words, accurate, local_boxes).to_vec()
+                    cache
+                        .put_full(key, snap.poll.generation, opts.words, accurate, local_boxes)
+                        .to_vec()
                 };
                 Ok(IncrementalOcrOutput {
                     reads: stored.into_iter().map(to_window).map(cached_to_read).collect(),
-                    mode: IncrementalMode::FullFrame { reason: reason.label().into() },
+                    mode: IncrementalMode::FullFrame {
+                        reason: reason.label().into(),
+                    },
                     ms: t0.elapsed().as_millis() as u64,
                 })
             }
@@ -480,7 +672,11 @@ fn log_metrics(window_id: u32, scope: &str, out: &IncrementalOcrOutput) {
     let savings_pct = (st.area_savings_ratio() * 100.0).round() as u32;
     match &out.mode {
         IncrementalMode::CacheHit => {
-            logf!("incremental_ocr {scope} win={window_id} mode=hit lines={} {}ms savings={savings_pct}%", out.reads.len(), out.ms);
+            logf!(
+                "incremental_ocr {scope} win={window_id} mode=hit lines={} {}ms savings={savings_pct}%",
+                out.reads.len(),
+                out.ms
+            );
         }
         IncrementalMode::Incremental { crops, coverage } => {
             logf!(
@@ -494,7 +690,11 @@ fn log_metrics(window_id: u32, scope: &str, out: &IncrementalOcrOutput) {
             logf!("incremental_ocr {scope} win={window_id} mode=full({reason}) lines={} {}ms savings={savings_pct}%", out.reads.len(), out.ms);
         }
         IncrementalMode::DirectFallback { reason } => {
-            logf!("incremental_ocr {scope} win={window_id} mode=fallback({reason}) lines={} {}ms", out.reads.len(), out.ms);
+            logf!(
+                "incremental_ocr {scope} win={window_id} mode=fallback({reason}) lines={} {}ms",
+                out.reads.len(),
+                out.ms
+            );
         }
     }
 }
@@ -608,25 +808,62 @@ mod tests {
             })
         }
 
-        fn ocr_crop(&self, _wid: u32, _origin: (f64, f64), _frame: &StreamFrame, crop_pt: Rect, _up: f64, _max: u32, _fast: bool, _words: bool) -> Result<Vec<Read>, String> {
+        #[allow(clippy::too_many_arguments)]
+        fn ocr_crop(
+            &self,
+            _wid: u32,
+            _origin: (f64, f64),
+            _frame: &StreamFrame,
+            crop_pt: Rect,
+            _up: f64,
+            _max: u32,
+            _fast: bool,
+            _words: bool,
+        ) -> Result<Vec<Read>, String> {
             self.crop_calls.fetch_add(1, Ordering::SeqCst);
             self.seen_crops.lock().unwrap().push(crop_pt);
             let all = self.scene_boxes.lock().unwrap();
-            Ok(all.iter().filter(|r| ocr_cache::rects_intersect(&r.line.frame, &crop_pt)).cloned().collect())
+            Ok(all
+                .iter()
+                .filter(|r| ocr_cache::rects_intersect(&r.line.frame, &crop_pt))
+                .cloned()
+                .collect())
         }
 
-        fn ocr_direct(&self, _wid: u32, _origin: (f64, f64), region: Option<Rect>, _up: f64, _max: u32, _fast: bool, _words: bool) -> Result<Vec<Read>, String> {
+        #[allow(clippy::too_many_arguments)]
+        fn ocr_direct(
+            &self,
+            _wid: u32,
+            _origin: (f64, f64),
+            region: Option<Rect>,
+            _up: f64,
+            _max: u32,
+            _fast: bool,
+            _words: bool,
+        ) -> Result<Vec<Read>, String> {
             self.direct_calls.fetch_add(1, Ordering::SeqCst);
             let all = self.scene_boxes.lock().unwrap();
             Ok(match region {
-                Some(rg) => all.iter().filter(|r| ocr_cache::rects_intersect(&r.line.frame, &rg)).cloned().collect(),
+                Some(rg) => all
+                    .iter()
+                    .filter(|r| ocr_cache::rects_intersect(&r.line.frame, &rg))
+                    .cloned()
+                    .collect(),
                 None => all.clone(),
             })
         }
     }
 
     fn mk_read(text: &str, x: f64, y: f64, w: f64, h: f64) -> Read {
-        Read { line: OcrLine { text: text.into(), confidence: 0.99, frame: Rect::new(x, y, w, h), popup: None }, words: vec![] }
+        Read {
+            line: OcrLine {
+                text: text.into(),
+                confidence: 0.99,
+                frame: Rect::new(x, y, w, h),
+                popup: None,
+            },
+            words: vec![],
+        }
     }
 
     #[test]
@@ -637,43 +874,82 @@ mod tests {
             mk_read("Transparency 0", 700.0, 400.0, 120.0, 16.0),
         ];
         let mock = MockBackend::new(1000.0, 800.0, 2.0, initial);
-        let opts = IncrementalOcrOptions { words: true, ..Default::default() };
+        let opts = IncrementalOcrOptions {
+            words: true,
+            ..Default::default()
+        };
 
         // 1. Cold start -> FullFrame.
-        let r1 = eng.ocr_window(&mock, 55, (0.0, 0.0), (1000.0, 800.0), &opts).unwrap();
+        let r1 = eng
+            .ocr_window(&mock, 55, (0.0, 0.0), (1000.0, 800.0), &opts)
+            .unwrap();
         assert!(matches!(r1.mode, IncrementalMode::FullFrame { .. }));
         assert_eq!(mock.crop_calls.load(Ordering::SeqCst), 1);
         assert_eq!(r1.reads.len(), 2);
 
         // 2. Clean frame (no dirty rects) -> CacheHit with 0 OCR calls.
-        mock.advance(2, vec![], false, vec![mk_read("Explorer", 20.0, 20.0, 100.0, 16.0), mk_read("Transparency 0", 700.0, 400.0, 120.0, 16.0)]);
-        let r2 = eng.ocr_window(&mock, 55, (0.0, 0.0), (1000.0, 800.0), &opts).unwrap();
+        mock.advance(
+            2,
+            vec![],
+            false,
+            vec![
+                mk_read("Explorer", 20.0, 20.0, 100.0, 16.0),
+                mk_read("Transparency 0", 700.0, 400.0, 120.0, 16.0),
+            ],
+        );
+        let r2 = eng
+            .ocr_window(&mock, 55, (0.0, 0.0), (1000.0, 800.0), &opts)
+            .unwrap();
         assert_eq!(r2.mode, IncrementalMode::CacheHit);
-        assert_eq!(mock.crop_calls.load(Ordering::SeqCst), 1, "cache hit must not call OCR");
+        assert_eq!(
+            mock.crop_calls.load(Ordering::SeqCst),
+            1,
+            "cache hit must not call OCR"
+        );
 
         // 3. Localized change -> Incremental crop updates ONLY the changed text box!
         mock.advance(
             3,
             vec![Rect::new(695.0, 396.0, 130.0, 24.0)],
             false,
-            vec![mk_read("Explorer", 20.0, 20.0, 100.0, 16.0), mk_read("Transparency 0.5", 700.0, 400.0, 130.0, 16.0)],
+            vec![
+                mk_read("Explorer", 20.0, 20.0, 100.0, 16.0),
+                mk_read("Transparency 0.5", 700.0, 400.0, 130.0, 16.0),
+            ],
         );
-        let r3 = eng.ocr_window(&mock, 55, (0.0, 0.0), (1000.0, 800.0), &opts).unwrap();
+        let r3 = eng
+            .ocr_window(&mock, 55, (0.0, 0.0), (1000.0, 800.0), &opts)
+            .unwrap();
         assert!(matches!(r3.mode, IncrementalMode::Incremental { crops: 1, .. }));
         assert_eq!(mock.crop_calls.load(Ordering::SeqCst), 2);
         let texts: Vec<&str> = r3.reads.iter().map(|r| r.line.text.as_str()).collect();
         assert_eq!(texts, vec!["Explorer", "Transparency 0.5"]);
 
         // 4. Resize -> FullFrame invalidation.
-        mock.resize(4, 1280.0, 800.0, 2.0, vec![mk_read("Explorer", 20.0, 20.0, 100.0, 16.0)]);
-        let r4 = eng.ocr_window(&mock, 55, (0.0, 0.0), (1280.0, 800.0), &opts).unwrap();
+        mock.resize(
+            4,
+            1280.0,
+            800.0,
+            2.0,
+            vec![mk_read("Explorer", 20.0, 20.0, 100.0, 16.0)],
+        );
+        let r4 = eng
+            .ocr_window(&mock, 55, (0.0, 0.0), (1280.0, 800.0), &opts)
+            .unwrap();
         assert!(matches!(r4.mode, IncrementalMode::FullFrame { .. }));
         assert_eq!(r4.reads.len(), 1);
 
         // 5. Stream unavailable -> graceful direct fallback.
-        let mut offline = MockBackend::new(1000.0, 800.0, 1.0, vec![mk_read("Fallback", 10.0, 10.0, 60.0, 14.0)]);
+        let mut offline = MockBackend::new(
+            1000.0,
+            800.0,
+            1.0,
+            vec![mk_read("Fallback", 10.0, 10.0, 60.0, 14.0)],
+        );
         offline.stream_ok = false;
-        let r5 = eng.ocr_window(&offline, 55, (0.0, 0.0), (1000.0, 800.0), &opts).unwrap();
+        let r5 = eng
+            .ocr_window(&offline, 55, (0.0, 0.0), (1000.0, 800.0), &opts)
+            .unwrap();
         assert!(matches!(r5.mode, IncrementalMode::DirectFallback { .. }));
         assert_eq!(offline.direct_calls.load(Ordering::SeqCst), 1);
         assert_eq!(r5.reads[0].line.text, "Fallback");
@@ -693,7 +969,10 @@ mod tests {
                 mk_read("Anchored true", 720.0, 200.0, 110.0, 16.0),
             ],
         );
-        let opts = IncrementalOcrOptions { words: true, ..Default::default() };
+        let opts = IncrementalOcrOptions {
+            words: true,
+            ..Default::default()
+        };
 
         // Cold pass for both regions.
         let _ = eng.ocr_region(&mock, 55, (0.0, 0.0), explorer, &opts).unwrap();
@@ -720,7 +999,10 @@ mod tests {
 
         // Properties runs ONE incremental dirty crop and updates its box with exact window coords!
         let prop2 = eng.ocr_region(&mock, 55, (0.0, 0.0), props, &opts).unwrap();
-        assert!(matches!(prop2.mode, IncrementalMode::Incremental { crops: 1, .. }));
+        assert!(matches!(
+            prop2.mode,
+            IncrementalMode::Incremental { crops: 1, .. }
+        ));
         assert_eq!(prop2.reads[0].line.text, "Anchored false");
         assert_eq!(prop2.reads[0].line.frame, Rect::new(720.0, 200.0, 115.0, 16.0));
         assert_eq!(mock.crop_calls.load(Ordering::SeqCst), 3);
@@ -729,29 +1011,62 @@ mod tests {
     #[test]
     fn fast_cache_entry_upgrades_when_accurate_ocr_requested() {
         let eng = IncrementalOcrEngine::default();
-        let mock = MockBackend::new(800.0, 600.0, 2.0, vec![mk_read("Explorer", 10.0, 10.0, 80.0, 14.0)]);
-        let fast_opts = IncrementalOcrOptions { fast: true, words: false, ..Default::default() };
-        let accurate_opts = IncrementalOcrOptions { fast: false, words: false, ..Default::default() };
+        let mock = MockBackend::new(
+            800.0,
+            600.0,
+            2.0,
+            vec![mk_read("Explorer", 10.0, 10.0, 80.0, 14.0)],
+        );
+        let fast_opts = IncrementalOcrOptions {
+            fast: true,
+            words: false,
+            ..Default::default()
+        };
+        let accurate_opts = IncrementalOcrOptions {
+            fast: false,
+            words: false,
+            ..Default::default()
+        };
 
         // Cold pass with fast=true.
-        let r1 = eng.ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &fast_opts).unwrap();
+        let r1 = eng
+            .ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &fast_opts)
+            .unwrap();
         assert!(matches!(r1.mode, IncrementalMode::FullFrame { .. }));
         assert_eq!(mock.crop_calls.load(Ordering::SeqCst), 1);
 
         // Next clean frame with fast=true hits cache.
-        mock.advance(2, vec![], false, vec![mk_read("Explorer", 10.0, 10.0, 80.0, 14.0)]);
-        let r2 = eng.ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &fast_opts).unwrap();
+        mock.advance(
+            2,
+            vec![],
+            false,
+            vec![mk_read("Explorer", 10.0, 10.0, 80.0, 14.0)],
+        );
+        let r2 = eng
+            .ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &fast_opts)
+            .unwrap();
         assert_eq!(r2.mode, IncrementalMode::CacheHit);
         assert_eq!(mock.crop_calls.load(Ordering::SeqCst), 1);
 
         // Requesting fast=false (accurate) MUST upgrade instead of returning fast-mode cache!
-        let r3 = eng.ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &accurate_opts).unwrap();
-        assert_eq!(r3.mode, IncrementalMode::FullFrame { reason: "accuracy_required".into() });
+        let r3 = eng
+            .ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &accurate_opts)
+            .unwrap();
+        assert_eq!(
+            r3.mode,
+            IncrementalMode::FullFrame {
+                reason: "accuracy_required".into()
+            }
+        );
         assert_eq!(mock.crop_calls.load(Ordering::SeqCst), 2);
 
         // Subsequent fast=true AND fast=false queries now both hit cache cleanly!
-        let r4 = eng.ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &fast_opts).unwrap();
-        let r5 = eng.ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &accurate_opts).unwrap();
+        let r4 = eng
+            .ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &fast_opts)
+            .unwrap();
+        let r5 = eng
+            .ocr_window(&mock, 55, (0.0, 0.0), (800.0, 600.0), &accurate_opts)
+            .unwrap();
         assert_eq!(r4.mode, IncrementalMode::CacheHit);
         assert_eq!(r5.mode, IncrementalMode::CacheHit);
         assert_eq!(mock.crop_calls.load(Ordering::SeqCst), 2);
@@ -771,7 +1086,10 @@ mod tests {
                 mk_read("SpikePart", 36.0, 126.0, 59.0, 15.0),
             ],
         );
-        let opts = IncrementalOcrOptions { words: false, ..Default::default() };
+        let opts = IncrementalOcrOptions {
+            words: false,
+            ..Default::default()
+        };
 
         // Cold region OCR populates "Device: Phone" @200,124,99,14.
         let r1 = eng.ocr_region(&mock, 55, (0.0, 0.0), panel, &opts).unwrap();
@@ -791,8 +1109,14 @@ mod tests {
         let r2 = eng.ocr_region(&mock, 55, (0.0, 0.0), panel, &opts).unwrap();
         assert!(matches!(r2.mode, IncrementalMode::Incremental { crops: 1, .. }));
         let last_crop = *mock.seen_crops.lock().unwrap().last().unwrap();
-        assert!(last_crop.x <= 200.0, "region crop must cover full line start (x <= 200), got {last_crop:?}");
-        assert!(last_crop.x + last_crop.w >= 304.0, "region crop must cover right edge, got {last_crop:?}");
+        assert!(
+            last_crop.x <= 200.0,
+            "region crop must cover full line start (x <= 200), got {last_crop:?}"
+        );
+        assert!(
+            last_crop.x + last_crop.w >= 304.0,
+            "region crop must cover right edge, got {last_crop:?}"
+        );
         let texts: Vec<&str> = r2.reads.iter().map(|r| r.line.text.as_str()).collect();
         assert_eq!(texts, vec!["Explorer", "Device: Tablet", "SpikePart"]);
     }

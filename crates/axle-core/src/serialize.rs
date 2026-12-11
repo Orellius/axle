@@ -17,7 +17,14 @@ pub const MAX_FIELD_CHARS: usize = 80;
 
 /// Roles that carry no meaning on their own; they are pruned when they also carry no label,
 /// value or action. Their children stay.
-const GENERIC_ROLES: &[&str] = &["AXGroup", "AXUnknown", "AXSplitGroup", "AXLayoutArea", "AXLayoutItem", "AXScrollArea"];
+const GENERIC_ROLES: &[&str] = &[
+    "AXGroup",
+    "AXUnknown",
+    "AXSplitGroup",
+    "AXLayoutArea",
+    "AXLayoutItem",
+    "AXScrollArea",
+];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -29,7 +36,10 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { prune: true, max_depth: None }
+        Options {
+            prune: true,
+            max_depth: None,
+        }
     }
 }
 
@@ -108,7 +118,14 @@ pub fn describe_into(s: &mut String, n: &Node) {
         write_quoted(s, v, MAX_FIELD_CHARS);
     }
     if let Some(f) = n.frame {
-        let _ = write!(s, " @{},{},{},{}", f.x.round() as i64, f.y.round() as i64, f.w.round() as i64, f.h.round() as i64);
+        let _ = write!(
+            s,
+            " @{},{},{},{}",
+            f.x.round() as i64,
+            f.y.round() as i64,
+            f.w.round() as i64,
+            f.h.round() as i64
+        );
     }
     let mut acts = n.meaningful_action_strs();
     if let Some(first) = acts.next() {
@@ -205,13 +222,25 @@ fn row_name<'a>(flat: &[Flat<'a>], r: usize, end: usize) -> Option<&'a str> {
     let nodes = || (r..end).map(|j| flat[j].node);
     let some = |s: Option<&'a str>| s.filter(|s| !s.trim().is_empty());
     nodes()
-        .find_map(|n| some(if n.role == "AXStaticText" { n.value.as_deref().or(n.title.as_deref()) } else { None }))
-        .or_else(|| nodes().filter(|n| n.role != "AXImage").find_map(|n| some(n.label())))
+        .find_map(|n| {
+            some(if n.role == "AXStaticText" {
+                n.value.as_deref().or(n.title.as_deref())
+            } else {
+                None
+            })
+        })
+        .or_else(|| {
+            nodes()
+                .filter(|n| n.role != "AXImage")
+                .find_map(|n| some(n.label()))
+        })
         .or_else(|| nodes().find_map(|n| some(n.label())))
 }
 
 fn subtree_end(flat: &[Flat<'_>], i: usize) -> usize {
-    (i + 1..flat.len()).find(|&j| flat[j].depth <= flat[i].depth).unwrap_or(flat.len())
+    (i + 1..flat.len())
+        .find(|&j| flat[j].depth <= flat[i].depth)
+        .unwrap_or(flat.len())
 }
 
 /// Fold long secondary lists for a first look: an outline, list or table at most a third of
@@ -236,7 +265,11 @@ pub fn fold_secondary(flat: &[Flat<'_>], lines: Vec<Line>) -> Vec<Line> {
             continue;
         }
         let end = subtree_end(flat, i);
-        let rows: Vec<usize> = (i + 1..end).filter(|&j| flat[j].parent == Some(i) && (flat[j].node.role == "AXRow" || n.role == "AXList")).collect();
+        let rows: Vec<usize> = (i + 1..end)
+            .filter(|&j| {
+                flat[j].parent == Some(i) && (flat[j].node.role == "AXRow" || n.role == "AXList")
+            })
+            .collect();
         if rows.len() > FOLD_ROWS {
             let mut folded = vec![];
             for &r in rows.iter().skip(FOLD_KEEP) {
@@ -263,7 +296,12 @@ pub fn fold_secondary(flat: &[Flat<'_>], lines: Vec<Line>) -> Vec<Line> {
             out.push(l);
             continue;
         }
-        let Some(k) = folds.iter().position(|(_, rows)| rows.iter().any(|&(r, re)| r <= l.index && l.index < re)) else { continue };
+        let Some(k) = folds
+            .iter()
+            .position(|(_, rows)| rows.iter().any(|&(r, re)| r <= l.index && l.index < re))
+        else {
+            continue;
+        };
         if placed[k] {
             continue;
         }
@@ -278,10 +316,19 @@ pub fn fold_secondary(flat: &[Flat<'_>], lines: Vec<Line>) -> Vec<Line> {
                 None => format!("[{r}]"),
             })
             .collect();
-        let more = if rows.len() > FOLD_NAMES { format!(", and {} more", rows.len() - FOLD_NAMES) } else { String::new() };
+        let more = if rows.len() > FOLD_NAMES {
+            format!(", and {} more", rows.len() - FOLD_NAMES)
+        } else {
+            String::new()
+        };
         out.push(Line {
             index: rows[0].0,
-            text: format!("{indent}… {} more rows, folded: {}{more} · each in full: state mode=tree from={}", rows.len(), names.join(", "), rows[0].0),
+            text: format!(
+                "{indent}… {} more rows, folded: {}{more} · each in full: state mode=tree from={}",
+                rows.len(),
+                names.join(", "),
+                rows[0].0
+            ),
             also: rows.iter().take(FOLD_NAMES).map(|&(r, _)| r).collect(),
         });
     }

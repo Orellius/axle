@@ -13,11 +13,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use axle_core::{Fingerprint, Node, Rect, ResolveError, Resolved};
 pub use axle_core::execution::{BackgroundBackend, ExecutionPolicy, ExecutionState, NativeEffect};
 pub use axle_core::integrity::{BatchIntegrity, BatchOutcome, InterruptedStep, StepEffect, StepPhase};
 pub use axle_core::verify::{NextCall, StepVerification, VerificationStatus};
 pub use axle_core::watch::{ActiveWatcherSummary, WatchKind};
+pub use axle_core::{Fingerprint, Node, Rect, ResolveError, Resolved};
 
 pub const PROTOCOL_VERSION: u32 = 4;
 
@@ -35,7 +35,9 @@ pub mod paths {
     }
     /// `~/Applications/Axle.app`, or `$AXLE_APP`.
     pub fn app() -> PathBuf {
-        std::env::var_os("AXLE_APP").map(PathBuf::from).unwrap_or_else(|| home().join("Applications/Axle.app"))
+        std::env::var_os("AXLE_APP")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join("Applications/Axle.app"))
     }
     pub fn agent_exe() -> PathBuf {
         app().join("Contents/MacOS").join(AGENT_EXE)
@@ -52,11 +54,15 @@ pub mod paths {
     /// Saved replays (`run {save}`): `~/Library/Application Support/axle/recordings`, or
     /// `$AXLE_RECORDINGS`.
     pub fn recordings_dir() -> PathBuf {
-        std::env::var_os("AXLE_RECORDINGS").map(PathBuf::from).unwrap_or_else(|| support_dir().join("recordings"))
+        std::env::var_os("AXLE_RECORDINGS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| support_dir().join("recordings"))
     }
 
     pub fn socket() -> PathBuf {
-        std::env::var_os("AXLE_SOCKET").map(PathBuf::from).unwrap_or_else(|| support_dir().join("axle.sock"))
+        std::env::var_os("AXLE_SOCKET")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| support_dir().join("axle.sock"))
     }
     /// Session capability file paired with a socket path (`$AXLE_SESSION_CAP`, else sibling
     /// `session.cap` in the same 0700 directory as the socket).
@@ -64,7 +70,10 @@ pub mod paths {
         if let Some(p) = std::env::var_os("AXLE_SESSION_CAP") {
             return PathBuf::from(p);
         }
-        socket_path.parent().map(|d| d.join("session.cap")).unwrap_or_else(|| support_dir().join("session.cap"))
+        socket_path
+            .parent()
+            .map(|d| d.join("session.cap"))
+            .unwrap_or_else(|| support_dir().join("session.cap"))
     }
     /// Default session capability path for the active socket.
     pub fn session_cap() -> PathBuf {
@@ -73,14 +82,18 @@ pub mod paths {
     /// User UI/mode preferences: `~/Library/Application Support/axle/prefs.json`, or `$AXLE_PREFS`.
     /// Strictly separate from `policy.json` (which only `prompt.rs` may write).
     pub fn prefs() -> PathBuf {
-        std::env::var_os("AXLE_PREFS").map(PathBuf::from).unwrap_or_else(|| support_dir().join("prefs.json"))
+        std::env::var_os("AXLE_PREFS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| support_dir().join("prefs.json"))
     }
     /// `~/Library/Logs/axle`. axle appends here and never deletes.
     pub fn log_dir() -> PathBuf {
         home().join("Library/Logs/axle")
     }
     pub fn launch_agent_plist() -> PathBuf {
-        home().join("Library/LaunchAgents").join(format!("{LAUNCH_AGENT_LABEL}.plist"))
+        home()
+            .join("Library/LaunchAgents")
+            .join(format!("{LAUNCH_AGENT_LABEL}.plist"))
     }
 }
 
@@ -150,10 +163,24 @@ pub mod codes {
 
 impl Response {
     pub fn ok(id: u64, result: Value) -> Self {
-        Response { jsonrpc: "2.0".into(), id, result: Some(result), error: None }
+        Response {
+            jsonrpc: "2.0".into(),
+            id,
+            result: Some(result),
+            error: None,
+        }
     }
     pub fn err(id: u64, code: i32, message: impl Into<String>, data: Option<Value>) -> Self {
-        Response { jsonrpc: "2.0".into(), id, result: None, error: Some(RpcError { code, message: message.into(), data }) }
+        Response {
+            jsonrpc: "2.0".into(),
+            id,
+            result: None,
+            error: Some(RpcError {
+                code,
+                message: message.into(),
+                data,
+            }),
+        }
     }
 }
 
@@ -341,7 +368,11 @@ pub struct Settle {
 
 impl Default for Settle {
     fn default() -> Self {
-        Settle { quiet_ms: 150, min_ms: 40, cap_ms: 1500 }
+        Settle {
+            quiet_ms: 150,
+            min_ms: 40,
+            cap_ms: 1500,
+        }
     }
 }
 
@@ -494,7 +525,10 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to_window: Option<WindowSel>,
     },
-    SetValue { target: Target, value: String },
+    SetValue {
+        target: Target,
+        value: String,
+    },
     SelectText {
         target: Target,
         text: String,
@@ -504,8 +538,13 @@ pub enum Step {
         caret: Caret,
     },
     /// Any AX action (`AXShowMenu`, `AXIncrement`, `AXRaise`, `AXConfirm`, …; the prefix may be omitted).
-    Action { target: Target, name: String },
-    Focus { target: Target },
+    Action {
+        target: Target,
+        name: String,
+    },
+    Focus {
+        target: Target,
+    },
     Scroll {
         #[serde(default)]
         target: Option<Target>,
@@ -535,7 +574,9 @@ pub enum Step {
         target: Option<Target>,
     },
     /// Menu bar path, e.g. ["File", "Save As…"]; items match case-insensitively, `…` optional.
-    Menu { path: Vec<String> },
+    Menu {
+        path: Vec<String>,
+    },
     /// Until an element matching `query` (or OCR text matching `text`) appears, or is gone.
     WaitFor {
         #[serde(default)]
@@ -554,7 +595,9 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_ms: Option<u64>,
     },
-    Wait { ms: u64 },
+    Wait {
+        ms: u64,
+    },
     /// Return an element's text (value, else label) as lines: the last `tail` (default 40), or
     /// the first `head`. A text target returns the matched OCR line.
     Read {
@@ -877,8 +920,14 @@ pub enum ClientError {
 impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ClientError::Connect(e) => write!(f, "cannot reach the axle agent: {e} (is it installed? try `axle doctor`)"),
-            ClientError::NotSent(e) => write!(f, "the agent connection was closed before the request was sent: {e}"),
+            ClientError::Connect(e) => write!(
+                f,
+                "cannot reach the axle agent: {e} (is it installed? try `axle doctor`)"
+            ),
+            ClientError::NotSent(e) => write!(
+                f,
+                "the agent connection was closed before the request was sent: {e}"
+            ),
             ClientError::Io(e) => write!(f, "socket error: {e}"),
             ClientError::Protocol(m) => write!(f, "protocol error: {m}"),
             ClientError::Rpc(e) => write!(f, "{} (code {})", e.message, e.code),
@@ -906,7 +955,12 @@ impl Client {
             .ok()
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty());
-        Ok(Client { reader: BufReader::new(s), writer, next_id: 1, session_cap })
+        Ok(Client {
+            reader: BufReader::new(s),
+            writer,
+            next_id: 1,
+            session_cap,
+        })
     }
 
     /// The agent closed its end (it restarted): a non-blocking peek reads end-of-file. Nothing
@@ -922,7 +976,14 @@ impl Client {
             return true;
         }
         let mut b = [0u8; 1];
-        let n = unsafe { recv(self.reader.get_ref().as_raw_fd(), b.as_mut_ptr(), 1, MSG_PEEK | MSG_DONTWAIT) };
+        let n = unsafe {
+            recv(
+                self.reader.get_ref().as_raw_fd(),
+                b.as_mut_ptr(),
+                1,
+                MSG_PEEK | MSG_DONTWAIT,
+            )
+        };
         n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock
     }
 
@@ -931,13 +992,25 @@ impl Client {
         Client::connect(&paths::socket(), Duration::from_secs(120))
     }
 
-    pub fn call<P: Serialize, R: DeserializeOwned>(&mut self, method: &str, params: &P) -> Result<R, ClientError> {
+    pub fn call<P: Serialize, R: DeserializeOwned>(
+        &mut self,
+        method: &str,
+        params: &P,
+    ) -> Result<R, ClientError> {
         let id = self.next_id;
         self.next_id += 1;
         let params = serde_json::to_value(params).map_err(|e| ClientError::Protocol(e.to_string()))?;
-        let req = Request { jsonrpc: "2.0".into(), id, method: method.into(), params, session_cap: self.session_cap.clone() };
+        let req = Request {
+            jsonrpc: "2.0".into(),
+            id,
+            method: method.into(),
+            params,
+            session_cap: self.session_cap.clone(),
+        };
         if self.peer_closed() {
-            return Err(ClientError::NotSent(std::io::Error::from(std::io::ErrorKind::ConnectionReset)));
+            return Err(ClientError::NotSent(std::io::Error::from(
+                std::io::ErrorKind::ConnectionReset,
+            )));
         }
         write_line(&mut self.writer, &req).map_err(ClientError::NotSent)?;
         let mut line = String::new();
@@ -945,14 +1018,20 @@ impl Client {
         if n == 0 {
             return Err(ClientError::Protocol("agent closed the connection".into()));
         }
-        let resp: Response = serde_json::from_str(&line).map_err(|e| ClientError::Protocol(format!("bad response: {e}")))?;
+        let resp: Response = serde_json::from_str(&line)
+            .map_err(|e| ClientError::Protocol(format!("bad response: {e}")))?;
         if resp.id != id {
-            return Err(ClientError::Protocol(format!("response id {} for request {id}", resp.id)));
+            return Err(ClientError::Protocol(format!(
+                "response id {} for request {id}",
+                resp.id
+            )));
         }
         if let Some(e) = resp.error {
             return Err(ClientError::Rpc(e));
         }
-        let v = resp.result.ok_or_else(|| ClientError::Protocol("response has neither result nor error".into()))?;
+        let v = resp
+            .result
+            .ok_or_else(|| ClientError::Protocol("response has neither result nor error".into()))?;
         serde_json::from_value(v).map_err(|e| ClientError::Protocol(format!("bad result: {e}")))
     }
 }
@@ -963,8 +1042,20 @@ mod tests {
 
     #[test]
     fn request_roundtrip() {
-        let p = TreeParams { target: "fixture-app".into(), window: WindowSel::default(), max_nodes: None, max_depth: Some(3), settle: None };
-        let req = Request { jsonrpc: "2.0".into(), id: 7, method: method::TREE.into(), params: serde_json::to_value(&p).unwrap(), session_cap: None };
+        let p = TreeParams {
+            target: "fixture-app".into(),
+            window: WindowSel::default(),
+            max_nodes: None,
+            max_depth: Some(3),
+            settle: None,
+        };
+        let req = Request {
+            jsonrpc: "2.0".into(),
+            id: 7,
+            method: method::TREE.into(),
+            params: serde_json::to_value(&p).unwrap(),
+            session_cap: None,
+        };
         let s = serde_json::to_string(&req).unwrap();
         assert!(!s.contains('\n'));
         let back: Request = serde_json::from_str(&s).unwrap();
@@ -973,7 +1064,12 @@ mod tests {
 
     #[test]
     fn error_response_shape() {
-        let r = Response::err(3, codes::RESOLVE, "stale", Some(serde_json::json!({"kind":"stale","index":4})));
+        let r = Response::err(
+            3,
+            codes::RESOLVE,
+            "stale",
+            Some(serde_json::json!({"kind":"stale","index":4})),
+        );
         let v: Value = serde_json::to_value(&r).unwrap();
         assert_eq!(v["error"]["code"], 4);
         assert!(v.get("result").is_none());
@@ -995,7 +1091,16 @@ mod tests {
                 r.read_line(&mut line).unwrap();
                 let req: Request = serde_json::from_str(&line).unwrap();
                 let resp = if req.method == method::HELLO {
-                    let h = Hello { protocol: PROTOCOL_VERSION, agent_version: "t".into(), pid: 1, exe: "x".into(), grants: Grants { accessibility: true, screen_recording: false } };
+                    let h = Hello {
+                        protocol: PROTOCOL_VERSION,
+                        agent_version: "t".into(),
+                        pid: 1,
+                        exe: "x".into(),
+                        grants: Grants {
+                            accessibility: true,
+                            screen_recording: false,
+                        },
+                    };
                     Response::ok(req.id, serde_json::to_value(h).unwrap())
                 } else {
                     Response::err(req.id, codes::METHOD_NOT_FOUND, "no", None)
@@ -1027,7 +1132,10 @@ mod tests {
         let parsed: StepResult = serde_json::from_value(legacy).unwrap();
         assert_eq!(parsed.verification, None);
         let re_encoded = serde_json::to_string(&parsed).unwrap();
-        assert!(!re_encoded.contains("verification"), "None verification must be omitted: {re_encoded}");
+        assert!(
+            !re_encoded.contains("verification"),
+            "None verification must be omitted: {re_encoded}"
+        );
 
         // Populated verification round-trips cleanly with snake_case status.
         let verified = StepResult {
@@ -1043,7 +1151,10 @@ mod tests {
                 status: VerificationStatus::SuspectedNoop,
                 reason: "press produced zero AX diff and zero pixel delta".into(),
                 hint: Some("Retry with front: true.".into()),
-                next_call: Some(NextCall::new("act", serde_json::json!({"steps": [{"op": "press", "index": 3, "front": true}]}))),
+                next_call: Some(NextCall::new(
+                    "act",
+                    serde_json::json!({"steps": [{"op": "press", "index": 3, "front": true}]}),
+                )),
             }),
             ms: 15,
         };
@@ -1056,11 +1167,28 @@ mod tests {
     #[test]
     fn step_wait_for_change_roundtrips_all_watch_kinds() {
         let steps = vec![
-            Step::WaitForChange { watch: WatchKind::TextAppear { text: "Done".into() }, timeout_ms: Some(15_000) },
-            Step::WaitForChange { watch: WatchKind::TextDisappear { text: "Building...".into() }, timeout_ms: None },
-            Step::WaitForChange { watch: WatchKind::PixelsIdle { quiet_ms: 500 }, timeout_ms: Some(30_000) },
-            Step::WaitForChange { watch: WatchKind::PixelsChanged { min_area_ratio: 0.05 }, timeout_ms: Some(10_000) },
-            Step::WaitForChange { watch: WatchKind::AxChanged, timeout_ms: Some(5_000) },
+            Step::WaitForChange {
+                watch: WatchKind::TextAppear { text: "Done".into() },
+                timeout_ms: Some(15_000),
+            },
+            Step::WaitForChange {
+                watch: WatchKind::TextDisappear {
+                    text: "Building...".into(),
+                },
+                timeout_ms: None,
+            },
+            Step::WaitForChange {
+                watch: WatchKind::PixelsIdle { quiet_ms: 500 },
+                timeout_ms: Some(30_000),
+            },
+            Step::WaitForChange {
+                watch: WatchKind::PixelsChanged { min_area_ratio: 0.05 },
+                timeout_ms: Some(10_000),
+            },
+            Step::WaitForChange {
+                watch: WatchKind::AxChanged,
+                timeout_ms: Some(5_000),
+            },
         ];
         for step in steps {
             assert_eq!(step.op(), "wait_for_change");
@@ -1084,7 +1212,7 @@ pub mod ghost_method {
 
 pub mod ghost_codes {
     /// `CGVirtualDisplay` runtime classes or selectors are unavailable on this host OS.
-    pub const UNSUPPORTED: i32 = 13;
+    pub const UNSUPPORTED: i32 = 14;
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1208,7 +1336,10 @@ mod ghost_tests {
             refresh_hz: Some(60.0),
         };
         let v = serde_json::to_value(&create).unwrap();
-        assert_eq!(serde_json::from_value::<GhostDisplayCreateParams>(v).unwrap(), create);
+        assert_eq!(
+            serde_json::from_value::<GhostDisplayCreateParams>(v).unwrap(),
+            create
+        );
 
         // Empty JSON object deserializes cleanly with defaults (backward compatible).
         let def: GhostDisplayCreateParams = serde_json::from_str("{}").unwrap();
@@ -1232,6 +1363,9 @@ mod ghost_tests {
             ocr_area_savings_ratio: 0.88,
         };
         let s = serde_json::to_string(&status).unwrap();
-        assert_eq!(serde_json::from_str::<GhostDisplayStatusResult>(&s).unwrap(), status);
+        assert_eq!(
+            serde_json::from_str::<GhostDisplayStatusResult>(&s).unwrap(),
+            status
+        );
     }
 }

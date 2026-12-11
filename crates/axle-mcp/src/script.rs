@@ -40,7 +40,11 @@ impl Caps {
         Caps {
             max_steps: max_steps.map_or(Self::DEFAULT_STEPS, |n| (n as usize).clamp(1, Self::MAX_STEPS)),
             max_calls: Self::MAX_CALLS,
-            timeout: Duration::from_millis(timeout_ms.unwrap_or(Self::DEFAULT_TIMEOUT_MS).clamp(100, Self::MAX_TIMEOUT_MS)),
+            timeout: Duration::from_millis(
+                timeout_ms
+                    .unwrap_or(Self::DEFAULT_TIMEOUT_MS)
+                    .clamp(100, Self::MAX_TIMEOUT_MS),
+            ),
         }
     }
 }
@@ -63,9 +67,15 @@ impl End {
         match self {
             End::Returned => "returned".into(),
             End::Stopped => "stopped by Esc or `axle stop`".into(),
-            End::StepCap(n) => format!("aborted: step cap reached ({n} act steps; raise max_steps, at most {})", Caps::MAX_STEPS),
+            End::StepCap(n) => format!(
+                "aborted: step cap reached ({n} act steps; raise max_steps, at most {})",
+                Caps::MAX_STEPS
+            ),
             End::CallCap(n) => format!("aborted: call cap reached ({n} find/read/ocr calls)"),
-            End::Timeout(ms) => format!("aborted: timeout ({ms} ms; raise timeout_ms, at most {})", Caps::MAX_TIMEOUT_MS),
+            End::Timeout(ms) => format!(
+                "aborted: timeout ({ms} ms; raise timeout_ms, at most {})",
+                Caps::MAX_TIMEOUT_MS
+            ),
             End::Error(_) => "script error".into(),
         }
     }
@@ -150,13 +160,26 @@ const PRELUDE: &str = r#"
 /// Run `code` (a function body: `return` gives the result) with `args` as a global.
 pub fn run<H: Host + 'static>(host: Rc<RefCell<H>>, code: &str, args: &Value, caps: Caps) -> Outcome {
     let start = Instant::now();
-    let st = Rc::new(RefCell::new(State { caps, start, deadline: start + caps.timeout, abort: None, logs: vec![], dropped_logs: 0, acts: 0, steps: 0, calls: 0, last_poll: start }));
+    let st = Rc::new(RefCell::new(State {
+        caps,
+        start,
+        deadline: start + caps.timeout,
+        abort: None,
+        logs: vec![],
+        dropped_logs: 0,
+        acts: 0,
+        steps: 0,
+        calls: 0,
+        last_poll: start,
+    }));
     let result = eval(host, st.clone(), code, args);
     let mut s = st.borrow_mut();
     let (end, value) = match (s.abort.take(), result) {
         (Some(a), _) => (a, None),
         (None, Ok(v)) => (End::Returned, v),
-        (None, Err(_)) if Instant::now() >= s.deadline => (End::Timeout(caps.timeout.as_millis() as u64), None),
+        (None, Err(_)) if Instant::now() >= s.deadline => {
+            (End::Timeout(caps.timeout.as_millis() as u64), None)
+        }
         (None, Err(m)) => (End::Error(m), None),
     };
     Outcome {
@@ -171,7 +194,12 @@ pub fn run<H: Host + 'static>(host: Rc<RefCell<H>>, code: &str, args: &Value, ca
     }
 }
 
-fn eval<H: Host + 'static>(host: Rc<RefCell<H>>, st: Rc<RefCell<State>>, code: &str, args: &Value) -> Result<Option<String>, String> {
+fn eval<H: Host + 'static>(
+    host: Rc<RefCell<H>>,
+    st: Rc<RefCell<State>>,
+    code: &str,
+    args: &Value,
+) -> Result<Option<String>, String> {
     let rt = Runtime::new().map_err(|e| format!("could not start the script engine: {e}"))?;
     rt.set_memory_limit(MEMORY_LIMIT);
     rt.set_max_stack_size(STACK_LIMIT);
@@ -281,7 +309,11 @@ fn host_call<H: Host>(st: &Rc<RefCell<State>>, host: &Rc<RefCell<H>>, name: &str
     }
     match name {
         "wait" => {
-            let want = Duration::from_millis(arg.as_u64().or_else(|| arg.as_f64().map(|f| f.max(0.0) as u64)).unwrap_or(0));
+            let want = Duration::from_millis(
+                arg.as_u64()
+                    .or_else(|| arg.as_f64().map(|f| f.max(0.0) as u64))
+                    .unwrap_or(0),
+            );
             let until = Instant::now() + want.min(left);
             while Instant::now() < until {
                 std::thread::sleep(POLL_EVERY.min(until.saturating_duration_since(Instant::now())));
@@ -363,12 +395,16 @@ mod tests {
         fn call(&mut self, name: &str, arg: Value, _left: Duration) -> HostReply {
             match name {
                 "act" => {
-                    let n = arg.as_array().map_or(0, |a| a.iter().filter(|s| s["op"] == "press").count());
+                    let n = arg
+                        .as_array()
+                        .map_or(0, |a| a.iter().filter(|s| s["op"] == "press").count());
                     self.count += n;
                     self.acts.push(arg);
                     HostReply::Ok(json!({"ok": true, "steps": [{"op": "press", "ok": true}]}))
                 }
-                "find" => HostReply::Ok(json!([{"index": 3, "role": "statictext", "label": format!("Count: {}", self.count)}])),
+                "find" => HostReply::Ok(
+                    json!([{"index": 3, "role": "statictext", "label": format!("Count: {}", self.count)}]),
+                ),
                 "read" => HostReply::Ok(json!(format!("Count: {}", self.count))),
                 "ocr" => HostReply::Err("no screen in tests".into()),
                 _ => HostReply::Err("?".into()),
@@ -393,12 +429,21 @@ mod tests {
     fn the_sandbox_has_no_way_out_but_app() {
         let (o, _) = go("return [typeof require, typeof fetch, typeof std, typeof os, typeof process, typeof __call, typeof print, typeof app.act, typeof log];", caps(5, 2000));
         assert_eq!(o.end, End::Returned);
-        assert_eq!(o.value.as_deref(), Some(r#"["undefined","undefined","undefined","undefined","undefined","undefined","undefined","function","function"]"#));
+        assert_eq!(
+            o.value.as_deref(),
+            Some(
+                r#"["undefined","undefined","undefined","undefined","undefined","undefined","undefined","function","function"]"#
+            )
+        );
         let (o, _) = go("import * as os from 'os'; return 1;", caps(5, 2000));
         assert!(matches!(o.end, End::Error(_)), "{:?}", o.end);
         // The app object cannot be swapped for another host.
         let (o, _) = go("'use strict'; app.act = null; return 1;", caps(5, 2000));
-        assert!(matches!(o.end, End::Error(ref m) if m.contains("read-only") || m.contains("not writable") || m.contains("assign")), "{:?}", o.end);
+        assert!(
+            matches!(o.end, End::Error(ref m) if m.contains("read-only") || m.contains("not writable") || m.contains("assign")),
+            "{:?}",
+            o.end
+        );
     }
 
     #[test]
@@ -436,12 +481,23 @@ mod tests {
 
     #[test]
     fn a_stop_aborts_between_calls_and_inside_pure_js() {
-        let h = Rc::new(RefCell::new(Fake { stop_after_polls: Some(3), ..Fake::default() }));
-        let o = run(h.clone(), "for (;;) { try { app.act([{op: 'press', label: 'x'}]); } catch (e) {} }", &json!({}), caps(100, 5000));
+        let h = Rc::new(RefCell::new(Fake {
+            stop_after_polls: Some(3),
+            ..Fake::default()
+        }));
+        let o = run(
+            h.clone(),
+            "for (;;) { try { app.act([{op: 'press', label: 'x'}]); } catch (e) {} }",
+            &json!({}),
+            caps(100, 5000),
+        );
         assert_eq!(o.end, End::Stopped);
         assert!(h.borrow().acts.len() <= 3);
         let t = Instant::now();
-        let h = Rc::new(RefCell::new(Fake { stop_after_polls: Some(1), ..Fake::default() }));
+        let h = Rc::new(RefCell::new(Fake {
+            stop_after_polls: Some(1),
+            ..Fake::default()
+        }));
         let o = run(h.clone(), "while (true) {}", &json!({}), caps(100, 10_000));
         assert_eq!(o.end, End::Stopped);
         assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
@@ -450,13 +506,26 @@ mod tests {
     #[test]
     fn errors_logs_and_return_values_come_back() {
         let (o, _) = go("throw new Error('boom');", caps(5, 2000));
-        assert!(matches!(o.end, End::Error(ref m) if m.contains("boom")), "{:?}", o.end);
+        assert!(
+            matches!(o.end, End::Error(ref m) if m.contains("boom")),
+            "{:?}",
+            o.end
+        );
         let (o, _) = go("return (", caps(5, 2000));
         assert!(matches!(o.end, End::Error(_)));
-        let (o, _) = go("for (let i = 0; i < 105; i++) log('x'.repeat(400)); return undefined;", caps(5, 5000));
-        assert_eq!((o.end, o.logs.len(), o.dropped_logs, o.value), (End::Returned, MAX_LOGS, 5, None));
+        let (o, _) = go(
+            "for (let i = 0; i < 105; i++) log('x'.repeat(400)); return undefined;",
+            caps(5, 5000),
+        );
+        assert_eq!(
+            (o.end, o.logs.len(), o.dropped_logs, o.value),
+            (End::Returned, MAX_LOGS, 5, None)
+        );
         assert_eq!(o.logs[0].chars().count(), LOG_CHARS + 1);
-        let (o, _) = go("try { app.ocr(); } catch (e) { return 'caught: ' + e.message; }", caps(5, 2000));
+        let (o, _) = go(
+            "try { app.ocr(); } catch (e) { return 'caught: ' + e.message; }",
+            caps(5, 2000),
+        );
         assert_eq!(o.value.as_deref(), Some("\"caught: no screen in tests\""));
         let (o, _) = go("const a = {}; a.self = a; return a;", caps(5, 2000));
         assert!(o.value.unwrap().contains("not JSON"));
@@ -464,7 +533,10 @@ mod tests {
 
     #[test]
     fn memory_and_stack_are_limited() {
-        let (o, _) = go("const a = []; for (;;) a.push(new Array(100000).fill(1.5));", caps(5, 20_000));
+        let (o, _) = go(
+            "const a = []; for (;;) a.push(new Array(100000).fill(1.5));",
+            caps(5, 20_000),
+        );
         assert!(matches!(o.end, End::Error(_)), "{:?}", o.end);
         let (o, _) = go("const f = (n) => f(n + 1) + 1; return f(0);", caps(5, 20_000));
         assert!(matches!(o.end, End::Error(_)), "{:?}", o.end);

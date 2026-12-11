@@ -20,10 +20,22 @@ pub const MAX_EXPANDED_LINES: usize = 40;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Field {
-    Value { old: Option<String>, new: Option<String> },
-    Frame { old: Option<Rect>, new: Option<Rect> },
-    Flag { name: &'static str, now: bool },
-    Actions { old: Vec<String>, new: Vec<String> },
+    Value {
+        old: Option<String>,
+        new: Option<String>,
+    },
+    Frame {
+        old: Option<Rect>,
+        new: Option<Rect>,
+    },
+    Flag {
+        name: &'static str,
+        now: bool,
+    },
+    Actions {
+        old: Vec<String>,
+        new: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,7 +44,11 @@ pub enum Change {
     Added { index: usize, descendants: usize },
     /// Index in the old tree.
     Removed { index: usize, descendants: usize },
-    Changed { old_index: usize, index: usize, fields: Vec<Field> },
+    Changed {
+        old_index: usize,
+        index: usize,
+        fields: Vec<Field>,
+    },
 }
 
 /// Containers whose label is not part of their diff key.
@@ -68,14 +84,20 @@ pub fn keys(flat: &[Flat<'_>]) -> Vec<String> {
 fn fields(a: &Node, b: &Node) -> Vec<Field> {
     let mut out = Vec::new();
     if a.value != b.value {
-        out.push(Field::Value { old: a.value.clone(), new: b.value.clone() });
+        out.push(Field::Value {
+            old: a.value.clone(),
+            new: b.value.clone(),
+        });
     }
     let frame_moved = match (a.frame, b.frame) {
         (Some(x), Some(y)) => !x.near(&y, 0.5),
         (x, y) => x.is_some() != y.is_some(),
     };
     if frame_moved {
-        out.push(Field::Frame { old: a.frame, new: b.frame });
+        out.push(Field::Frame {
+            old: a.frame,
+            new: b.frame,
+        });
     }
     for (name, x, y) in [
         ("focused", a.focused, b.focused),
@@ -88,7 +110,10 @@ fn fields(a: &Node, b: &Node) -> Vec<Field> {
         }
     }
     if a.actions != b.actions {
-        out.push(Field::Actions { old: a.actions.clone(), new: b.actions.clone() });
+        out.push(Field::Actions {
+            old: a.actions.clone(),
+            new: b.actions.clone(),
+        });
     }
     out
 }
@@ -118,22 +143,36 @@ pub fn diff_flat(fo: &[Flat<'_>], fnw: &[Flat<'_>]) -> Vec<Change> {
             Some(&oi) => {
                 let fs = fields(fo[oi].node, fnw[i].node);
                 if !fs.is_empty() {
-                    out.push(Change::Changed { old_index: oi, index: i, fields: fs });
+                    out.push(Change::Changed {
+                        old_index: oi,
+                        index: i,
+                        fields: fs,
+                    });
                 }
             }
             None => {
-                let parent_new = fnw[i].parent.is_none_or(|p| old_by_key.contains_key(kn[p].as_str()));
+                let parent_new = fnw[i]
+                    .parent
+                    .is_none_or(|p| old_by_key.contains_key(kn[p].as_str()));
                 if parent_new {
-                    out.push(Change::Added { index: i, descendants: fnw[i].node.count() - 1 });
+                    out.push(Change::Added {
+                        index: i,
+                        descendants: fnw[i].node.count() - 1,
+                    });
                 }
             }
         }
     }
     for (i, k) in ko.iter().enumerate() {
         if !new_by_key.contains_key(k.as_str()) {
-            let parent_kept = fo[i].parent.is_none_or(|p| new_by_key.contains_key(ko[p].as_str()));
+            let parent_kept = fo[i]
+                .parent
+                .is_none_or(|p| new_by_key.contains_key(ko[p].as_str()));
             if parent_kept {
-                out.push(Change::Removed { index: i, descendants: fo[i].node.count() - 1 });
+                out.push(Change::Removed {
+                    index: i,
+                    descendants: fo[i].node.count() - 1,
+                });
             }
         }
     }
@@ -180,14 +219,28 @@ pub fn value_change(old: &Option<String>, new: &Option<String>) -> String {
     }
     let (ca, cb): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if cb.len() > ca.len() && b.starts_with(a.as_str()) {
-        return format!("value +{} chars at the end: {}", cb.len() - ca.len(), q(&clip_tail(b, MAX_FIELD_CHARS)));
+        return format!(
+            "value +{} chars at the end: {}",
+            cb.len() - ca.len(),
+            q(&clip_tail(b, MAX_FIELD_CHARS))
+        );
     }
     if ca.len() > cb.len() && a.starts_with(b.as_str()) {
-        return format!("value -{} chars at the end, now ends {}", ca.len() - cb.len(), q(&clip_tail(b, MAX_FIELD_CHARS)));
+        return format!(
+            "value -{} chars at the end, now ends {}",
+            ca.len() - cb.len(),
+            q(&clip_tail(b, MAX_FIELD_CHARS))
+        );
     }
     let p = ca.iter().zip(&cb).take_while(|(x, y)| x == y).count();
     let max_q = ca.len().min(cb.len()) - p;
-    let sfx = ca.iter().rev().zip(cb.iter().rev()).take(max_q).take_while(|(x, y)| x == y).count();
+    let sfx = ca
+        .iter()
+        .rev()
+        .zip(cb.iter().rev())
+        .take(max_q)
+        .take_while(|(x, y)| x == y)
+        .count();
     const CTX: usize = 20;
     const MID: usize = 60;
     let side = |c: &[char]| -> String {
@@ -198,14 +251,20 @@ pub fn value_change(old: &Option<String>, new: &Option<String>) -> String {
         let before: String = c[start..p].iter().collect();
         let lead = if start > 0 { "…" } else { "" };
         let trail = if mid_end + CTX < c.len() { "…" } else { "" };
-        q(&format!("{lead}{}{}{}{trail}", clip(&before, CTX), clip(&mid, MID), clip(&after, CTX)))
+        q(&format!(
+            "{lead}{}{}{}{trail}",
+            clip(&before, CTX),
+            clip(&mid, MID),
+            clip(&after, CTX)
+        ))
     };
     format!("value at char {p}: {} -> {}", side(&ca), side(&cb))
 }
 
 /// A sheet, dialog or popover: added, it is listed with what it holds, as the reader acts in it next.
 fn expands(n: &Node) -> bool {
-    matches!(n.role.as_str(), "AXSheet" | "AXPopover") || n.subrole.as_deref().is_some_and(|s| s.contains("Dialog"))
+    matches!(n.role.as_str(), "AXSheet" | "AXPopover")
+        || n.subrole.as_deref().is_some_and(|s| s.contains("Dialog"))
 }
 
 fn opt_r(r: &Option<Rect>) -> String {
@@ -241,7 +300,9 @@ pub fn render_shown_flat(changes: &[Change], fo: &[Flat<'_>], fnw: &[Flat<'_>]) 
     // Frame-only changes of at most JITTER_PT on every edge: layout jitter, one summary line.
     let jitter = |c: &Change| -> bool {
         match c {
-            Change::Changed { fields, .. } => matches!(fields.as_slice(), [Field::Frame { old: Some(a), new: Some(b) }] if a.near(b, JITTER_PT)),
+            Change::Changed { fields, .. } => {
+                matches!(fields.as_slice(), [Field::Frame { old: Some(a), new: Some(b) }] if a.near(b, JITTER_PT))
+            }
             _ => false,
         }
     };
@@ -250,7 +311,12 @@ pub fn render_shown_flat(changes: &[Change], fo: &[Flat<'_>], fnw: &[Flat<'_>]) 
     let shift = |c: &Change| -> Option<(i64, i64)> {
         match c {
             Change::Changed { fields, .. } => match fields.as_slice() {
-                [Field::Frame { old: Some(a), new: Some(b) }] if !a.near(b, JITTER_PT) && (a.w - b.w).abs() < 0.5 && (a.h - b.h).abs() < 0.5 => Some(((b.x - a.x).round() as i64, (b.y - a.y).round() as i64)),
+                [Field::Frame {
+                    old: Some(a),
+                    new: Some(b),
+                }] if !a.near(b, JITTER_PT) && (a.w - b.w).abs() < 0.5 && (a.h - b.h).abs() < 0.5 => {
+                    Some(((b.x - a.x).round() as i64, (b.y - a.y).round() as i64))
+                }
                 _ => None,
             },
             _ => None,
@@ -281,8 +347,19 @@ pub fn render_shown_flat(changes: &[Change], fo: &[Flat<'_>], fnw: &[Flat<'_>]) 
                 if *index == idx[0] {
                     shown.extend(idx.iter().take(12));
                     let list: Vec<String> = idx.iter().take(12).map(|i| format!("[{i}]")).collect();
-                    let more = if idx.len() > 12 { format!(" and {} more", idx.len() - 12) } else { String::new() };
-                    let _ = writeln!(s, "~ {} elements moved by {},{} (same size; scrolled?): {}{more}", idx.len(), k.0, k.1, list.join(" "));
+                    let more = if idx.len() > 12 {
+                        format!(" and {} more", idx.len() - 12)
+                    } else {
+                        String::new()
+                    };
+                    let _ = writeln!(
+                        s,
+                        "~ {} elements moved by {},{} (same size; scrolled?): {}{more}",
+                        idx.len(),
+                        k.0,
+                        k.1,
+                        list.join(" ")
+                    );
                 }
             }
             continue;
@@ -292,10 +369,18 @@ pub fn render_shown_flat(changes: &[Change], fo: &[Flat<'_>], fnw: &[Flat<'_>]) 
                 shown.push(*index);
                 let _ = write!(s, "+ [{}] {}", index, describe(fnw[*index].node));
                 if *descendants > 0 && expands(fnw[*index].node) {
-                    let all = expanded_lines.get_or_insert_with(|| lines_from_flat(fnw, Options::default()));
+                    let all =
+                        expanded_lines.get_or_insert_with(|| lines_from_flat(fnw, Options::default()));
                     let end = index + descendants;
-                    let inner: Vec<&crate::serialize::Line> = all.iter().filter(|l| l.index > *index && l.index <= end).collect();
-                    let base = all.iter().find(|l| l.index == *index).map(|l| l.text.len() - l.text.trim_start().len()).unwrap_or(0);
+                    let inner: Vec<&crate::serialize::Line> = all
+                        .iter()
+                        .filter(|l| l.index > *index && l.index <= end)
+                        .collect();
+                    let base = all
+                        .iter()
+                        .find(|l| l.index == *index)
+                        .map(|l| l.text.len() - l.text.trim_start().len())
+                        .unwrap_or(0);
                     s.push('\n');
                     for l in inner.iter().take(MAX_EXPANDED_LINES) {
                         shown.push(l.index);
@@ -303,7 +388,12 @@ pub fn render_shown_flat(changes: &[Change], fo: &[Flat<'_>], fnw: &[Flat<'_>]) 
                         let _ = writeln!(s, "  {body}");
                     }
                     if inner.len() > MAX_EXPANDED_LINES {
-                        let _ = writeln!(s, "  … {} more lines inside (state mode=tree from={})", inner.len() - MAX_EXPANDED_LINES, inner[MAX_EXPANDED_LINES].index);
+                        let _ = writeln!(
+                            s,
+                            "  … {} more lines inside (state mode=tree from={})",
+                            inner.len() - MAX_EXPANDED_LINES,
+                            inner[MAX_EXPANDED_LINES].index
+                        );
                     }
                     continue;
                 }
@@ -317,14 +407,22 @@ pub fn render_shown_flat(changes: &[Change], fo: &[Flat<'_>], fnw: &[Flat<'_>]) 
                     let _ = write!(s, " (-{descendants} inside)");
                 }
             }
-            Change::Changed { index, old_index, fields } => {
+            Change::Changed {
+                index,
+                old_index,
+                fields,
+            } => {
                 shown.push(*index);
                 let n = fnw[*index].node;
                 let mut head = n.role.trim_start_matches("AX").to_string();
                 if let Some(l) = n.label() {
                     let _ = write!(head, " {}", quote(l));
                 }
-                let was = if old_index != index { format!(" (was [{old_index}])") } else { String::new() };
+                let was = if old_index != index {
+                    format!(" (was [{old_index}])")
+                } else {
+                    String::new()
+                };
                 let _ = write!(s, "~ [{index}]{was} {head}");
                 for f in fields {
                     match f {
@@ -339,7 +437,11 @@ pub fn render_shown_flat(changes: &[Change], fo: &[Flat<'_>], fnw: &[Flat<'_>]) 
                         }
                         Field::Actions { new, .. } => {
                             s.push_str(" act=");
-                            for (ai, label) in new.iter().filter_map(|x| crate::node::action_label_str(x)).enumerate() {
+                            for (ai, label) in new
+                                .iter()
+                                .filter_map(|x| crate::node::action_label_str(x))
+                                .enumerate()
+                            {
                                 if ai > 0 {
                                     s.push(',');
                                 }

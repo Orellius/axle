@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
 use objc2::{msg_send, sel};
 
-use super::{class, menu, menu_item, nsarray, ns, rect, CGRect, Ptr};
+use super::{class, menu, menu_item, ns, nsarray, rect, CGRect, Ptr};
 
 pub const EW: f64 = 520.0;
 pub const EH: f64 = 260.0;
@@ -46,10 +46,16 @@ unsafe extern "C-unwind" fn on_new_window(_this: *mut AnyObject, _sel: Sel, _sen
     let ed = get(&EDITOR);
     let f: CGRect = unsafe { msg_send![ed, frame] };
     let off = 30.0 * n as f64;
-    let win = unsafe { super::window(&format!("Axle New {n}"), rect(f.origin.x + off, f.origin.y - off - 140.0, 300.0, 120.0)) };
+    let win = unsafe {
+        super::window(
+            &format!("Axle New {n}"),
+            rect(f.origin.x + off, f.origin.y - off - 140.0, 300.0, 120.0),
+        )
+    };
     unsafe {
         let v: *mut AnyObject = msg_send![win, contentView];
-        let l: *mut AnyObject = msg_send![class(c"NSTextField"), labelWithString: ns(&format!("New window {n}"))];
+        let l: *mut AnyObject =
+            msg_send![class(c"NSTextField"), labelWithString: ns(&format!("New window {n}"))];
         super::add(v, l, "new-label", rect(20.0, 50.0, 200.0, 20.0));
         // Main but not key, as a document TextEdit opens while in the background.
         let _: () = msg_send![win, orderFront: std::ptr::null_mut::<AnyObject>()];
@@ -96,7 +102,8 @@ unsafe extern "C-unwind" fn on_save_panel(_this: *mut AnyObject, _sel: Sel, _sen
 
 fn target_class() -> &'static AnyClass {
     type Imp = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
-    let mut b = ClassBuilder::new(c"AxleEditorTarget", class(c"NSObject")).expect("class already defined");
+    let mut b =
+        ClassBuilder::new(c"AxleEditorTarget", class(c"NSObject")).expect("class already defined");
     unsafe {
         b.add_method(sel!(newWindow:), on_new_window as Imp);
         b.add_method(sel!(ask:), on_ask as Imp);
@@ -108,7 +115,17 @@ fn target_class() -> &'static AnyClass {
 
 /// The "Format" menu for the menu bar (⌘U Uppercase Word, no target).
 pub unsafe fn format_menu() -> *mut AnyObject {
-    unsafe { menu("Format", &[menu_item("Uppercase Word", Some(sel!(uppercaseWord:)), "u", std::ptr::null_mut())]) }
+    unsafe {
+        menu(
+            "Format",
+            &[menu_item(
+                "Uppercase Word",
+                Some(sel!(uppercaseWord:)),
+                "u",
+                std::ptr::null_mut(),
+            )],
+        )
+    }
 }
 
 /// Open the editor window, its bottom-left at `at` (Cocoa points).
@@ -145,7 +162,8 @@ pub unsafe fn open(at: (f64, f64)) {
         // The sheet "Ask": a prefilled field and OK.
         let sheet = super::window("Ask", rect(0.0, 0.0, 360.0, 110.0));
         let sv: *mut AnyObject = msg_send![sheet, contentView];
-        let field: *mut AnyObject = msg_send![class(c"NSTextField"), textFieldWithString: ns("/prefilled/path")];
+        let field: *mut AnyObject =
+            msg_send![class(c"NSTextField"), textFieldWithString: ns("/prefilled/path")];
         super::add(sv, field, "ask-path", rect(20.0, 60.0, 320.0, 24.0));
         let ok: *mut AnyObject = msg_send![class(c"NSButton"), buttonWithTitle: ns("OK"), target: target, action: sel!(askOK:)];
         super::add(sv, ok, "ask-ok", rect(250.0, 14.0, 90.0, 28.0));

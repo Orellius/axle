@@ -49,7 +49,10 @@ fn role_matches(role: &str, want_lower: &str, want_ascii: bool) -> bool {
 }
 
 fn role_ok(n: &Node, want_lower: &str, want_ascii: bool) -> bool {
-    role_matches(&n.role, want_lower, want_ascii) || n.subrole.as_deref().is_some_and(|s| role_matches(s, want_lower, want_ascii))
+    role_matches(&n.role, want_lower, want_ascii)
+        || n.subrole
+            .as_deref()
+            .is_some_and(|s| role_matches(s, want_lower, want_ascii))
 }
 
 /// How well `n` matches already-normalized `want_lower`: 0 exact, 1 prefix, 2 substring; `None` no match.
@@ -61,10 +64,20 @@ fn text_rank(n: &Node, want_lower: &str, want_ascii: bool) -> Option<u8> {
     let stem = n
         .label()
         .is_none()
-        .then(|| n.subrole.as_deref().map(|s| s.trim_start_matches("AX").trim_end_matches("Button")))
+        .then(|| {
+            n.subrole
+                .as_deref()
+                .map(|s| s.trim_start_matches("AX").trim_end_matches("Button"))
+        })
         .flatten()
         .filter(|s| !s.is_empty());
-    let fields = [n.title.as_deref(), n.description.as_deref(), n.identifier.as_deref(), n.value.as_deref(), stem];
+    let fields = [
+        n.title.as_deref(),
+        n.description.as_deref(),
+        n.identifier.as_deref(),
+        n.value.as_deref(),
+        stem,
+    ];
     let mut best: Option<u8> = None;
     let wb = want_lower.as_bytes();
     for f in fields.into_iter().flatten() {
@@ -113,7 +126,9 @@ pub fn rank_all(flat: &[Flat<'_>], spec: &Spec<'_>) -> Vec<(u8, usize)> {
 /// Indices matching every given criterion, best text rank only, in tree order.
 pub fn find(flat: &[Flat<'_>], spec: &Spec<'_>) -> Vec<usize> {
     let hits = matches(flat, spec);
-    let Some(best) = hits.iter().map(|h| h.0).min() else { return vec![] };
+    let Some(best) = hits.iter().map(|h| h.0).min() else {
+        return vec![];
+    };
     let best: Vec<usize> = hits.into_iter().filter(|h| h.0 == best).map(|h| h.1).collect();
     collapse_twins(flat, best)
 }
@@ -124,7 +139,12 @@ pub fn find(flat: &[Flat<'_>], spec: &Spec<'_>) -> Vec<usize> {
 /// label are all kept.
 fn collapse_twins(flat: &[Flat<'_>], hits: Vec<usize>) -> Vec<usize> {
     let same_box = |a: usize, b: usize| match (flat[a].node.frame, flat[b].node.frame) {
-        (Some(x), Some(y)) => (x.x - y.x).abs() < 1.0 && (x.y - y.y).abs() < 1.0 && (x.w - y.w).abs() < 1.0 && (x.h - y.h).abs() < 1.0,
+        (Some(x), Some(y)) => {
+            (x.x - y.x).abs() < 1.0
+                && (x.y - y.y).abs() < 1.0
+                && (x.w - y.w).abs() < 1.0
+                && (x.h - y.h).abs() < 1.0
+        }
         _ => false,
     };
     let is_ancestor = |a: usize, mut d: usize| {
@@ -145,7 +165,8 @@ fn collapse_twins(flat: &[Flat<'_>], hits: Vec<usize>) -> Vec<usize> {
                 o != h && same_box(h, o) && {
                     // h loses to a nested twin o: o below h unless h acts and o does not; o above
                     // h only when o acts and h does not.
-                    (is_ancestor(h, o) && (acts(o) || !acts(h))) || (is_ancestor(o, h) && acts(o) && !acts(h))
+                    (is_ancestor(h, o) && (acts(o) || !acts(h)))
+                        || (is_ancestor(o, h) && acts(o) && !acts(h))
                 }
             })
         })
@@ -195,7 +216,12 @@ fn matches(flat: &[Flat<'_>], spec: &Spec<'_>) -> Vec<(u8, usize)> {
 /// The deepest node whose frame contains the window point (later siblings win on overlap,
 /// as they draw on top).
 pub fn hit(flat: &[Flat<'_>], x: f64, y: f64) -> Option<usize> {
-    let within = |i: usize| flat[i].node.frame.is_some_and(|r| !r.is_empty() && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
+    let within = |i: usize| {
+        flat[i]
+            .node
+            .frame
+            .is_some_and(|r| !r.is_empty() && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+    };
     // A node shows only inside its ancestors' frames: a text view taller than its scroll area
     // does not own points below the area.
     // ok[i]: the point is inside node i and all its framed ancestors (frameless nodes pass
@@ -232,11 +258,22 @@ mod tests {
     fn tree() -> Node {
         let mut root = n("AXWindow", Some("Doc"), None, (0.0, 0.0, 400.0, 300.0));
         let mut group = n("AXGroup", None, None, (0.0, 0.0, 400.0, 100.0));
-        group.children.push(n("AXButton", Some("Save"), None, (10.0, 10.0, 60.0, 20.0)));
-        group.children.push(n("AXButton", Some("Save As…"), None, (80.0, 10.0, 60.0, 20.0)));
-        group.children.push(n("AXButton", Some("Don't Save"), None, (150.0, 10.0, 60.0, 20.0)));
+        group
+            .children
+            .push(n("AXButton", Some("Save"), None, (10.0, 10.0, 60.0, 20.0)));
+        group
+            .children
+            .push(n("AXButton", Some("Save As…"), None, (80.0, 10.0, 60.0, 20.0)));
+        group
+            .children
+            .push(n("AXButton", Some("Don't Save"), None, (150.0, 10.0, 60.0, 20.0)));
         root.children.push(group);
-        let mut field = n("AXTextField", None, Some("hello world"), (10.0, 120.0, 200.0, 22.0));
+        let mut field = n(
+            "AXTextField",
+            None,
+            Some("hello world"),
+            (10.0, 120.0, 200.0, 22.0),
+        );
         field.identifier = Some("name".into());
         root.children.push(field);
         root
@@ -246,20 +283,92 @@ mod tests {
     fn exact_beats_prefix_and_substring() {
         let t = tree();
         let f = flatten(&t);
-        assert_eq!(find(&f, &Spec { text: Some("save"), ..Default::default() }), vec![2]);
-        assert_eq!(find(&f, &Spec { text: Some("Save As"), ..Default::default() }), vec![3]);
-        assert_eq!(find(&f, &Spec { text: Some("ave"), ..Default::default() }), vec![2, 3, 4]);
-        assert_eq!(rank_all(&f, &Spec { text: Some("save"), ..Default::default() }), vec![(0, 2), (1, 3), (2, 4)]);
+        assert_eq!(
+            find(
+                &f,
+                &Spec {
+                    text: Some("save"),
+                    ..Default::default()
+                }
+            ),
+            vec![2]
+        );
+        assert_eq!(
+            find(
+                &f,
+                &Spec {
+                    text: Some("Save As"),
+                    ..Default::default()
+                }
+            ),
+            vec![3]
+        );
+        assert_eq!(
+            find(
+                &f,
+                &Spec {
+                    text: Some("ave"),
+                    ..Default::default()
+                }
+            ),
+            vec![2, 3, 4]
+        );
+        assert_eq!(
+            rank_all(
+                &f,
+                &Spec {
+                    text: Some("save"),
+                    ..Default::default()
+                }
+            ),
+            vec![(0, 2), (1, 3), (2, 4)]
+        );
     }
 
     #[test]
     fn role_and_id_filter() {
         let t = tree();
         let f = flatten(&t);
-        assert_eq!(find(&f, &Spec { role: Some("button"), ..Default::default() }), vec![2, 3, 4]);
-        assert_eq!(find(&f, &Spec { role: Some("AXTextField"), text: Some("world"), ..Default::default() }), vec![5]);
-        assert_eq!(find(&f, &Spec { id: Some("name"), ..Default::default() }), vec![5]);
-        assert!(find(&f, &Spec { role: Some("button"), text: Some("world"), ..Default::default() }).is_empty());
+        assert_eq!(
+            find(
+                &f,
+                &Spec {
+                    role: Some("button"),
+                    ..Default::default()
+                }
+            ),
+            vec![2, 3, 4]
+        );
+        assert_eq!(
+            find(
+                &f,
+                &Spec {
+                    role: Some("AXTextField"),
+                    text: Some("world"),
+                    ..Default::default()
+                }
+            ),
+            vec![5]
+        );
+        assert_eq!(
+            find(
+                &f,
+                &Spec {
+                    id: Some("name"),
+                    ..Default::default()
+                }
+            ),
+            vec![5]
+        );
+        assert!(find(
+            &f,
+            &Spec {
+                role: Some("button"),
+                text: Some("world"),
+                ..Default::default()
+            }
+        )
+        .is_empty());
         assert!(find(&f, &Spec::default()).is_empty());
     }
 
@@ -280,10 +389,36 @@ mod tests {
         close.subrole = Some("AXCloseButton".into());
         t.children.push(close);
         let f = flatten(&t);
-        assert_eq!(find(&f, &Spec { text: Some("close"), ..Default::default() }), vec![6]);
-        assert_eq!(find(&f, &Spec { text: Some("Close"), role: Some("button"), ..Default::default() }), vec![6]);
+        assert_eq!(
+            find(
+                &f,
+                &Spec {
+                    text: Some("close"),
+                    ..Default::default()
+                }
+            ),
+            vec![6]
+        );
+        assert_eq!(
+            find(
+                &f,
+                &Spec {
+                    text: Some("Close"),
+                    role: Some("button"),
+                    ..Default::default()
+                }
+            ),
+            vec![6]
+        );
         // A labeled button keeps its label: "Save" does not also match a subrole.
-        assert!(find(&f, &Spec { text: Some("closebutton"), ..Default::default() }).is_empty());
+        assert!(find(
+            &f,
+            &Spec {
+                text: Some("closebutton"),
+                ..Default::default()
+            }
+        )
+        .is_empty());
     }
 
     #[test]
@@ -291,12 +426,18 @@ mod tests {
         // A scroll area 0..100 tall whose document is 600 tall; a sibling below at 120..200.
         let mut root = n("AXWindow", Some("W"), None, (0.0, 0.0, 400.0, 300.0));
         let mut area = n("AXScrollArea", None, None, (0.0, 0.0, 200.0, 100.0));
-        area.children.push(n("AXTextArea", None, Some("long"), (0.0, 0.0, 200.0, 600.0)));
+        area.children
+            .push(n("AXTextArea", None, Some("long"), (0.0, 0.0, 200.0, 600.0)));
         root.children.push(area);
-        root.children.push(n("AXGroup", Some("Canvas"), None, (0.0, 120.0, 400.0, 80.0)));
+        root.children
+            .push(n("AXGroup", Some("Canvas"), None, (0.0, 120.0, 400.0, 80.0)));
         let f = flatten(&root);
         assert_eq!(hit(&f, 50.0, 50.0), Some(2), "inside the area: the text view");
-        assert_eq!(hit(&f, 50.0, 150.0), Some(3), "below the area: the canvas, not the clipped text view");
+        assert_eq!(
+            hit(&f, 50.0, 150.0),
+            Some(3),
+            "below the area: the canvas, not the clipped text view"
+        );
     }
 
     #[test]

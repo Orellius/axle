@@ -38,7 +38,11 @@ fn shape_now() -> Vec<Vec<(String, usize)>> {
         for i in 0..n {
             let it: *mut AnyObject = msg_send![arr, objectAtIndex: i];
             let types: *mut AnyObject = msg_send![it, types];
-            let tn: usize = if types.is_null() { 0 } else { msg_send![types, count] };
+            let tn: usize = if types.is_null() {
+                0
+            } else {
+                msg_send![types, count]
+            };
             let mut v = Vec::new();
             for j in 0..tn {
                 let t: *mut AnyObject = msg_send![types, objectAtIndex: j];
@@ -57,14 +61,25 @@ pub fn verify(saved: &Saved) -> Result<String, String> {
     let want: Vec<Vec<(String, usize)>> = saved
         .items
         .iter()
-        .map(|it| it.iter().map(|(t, d)| (t.clone(), unsafe { msg_send![*d, length] })).collect())
+        .map(|it| {
+            it.iter()
+                .map(|(t, d)| (t.clone(), unsafe { msg_send![*d, length] }))
+                .collect()
+        })
         .collect();
     let now = shape_now();
     let types: usize = want.iter().map(Vec::len).sum();
     if now == want {
-        Ok(format!("{} item(s), {types} type(s) restored and verified", want.len()))
+        Ok(format!(
+            "{} item(s), {types} type(s) restored and verified",
+            want.len()
+        ))
     } else {
-        Err(format!("pasteboard after restore differs: {} item(s) now, {} saved", now.len(), want.len()))
+        Err(format!(
+            "pasteboard after restore differs: {} item(s) now, {} saved",
+            now.len(),
+            want.len()
+        ))
     }
 }
 
@@ -81,7 +96,11 @@ pub fn save() -> Saved {
         for i in 0..n {
             let it: *mut AnyObject = msg_send![arr, objectAtIndex: i];
             let types: *mut AnyObject = msg_send![it, types];
-            let tn: usize = if types.is_null() { 0 } else { msg_send![types, count] };
+            let tn: usize = if types.is_null() {
+                0
+            } else {
+                msg_send![types, count]
+            };
             let mut pairs = Vec::new();
             for j in 0..tn {
                 let t: *mut AnyObject = msg_send![types, objectAtIndex: j];

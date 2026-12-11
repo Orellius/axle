@@ -128,7 +128,7 @@ fn merge_and_cap_rects(mut rects: Vec<Rect>, gap: f64, max_crops: usize) -> Vec<
         rects.swap_remove(j);
     }
 
-    rects.sort_by(|a, b| (a.y as i64, a.x as i64, a.w as i64, a.h as i64).cmp(&(b.y as i64, b.x as i64, b.w as i64, b.h as i64)));
+    rects.sort_by_key(|a| (a.y as i64, a.x as i64, a.w as i64, a.h as i64));
     rects
 }
 
@@ -151,7 +151,9 @@ pub fn normalize_dirty_rects(raw: &[Rect], bounds: Rect, cfg: &DirtyConfig) -> V
 
     let mut rects: Vec<Rect> = Vec::with_capacity(raw.len());
     for r in raw {
-        let Some(clipped) = intersect_rect(r, &bounds) else { continue };
+        let Some(clipped) = intersect_rect(r, &bounds) else {
+            continue;
+        };
         let x0 = (clipped.x - pad).floor().max(bx0);
         let y0 = (clipped.y - pad).floor().max(by0);
         let x1 = (clipped.x + clipped.w + pad).ceil().min(bx1);
@@ -192,7 +194,12 @@ fn snap_pad_clipped(r: Rect, pad: f64, bounds: Rect) -> Option<Rect> {
 /// Expand each rectangle in `rects` to the bounding union of every cached text box envelope
 /// (`frame` + `words`) intersecting it, iterating to a bounded fixed point so adjacent or
 /// overlapping boxes on the same line are never sliced mid-word.
-fn expand_rects_to_envelopes(rects: &[Rect], envelopes: &[Rect], bounds: Rect, extra_pad: f64) -> Vec<Rect> {
+fn expand_rects_to_envelopes(
+    rects: &[Rect],
+    envelopes: &[Rect],
+    bounds: Rect,
+    extra_pad: f64,
+) -> Vec<Rect> {
     const MAX_ITERS: usize = 8;
     let mut out: Vec<Rect> = rects.iter().filter_map(|r| intersect_rect(r, &bounds)).collect();
     if envelopes.is_empty() || out.is_empty() {
@@ -234,7 +241,12 @@ fn expand_rects_to_envelopes(rects: &[Rect], envelopes: &[Rect], bounds: Rect, e
 /// 3. Perform a bounded post-pad enclosure pass so any neighboring cached box touched by padding
 ///    or merging is enclosed whole (never partially clipped or orphaned on eviction), re-merging
 ///    any crops that meet after enclosure.
-pub fn plan_dirty_crops(raw: &[Rect], cached_boxes: &[CachedTextBox], bounds: Rect, cfg: &DirtyConfig) -> Vec<Rect> {
+pub fn plan_dirty_crops(
+    raw: &[Rect],
+    cached_boxes: &[CachedTextBox],
+    bounds: Rect,
+    cfg: &DirtyConfig,
+) -> Vec<Rect> {
     if !finite_non_empty(&bounds) || raw.is_empty() {
         return vec![];
     }
@@ -345,7 +357,13 @@ pub fn should_full_ocr(dirty: &[Rect], bounds: Rect, cfg: &DirtyConfig) -> bool 
 /// Compares only the active `width_px * 4` bytes per row, ignoring CoreVideo `bytes_per_row`
 /// stride padding so uninitialized IOSurface padding bytes never cause false dirty rects.
 /// Returns `(tile_hashes, tile_cols)`.
-pub fn hash_rgba_tiles(buf: &[u8], width_px: u32, height_px: u32, bytes_per_row: usize, tile_px: u32) -> (Vec<u64>, usize) {
+pub fn hash_rgba_tiles(
+    buf: &[u8],
+    width_px: u32,
+    height_px: u32,
+    bytes_per_row: usize,
+    tile_px: u32,
+) -> (Vec<u64>, usize) {
     let w = width_px as usize;
     let h = height_px as usize;
     let tile = tile_px.max(1) as usize;
@@ -391,7 +409,11 @@ pub fn dirty_rects_from_tile_hashes(
     if width_px == 0 || height_px == 0 || cols == 0 {
         return vec![];
     }
-    let s = if scale.is_finite() && scale > 0.05 { scale } else { 1.0 };
+    let s = if scale.is_finite() && scale > 0.05 {
+        scale
+    } else {
+        1.0
+    };
     let bounds = Rect::new(0.0, 0.0, width_px as f64 / s, height_px as f64 / s);
     if prev_hashes.len() != curr_hashes.len() {
         return vec![bounds];
@@ -424,7 +446,11 @@ pub fn compute_dirty_rects_from_rgba(
     if w == 0 || h == 0 || bytes_per_row < w * 4 {
         return vec![];
     }
-    let s = if scale.is_finite() && scale > 0.05 { scale } else { 1.0 };
+    let s = if scale.is_finite() && scale > 0.05 {
+        scale
+    } else {
+        1.0
+    };
     let bounds = Rect::new(0.0, 0.0, w as f64 / s, h as f64 / s);
     let needed = (h - 1) * bytes_per_row + w * 4;
     if curr.len() < needed {
@@ -530,10 +556,21 @@ pub fn remap_crop_box(crop_rect: Rect, local_box: Rect) -> Rect {
 
 /// Remap a Vision normalized bounding box (bottom-left origin, `[0, 1]`) detected inside
 /// `crop_rect` (full-window top-left points) into full-window top-left points.
-pub fn remap_vision_normalized(crop_rect: Rect, norm_x: f64, norm_y: f64, norm_w: f64, norm_h: f64) -> Rect {
+pub fn remap_vision_normalized(
+    crop_rect: Rect,
+    norm_x: f64,
+    norm_y: f64,
+    norm_w: f64,
+    norm_h: f64,
+) -> Rect {
     let x = crop_rect.x + norm_x * crop_rect.w;
     let y = crop_rect.y + (1.0 - norm_y - norm_h) * crop_rect.h;
-    Rect::new(x.round(), y.round(), (norm_w * crop_rect.w).round(), (norm_h * crop_rect.h).round())
+    Rect::new(
+        x.round(),
+        y.round(),
+        (norm_w * crop_rect.w).round(),
+        (norm_h * crop_rect.h).round(),
+    )
 }
 
 /// Remap a batch of crop-local [`CachedTextBox`] items back into full-window coordinates.
@@ -542,7 +579,11 @@ pub fn remap_crop_boxes(crop_rect: Rect, local_boxes: Vec<CachedTextBox>) -> Vec
         .into_iter()
         .map(|mut b| {
             b.frame = remap_crop_box(crop_rect, b.frame);
-            b.words = b.words.into_iter().map(|w| remap_crop_box(crop_rect, w)).collect();
+            b.words = b
+                .words
+                .into_iter()
+                .map(|w| remap_crop_box(crop_rect, w))
+                .collect();
             b
         })
         .collect()
@@ -562,11 +603,16 @@ fn overlap_area(a: &Rect, b: &Rect) -> f64 {
 /// Sort boxes in reading order (rows grouped in 6-pt bands top-to-bottom, then left-to-right).
 pub fn sort_reading_order(boxes: &mut [CachedTextBox]) {
     boxes.sort_by(|a, b| {
-        ((a.frame.y / 6.0).round() as i64, a.frame.x as i64, a.text.as_str()).cmp(&(
-            (b.frame.y / 6.0).round() as i64,
-            b.frame.x as i64,
-            b.text.as_str(),
-        ))
+        (
+            (a.frame.y / 6.0).round() as i64,
+            a.frame.x as i64,
+            a.text.as_str(),
+        )
+            .cmp(&(
+                (b.frame.y / 6.0).round() as i64,
+                b.frame.x as i64,
+                b.text.as_str(),
+            ))
     });
 }
 
@@ -673,7 +719,10 @@ impl FullOcrReason {
 #[derive(Clone, Debug, PartialEq)]
 pub enum OcrPlan {
     /// No dirty regions since the cached generation; caller needs 0 Vision OCR calls.
-    CacheHit { generation: u64, boxes: Vec<CachedTextBox> },
+    CacheHit {
+        generation: u64,
+        boxes: Vec<CachedTextBox>,
+    },
     /// Only `dirty_crops` need Vision OCR; caller should then invoke [`OcrCache::apply_incremental`].
     Incremental { dirty_crops: Vec<Rect>, coverage: f64 },
     /// Caller should perform full-frame OCR and invoke [`OcrCache::put_full`].
@@ -763,7 +812,11 @@ impl OcrCache {
             return;
         }
         while self.entries.len() >= self.max_windows {
-            let oldest = self.entries.iter().min_by_key(|(_, e)| e.last_touch).map(|(&k, _)| k);
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, e)| e.last_touch)
+                .map(|(&k, _)| k);
             if let Some(k) = oldest {
                 self.entries.remove(&k);
             } else {
@@ -791,19 +844,29 @@ impl OcrCache {
 
         let touch = self.next_touch();
         let Some(entry) = self.entries.get_mut(&key.window_id) else {
-            return OcrPlan::FullFrame { reason: FullOcrReason::ColdCache };
+            return OcrPlan::FullFrame {
+                reason: FullOcrReason::ColdCache,
+            };
         };
         if entry.key != key {
-            return OcrPlan::FullFrame { reason: FullOcrReason::GeometryChanged };
+            return OcrPlan::FullFrame {
+                reason: FullOcrReason::GeometryChanged,
+            };
         }
         if need_words && !entry.has_words {
-            return OcrPlan::FullFrame { reason: FullOcrReason::WordsRequired };
+            return OcrPlan::FullFrame {
+                reason: FullOcrReason::WordsRequired,
+            };
         }
         if need_accurate && !entry.accurate {
-            return OcrPlan::FullFrame { reason: FullOcrReason::AccuracyRequired };
+            return OcrPlan::FullFrame {
+                reason: FullOcrReason::AccuracyRequired,
+            };
         }
         let Some(raw) = raw_dirty_rects else {
-            return OcrPlan::FullFrame { reason: FullOcrReason::Forced };
+            return OcrPlan::FullFrame {
+                reason: FullOcrReason::Forced,
+            };
         };
 
         if raw.is_empty() {
@@ -813,7 +876,10 @@ impl OcrCache {
             self.stats.total_queries += 1;
             self.stats.full_hits += 1;
             self.stats.total_window_area_pt2 += win_area;
-            return OcrPlan::CacheHit { generation: entry.generation, boxes };
+            return OcrPlan::CacheHit {
+                generation: entry.generation,
+                boxes,
+            };
         }
 
         let crops = plan_dirty_crops(raw, &entry.boxes, bounds, &self.config);
@@ -824,20 +890,35 @@ impl OcrCache {
             self.stats.total_queries += 1;
             self.stats.full_hits += 1;
             self.stats.total_window_area_pt2 += win_area;
-            return OcrPlan::CacheHit { generation: entry.generation, boxes };
+            return OcrPlan::CacheHit {
+                generation: entry.generation,
+                boxes,
+            };
         }
 
         let coverage = coverage_ratio(&crops, bounds);
         if coverage > self.config.full_ocr_coverage_threshold {
-            return OcrPlan::FullFrame { reason: FullOcrReason::CoverageExceeded { coverage } };
+            return OcrPlan::FullFrame {
+                reason: FullOcrReason::CoverageExceeded { coverage },
+            };
         }
 
         entry.last_touch = touch;
-        OcrPlan::Incremental { dirty_crops: crops, coverage }
+        OcrPlan::Incremental {
+            dirty_crops: crops,
+            coverage,
+        }
     }
 
     /// Store a full-frame OCR result for `(key, generation)`, replacing any prior entry.
-    pub fn put_full(&mut self, key: OcrCacheKey, generation: u64, has_words: bool, accurate: bool, boxes: Vec<CachedTextBox>) -> &[CachedTextBox] {
+    pub fn put_full(
+        &mut self,
+        key: OcrCacheKey,
+        generation: u64,
+        has_words: bool,
+        accurate: bool,
+        boxes: Vec<CachedTextBox>,
+    ) -> &[CachedTextBox] {
         self.evict_if_needed(key.window_id);
         let touch = self.next_touch();
         let deduped = dedupe_boxes(boxes);
@@ -850,7 +931,14 @@ impl OcrCache {
 
         self.entries.insert(
             key.window_id,
-            CacheEntry { key, generation, has_words, accurate, boxes: deduped, last_touch: touch },
+            CacheEntry {
+                key,
+                generation,
+                has_words,
+                accurate,
+                boxes: deduped,
+                last_touch: touch,
+            },
         );
         &self.entries[&key.window_id].boxes
     }
@@ -897,12 +985,21 @@ impl OcrCache {
             .entries
             .get(&key.window_id)
             .filter(|e| e.key == key)
-            .map_or((has_words, accurate), |e| (e.has_words && has_words, e.accurate && accurate));
+            .map_or((has_words, accurate), |e| {
+                (e.has_words && has_words, e.accurate && accurate)
+            });
 
         self.evict_if_needed(key.window_id);
         self.entries.insert(
             key.window_id,
-            CacheEntry { key, generation, has_words: kept_words, accurate: kept_accurate, boxes: merged.clone(), last_touch: touch },
+            CacheEntry {
+                key,
+                generation,
+                has_words: kept_words,
+                accurate: kept_accurate,
+                boxes: merged.clone(),
+                last_touch: touch,
+            },
         );
 
         self.stats.total_queries += 1;
@@ -939,7 +1036,11 @@ pub struct SavedWindowPlacement {
 /// Compute an isolated virtual-display origin `(x, y)` outside all existing physical displays,
 /// right-adjacent to the rightmost display so CoreGraphics accepts it without shifting any
 /// physical display and without overlapping any user monitor.
-pub fn compute_ghost_display_origin(physical_displays: &[DisplayBounds], _ghost_width_pt: f64, _ghost_height_pt: f64) -> (i32, i32) {
+pub fn compute_ghost_display_origin(
+    physical_displays: &[DisplayBounds],
+    _ghost_width_pt: f64,
+    _ghost_height_pt: f64,
+) -> (i32, i32) {
     if physical_displays.is_empty() {
         return (1920, 0);
     }
@@ -964,10 +1065,9 @@ pub fn find_display_for_rect(displays: &[DisplayBounds], frame: Rect) -> Option<
         return None;
     }
     let (cx, cy) = frame.center();
-    if let Some(d) = displays
-        .iter()
-        .find(|d| cx >= d.frame.x && cx < d.frame.x + d.frame.w && cy >= d.frame.y && cy < d.frame.y + d.frame.h)
-    {
+    if let Some(d) = displays.iter().find(|d| {
+        cx >= d.frame.x && cx < d.frame.x + d.frame.w && cy >= d.frame.y && cy < d.frame.y + d.frame.h
+    }) {
         return Some(d.display_id);
     }
     let best_overlap = displays
@@ -984,12 +1084,24 @@ pub fn find_display_for_rect(displays: &[DisplayBounds], frame: Rect) -> Option<
 /// Compute the target global frame for attaching `original_frame` onto `ghost_bounds`.
 /// Preserves the window's size if it fits within `ghost_bounds` (leaving `top_margin_pt` for
 /// menu-bar clearance), clamping safely inside `ghost_bounds` if the window is oversized.
-pub fn compute_attached_window_frame(original_frame: Rect, ghost_bounds: Rect, top_margin_pt: f64) -> Rect {
+pub fn compute_attached_window_frame(
+    original_frame: Rect,
+    ghost_bounds: Rect,
+    top_margin_pt: f64,
+) -> Rect {
     let margin = top_margin_pt.clamp(0.0, (ghost_bounds.h * 0.25).max(0.0));
     let avail_w = ghost_bounds.w.max(1.0);
     let avail_h = (ghost_bounds.h - margin).max(1.0);
-    let w = if original_frame.w > 0.0 { original_frame.w.min(avail_w) } else { avail_w };
-    let h = if original_frame.h > 0.0 { original_frame.h.min(avail_h) } else { avail_h };
+    let w = if original_frame.w > 0.0 {
+        original_frame.w.min(avail_w)
+    } else {
+        avail_w
+    };
+    let h = if original_frame.h > 0.0 {
+        original_frame.h.min(avail_h)
+    } else {
+        avail_h
+    };
     let x = ghost_bounds.x + ((avail_w - w) * 0.5).floor().max(0.0);
     let y = ghost_bounds.y + margin + ((avail_h - h) * 0.5).floor().max(0.0);
     Rect::new(x, y, w, h)
@@ -999,18 +1111,26 @@ pub fn compute_attached_window_frame(original_frame: Rect, ghost_bounds: Rect, t
 /// Returns `saved.original_frame` verbatim whenever the original display is still active (or
 /// the original frame still intersects any active physical display); otherwise safely clamps
 /// the window onto the main (or first available) physical display so it is never lost off-screen.
-pub fn compute_restored_window_frame(saved: &SavedWindowPlacement, physical_displays: &[DisplayBounds]) -> Rect {
+pub fn compute_restored_window_frame(
+    saved: &SavedWindowPlacement,
+    physical_displays: &[DisplayBounds],
+) -> Rect {
     let orig = saved.original_frame;
     if physical_displays.is_empty() {
         return orig;
     }
-    let orig_display_present = physical_displays.iter().any(|d| d.display_id == saved.original_display_id);
+    let orig_display_present = physical_displays
+        .iter()
+        .any(|d| d.display_id == saved.original_display_id);
     if orig_display_present {
         return orig;
     }
     // Check if the original frame still meaningfully overlaps any active physical display.
     let min_visible = (orig.w * orig.h * 0.25).min(100.0 * 100.0);
-    if physical_displays.iter().any(|d| overlap_area(&d.frame, &orig) >= min_visible) {
+    if physical_displays
+        .iter()
+        .any(|d| overlap_area(&d.frame, &orig) >= min_visible)
+    {
         return orig;
     }
     // Original monitor was disconnected: clamp cleanly onto the main (or first) display.
@@ -1027,13 +1147,24 @@ mod tests {
     use super::*;
 
     fn mk_box(text: &str, x: f64, y: f64, w: f64, h: f64) -> CachedTextBox {
-        CachedTextBox { text: text.into(), confidence: 0.99, frame: Rect::new(x, y, w, h), words: vec![], popup: None }
+        CachedTextBox {
+            text: text.into(),
+            confidence: 0.99,
+            frame: Rect::new(x, y, w, h),
+            words: vec![],
+            popup: None,
+        }
     }
 
     #[test]
     fn dirty_rect_padding_clipping_and_merging() {
         let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let cfg = DirtyConfig { glyph_pad_pt: 8.0, merge_gap_pt: 12.0, full_ocr_coverage_threshold: 0.50, max_crops: 8 };
+        let cfg = DirtyConfig {
+            glyph_pad_pt: 8.0,
+            merge_gap_pt: 12.0,
+            full_ocr_coverage_threshold: 0.50,
+            max_crops: 8,
+        };
         let raw = vec![
             // Adjacent rects 10 pt apart after padding -> merge!
             Rect::new(100.0, 100.0, 40.0, 20.0),
@@ -1056,10 +1187,15 @@ mod tests {
     #[test]
     fn dirty_rect_max_crops_cap_merges_closest() {
         let bounds = Rect::new(0.0, 0.0, 2000.0, 2000.0);
-        let cfg = DirtyConfig { glyph_pad_pt: 0.0, merge_gap_pt: 0.0, full_ocr_coverage_threshold: 0.9, max_crops: 2 };
+        let cfg = DirtyConfig {
+            glyph_pad_pt: 0.0,
+            merge_gap_pt: 0.0,
+            full_ocr_coverage_threshold: 0.9,
+            max_crops: 2,
+        };
         let raw = vec![
             Rect::new(10.0, 10.0, 20.0, 20.0),
-            Rect::new(40.0, 10.0, 20.0, 20.0), // close to first
+            Rect::new(40.0, 10.0, 20.0, 20.0),     // close to first
             Rect::new(1500.0, 1500.0, 20.0, 20.0), // far away
         ];
         let norm = normalize_dirty_rects(&raw, bounds, &cfg);
@@ -1072,7 +1208,10 @@ mod tests {
     fn coverage_ratio_uses_exact_union_without_double_counting() {
         let bounds = Rect::new(0.0, 0.0, 100.0, 100.0);
         // Two overlapping 60×100 rects covering x=[0..60] and x=[40..100] -> exact union = 100%.
-        let rects = vec![Rect::new(0.0, 0.0, 60.0, 100.0), Rect::new(40.0, 0.0, 60.0, 100.0)];
+        let rects = vec![
+            Rect::new(0.0, 0.0, 60.0, 100.0),
+            Rect::new(40.0, 0.0, 60.0, 100.0),
+        ];
         assert!((coverage_ratio(&rects, bounds) - 1.0).abs() < 1e-9);
 
         // Two overlapping 40×50 rects covering [0..40,0..50] and [20..60,0..50] -> union 60×50 = 30%.
@@ -1094,7 +1233,12 @@ mod tests {
         let key = OcrCacheKey::new(42, 1000.0, 800.0, 2.0);
 
         // Cold miss -> FullFrame.
-        assert_eq!(cache.plan(key, 1, Some(&[]), false, true), OcrPlan::FullFrame { reason: FullOcrReason::ColdCache });
+        assert_eq!(
+            cache.plan(key, 1, Some(&[]), false, true),
+            OcrPlan::FullFrame {
+                reason: FullOcrReason::ColdCache
+            }
+        );
         cache.put_full(
             key,
             1,
@@ -1119,7 +1263,10 @@ mod tests {
         // Dirty rect over "Transparency 0" only.
         let dirty_raw = vec![Rect::new(695.0, 398.0, 130.0, 20.0)];
         let crops = match cache.plan(key, 3, Some(&dirty_raw), true, true) {
-            OcrPlan::Incremental { dirty_crops, coverage } => {
+            OcrPlan::Incremental {
+                dirty_crops,
+                coverage,
+            } => {
                 assert_eq!(dirty_crops.len(), 1);
                 assert!(coverage < 0.05, "coverage={coverage}");
                 dirty_crops
@@ -1141,15 +1288,29 @@ mod tests {
         assert_eq!(st.full_hits, 1);
         assert_eq!(st.incremental_hits, 1);
         assert_eq!(st.dirty_crops_run, 1);
-        assert!(st.area_savings_ratio() > 0.60, "savings={}", st.area_savings_ratio());
+        assert!(
+            st.area_savings_ratio() > 0.60,
+            "savings={}",
+            st.area_savings_ratio()
+        );
 
         // Window resize invalidates geometry -> FullFrame(GeometryChanged).
         let resized = OcrCacheKey::new(42, 1200.0, 800.0, 2.0);
-        assert_eq!(cache.plan(resized, 4, Some(&[]), false, true), OcrPlan::FullFrame { reason: FullOcrReason::GeometryChanged });
+        assert_eq!(
+            cache.plan(resized, 4, Some(&[]), false, true),
+            OcrPlan::FullFrame {
+                reason: FullOcrReason::GeometryChanged
+            }
+        );
 
         // Scale change invalidates geometry -> FullFrame(GeometryChanged).
         let rescaled = OcrCacheKey::new(42, 1000.0, 800.0, 1.0);
-        assert_eq!(cache.plan(rescaled, 4, Some(&[]), false, true), OcrPlan::FullFrame { reason: FullOcrReason::GeometryChanged });
+        assert_eq!(
+            cache.plan(rescaled, 4, Some(&[]), false, true),
+            OcrPlan::FullFrame {
+                reason: FullOcrReason::GeometryChanged
+            }
+        );
     }
 
     #[test]
@@ -1160,7 +1321,9 @@ mod tests {
 
         let huge = vec![Rect::new(0.0, 0.0, 800.0, 800.0)]; // 64% > 50%
         match cache.plan(key, 2, Some(&huge), false, true) {
-            OcrPlan::FullFrame { reason: FullOcrReason::CoverageExceeded { coverage } } => {
+            OcrPlan::FullFrame {
+                reason: FullOcrReason::CoverageExceeded { coverage },
+            } => {
                 assert!(coverage > 0.60);
             }
             other => panic!("expected CoverageExceeded, got {other:?}"),
@@ -1172,24 +1335,73 @@ mod tests {
         let mut cache = OcrCache::new(4, DirtyConfig::default());
         let key = OcrCacheKey::new(9, 800.0, 600.0, 2.0);
         // Seed with fast (accurate=false), wordless entry.
-        cache.put_full(key, 1, false, false, vec![mk_box("Explorer Properties", 10.0, 10.0, 150.0, 14.0)]);
+        cache.put_full(
+            key,
+            1,
+            false,
+            false,
+            vec![mk_box("Explorer Properties", 10.0, 10.0, 150.0, 14.0)],
+        );
         // Another fast, wordless query hits cache.
-        assert!(matches!(cache.plan(key, 1, Some(&[]), false, false), OcrPlan::CacheHit { .. }));
+        assert!(matches!(
+            cache.plan(key, 1, Some(&[]), false, false),
+            OcrPlan::CacheHit { .. }
+        ));
         // Requiring words forces upgrade.
-        assert_eq!(cache.plan(key, 1, Some(&[]), true, false), OcrPlan::FullFrame { reason: FullOcrReason::WordsRequired });
+        assert_eq!(
+            cache.plan(key, 1, Some(&[]), true, false),
+            OcrPlan::FullFrame {
+                reason: FullOcrReason::WordsRequired
+            }
+        );
         // Requiring accurate (`fast = false`) forces upgrade.
-        assert_eq!(cache.plan(key, 1, Some(&[]), false, true), OcrPlan::FullFrame { reason: FullOcrReason::AccuracyRequired });
+        assert_eq!(
+            cache.plan(key, 1, Some(&[]), false, true),
+            OcrPlan::FullFrame {
+                reason: FullOcrReason::AccuracyRequired
+            }
+        );
         // Once upgraded to accurate=true, both accurate and fast queries hit cache.
-        cache.put_full(key, 2, true, true, vec![mk_box("Explorer Properties", 10.0, 10.0, 150.0, 14.0)]);
-        assert!(matches!(cache.plan(key, 2, Some(&[]), true, true), OcrPlan::CacheHit { .. }));
-        assert!(matches!(cache.plan(key, 2, Some(&[]), false, false), OcrPlan::CacheHit { .. }));
+        cache.put_full(
+            key,
+            2,
+            true,
+            true,
+            vec![mk_box("Explorer Properties", 10.0, 10.0, 150.0, 14.0)],
+        );
+        assert!(matches!(
+            cache.plan(key, 2, Some(&[]), true, true),
+            OcrPlan::CacheHit { .. }
+        ));
+        assert!(matches!(
+            cache.plan(key, 2, Some(&[]), false, false),
+            OcrPlan::CacheHit { .. }
+        ));
     }
 
     #[test]
     fn boundary_deduplication_prefers_fresh_and_drops_overlap_duplicates() {
-        let fresh = CachedTextBox { text: "SpikePart".into(), confidence: 0.99, frame: Rect::new(100.0, 100.0, 80.0, 14.0), words: vec![], popup: None };
-        let dup_old = CachedTextBox { text: "• SpikePart".into(), confidence: 0.80, frame: Rect::new(102.0, 101.0, 78.0, 14.0), words: vec![], popup: None };
-        let distinct = CachedTextBox { text: "SpikePart".into(), confidence: 0.95, frame: Rect::new(100.0, 300.0, 80.0, 14.0), words: vec![], popup: None };
+        let fresh = CachedTextBox {
+            text: "SpikePart".into(),
+            confidence: 0.99,
+            frame: Rect::new(100.0, 100.0, 80.0, 14.0),
+            words: vec![],
+            popup: None,
+        };
+        let dup_old = CachedTextBox {
+            text: "• SpikePart".into(),
+            confidence: 0.80,
+            frame: Rect::new(102.0, 101.0, 78.0, 14.0),
+            words: vec![],
+            popup: None,
+        };
+        let distinct = CachedTextBox {
+            text: "SpikePart".into(),
+            confidence: 0.95,
+            frame: Rect::new(100.0, 300.0, 80.0, 14.0),
+            words: vec![],
+            popup: None,
+        };
         let out = dedupe_boxes(vec![fresh.clone(), dup_old, distinct]);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].confidence, 0.99);
@@ -1220,7 +1432,10 @@ mod tests {
             }
         }
         let none = compute_dirty_rects_from_rgba(&prev, &curr, w, h, bpr, 2.0, 16);
-        assert!(none.is_empty(), "stride padding must not cause dirty rects: {none:?}");
+        assert!(
+            none.is_empty(),
+            "stride padding must not cause dirty rects: {none:?}"
+        );
 
         // Also test hash-based path ignores padding.
         let (h0, c0) = hash_rgba_tiles(&prev, w, h, bpr, 16);
@@ -1246,13 +1461,26 @@ mod tests {
     #[test]
     fn ghost_display_geometry_isolates_attaches_and_restores_safely() {
         let physical = vec![
-            DisplayBounds { display_id: 1, frame: Rect::new(0.0, 0.0, 1728.0, 1117.0), scale: 2.0, is_main: true },
-            DisplayBounds { display_id: 2, frame: Rect::new(1728.0, -200.0, 2560.0, 1440.0), scale: 2.0, is_main: false },
+            DisplayBounds {
+                display_id: 1,
+                frame: Rect::new(0.0, 0.0, 1728.0, 1117.0),
+                scale: 2.0,
+                is_main: true,
+            },
+            DisplayBounds {
+                display_id: 2,
+                frame: Rect::new(1728.0, -200.0, 2560.0, 1440.0),
+                scale: 2.0,
+                is_main: false,
+            },
         ];
         let (gx, gy) = compute_ghost_display_origin(&physical, 1920.0, 1080.0);
         assert_eq!((gx, gy), (4288, -200));
         let ghost_bounds = Rect::new(gx as f64, gy as f64, 1920.0, 1080.0);
-        assert!(physical.iter().all(|d| !rects_intersect(&d.frame, &ghost_bounds)), "ghost must not overlap any physical display");
+        assert!(
+            physical.iter().all(|d| !rects_intersect(&d.frame, &ghost_bounds)),
+            "ghost must not overlap any physical display"
+        );
 
         // Window on external display #2.
         let orig = Rect::new(2000.0, 100.0, 1400.0, 900.0);
@@ -1261,8 +1489,13 @@ mod tests {
         let attached = compute_attached_window_frame(orig, ghost_bounds, 24.0);
         assert_eq!(attached.w, 1400.0);
         assert_eq!(attached.h, 900.0);
-        assert!(attached.x >= ghost_bounds.x && attached.x + attached.w <= ghost_bounds.x + ghost_bounds.w);
-        assert!(attached.y >= ghost_bounds.y + 24.0 && attached.y + attached.h <= ghost_bounds.y + ghost_bounds.h);
+        assert!(
+            attached.x >= ghost_bounds.x && attached.x + attached.w <= ghost_bounds.x + ghost_bounds.w
+        );
+        assert!(
+            attached.y >= ghost_bounds.y + 24.0
+                && attached.y + attached.h <= ghost_bounds.y + ghost_bounds.h
+        );
 
         let saved = SavedWindowPlacement {
             window_id: 99,
@@ -1292,7 +1525,10 @@ mod tests {
         cache.put_full(k1, 1, false, true, vec![mk_box("A", 10.0, 10.0, 20.0, 10.0)]);
         cache.put_full(k2, 1, false, true, vec![mk_box("B", 10.0, 10.0, 20.0, 10.0)]);
         // Touch window 1 so window 2 becomes LRU.
-        assert!(matches!(cache.plan(k1, 1, Some(&[]), false, true), OcrPlan::CacheHit { .. }));
+        assert!(matches!(
+            cache.plan(k1, 1, Some(&[]), false, true),
+            OcrPlan::CacheHit { .. }
+        ));
         cache.put_full(k3, 1, false, true, vec![mk_box("C", 10.0, 10.0, 20.0, 10.0)]);
         assert_eq!(cache.len(), 2);
         assert!(cache.cached_generation(1).is_some());
@@ -1312,7 +1548,10 @@ mod tests {
             text: "Device: Phone".into(),
             confidence: 0.99,
             frame: Rect::new(200.0, 124.0, 99.0, 14.0),
-            words: vec![Rect::new(200.0, 124.0, 46.0, 14.0), Rect::new(250.0, 124.0, 49.0, 14.0)],
+            words: vec![
+                Rect::new(200.0, 124.0, 46.0, 14.0),
+                Rect::new(250.0, 124.0, 49.0, 14.0),
+            ],
             popup: None,
         };
         cache.put_full(
@@ -1330,33 +1569,61 @@ mod tests {
 
         let dirty_raw = vec![Rect::new(240.0, 112.0, 64.0, 32.0)];
         let crops = match cache.plan(key, 2, Some(&dirty_raw), true, true) {
-            OcrPlan::Incremental { dirty_crops, coverage } => {
-                assert_eq!(dirty_crops.len(), 1, "expected single expanded crop: {dirty_crops:?}");
-                assert!(coverage < 0.10, "expanded crop should stay localized, coverage={coverage}");
+            OcrPlan::Incremental {
+                dirty_crops,
+                coverage,
+            } => {
+                assert_eq!(
+                    dirty_crops.len(),
+                    1,
+                    "expected single expanded crop: {dirty_crops:?}"
+                );
+                assert!(
+                    coverage < 0.10,
+                    "expanded crop should stay localized, coverage={coverage}"
+                );
                 dirty_crops
             }
             other => panic!("expected Incremental, got {other:?}"),
         };
 
         let crop = crops[0];
-        assert!(crop.x <= 200.0, "crop must cover entire cached line start (x <= 200): {crop:?}");
-        assert!(crop.x + crop.w >= 304.0, "crop must cover entire dirty rect right edge: {crop:?}");
-        assert!(crop.y <= 112.0 && crop.y + crop.h >= 144.0, "crop must cover dirty vertical span: {crop:?}");
+        assert!(
+            crop.x <= 200.0,
+            "crop must cover entire cached line start (x <= 200): {crop:?}"
+        );
+        assert!(
+            crop.x + crop.w >= 304.0,
+            "crop must cover entire dirty rect right edge: {crop:?}"
+        );
+        assert!(
+            crop.y <= 112.0 && crop.y + crop.h >= 144.0,
+            "crop must cover dirty vertical span: {crop:?}"
+        );
         // Must NOT swallow unrelated rows on the left column ("SpikePart" is at x=36..95).
-        assert!(crop.x > 100.0, "crop should not needlessly pull in distant left-column text: {crop:?}");
+        assert!(
+            crop.x > 100.0,
+            "crop should not needlessly pull in distant left-column text: {crop:?}"
+        );
 
         // Fresh Vision OCR over the expanded crop sees the complete updated line "Device: Tablet".
         let fresh = vec![CachedTextBox {
             text: "Device: Tablet".into(),
             confidence: 0.99,
             frame: Rect::new(200.0, 124.0, 94.0, 14.0),
-            words: vec![Rect::new(200.0, 124.0, 46.0, 14.0), Rect::new(250.0, 124.0, 44.0, 14.0)],
+            words: vec![
+                Rect::new(200.0, 124.0, 46.0, 14.0),
+                Rect::new(250.0, 124.0, 44.0, 14.0),
+            ],
             popup: None,
         }];
         let merged = cache.apply_incremental(key, 2, true, true, &crops, fresh);
         let texts: Vec<&str> = merged.iter().map(|b| b.text.as_str()).collect();
         // Reading order groups y in 6-pt bands (124 and 126 both fall in band 21), then sorts by x.
-        assert_eq!(texts, vec!["Explorer", "Baseplate", "SpikePart", "Device: Tablet"]);
+        assert_eq!(
+            texts,
+            vec!["Explorer", "Baseplate", "SpikePart", "Device: Tablet"]
+        );
         assert!(!texts.iter().any(|t| t.contains(":e:") || t.contains("Phone")));
     }
 
@@ -1383,16 +1650,38 @@ mod tests {
             other => panic!("expected Incremental, got {other:?}"),
         };
         assert_eq!(crops.len(), 1);
-        assert!(crops[0].x <= 34.0, "post-pad enclosure must cover chained word box x<=34: {:?}", crops[0]);
-        assert!(crops[0].x + crops[0].w >= 158.0, "crop must cover right edge: {:?}", crops[0]);
+        assert!(
+            crops[0].x <= 34.0,
+            "post-pad enclosure must cover chained word box x<=34: {:?}",
+            crops[0]
+        );
+        assert!(
+            crops[0].x + crops[0].w >= 158.0,
+            "crop must cover right edge: {:?}",
+            crops[0]
+        );
 
         // Coverage upgrade: when a small dirty rect expands across a wide banner covering >50%
         // of the window, OcrCache::plan upgrades cleanly to FullFrame(CoverageExceeded).
         let mut small_cache = OcrCache::new(4, DirtyConfig::default());
         let small_key = OcrCacheKey::new(88, 200.0, 100.0, 1.0);
-        small_cache.put_full(small_key, 1, false, true, vec![mk_box("Wide Banner Title", 10.0, 10.0, 180.0, 70.0)]);
-        match small_cache.plan(small_key, 2, Some(&[Rect::new(175.0, 40.0, 15.0, 15.0)]), false, true) {
-            OcrPlan::FullFrame { reason: FullOcrReason::CoverageExceeded { coverage } } => {
+        small_cache.put_full(
+            small_key,
+            1,
+            false,
+            true,
+            vec![mk_box("Wide Banner Title", 10.0, 10.0, 180.0, 70.0)],
+        );
+        match small_cache.plan(
+            small_key,
+            2,
+            Some(&[Rect::new(175.0, 40.0, 15.0, 15.0)]),
+            false,
+            true,
+        ) {
+            OcrPlan::FullFrame {
+                reason: FullOcrReason::CoverageExceeded { coverage },
+            } => {
                 assert!(coverage > 0.50, "coverage={coverage}");
             }
             other => panic!("expected CoverageExceeded after box-aware expansion, got {other:?}"),

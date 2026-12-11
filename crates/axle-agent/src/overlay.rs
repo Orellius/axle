@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Original Axle Virtual Cursor & Activity Indicator overlay (decision 0007).
 //!
 //! Two coordinated, non-intrusive AppKit panels built exclusively on public AppKit and
@@ -130,7 +131,15 @@ extern "C" {
     fn CGContextAddLineToPoint(ctx: *mut c_void, x: f64, y: f64);
     fn CGContextAddArcToPoint(ctx: *mut c_void, x1: f64, y1: f64, x2: f64, y2: f64, r: f64);
     fn CGContextClosePath(ctx: *mut c_void);
-    fn CGContextAddArc(ctx: *mut c_void, x: f64, y: f64, radius: f64, start: f64, end: f64, clockwise: i32);
+    fn CGContextAddArc(
+        ctx: *mut c_void,
+        x: f64,
+        y: f64,
+        radius: f64,
+        start: f64,
+        end: f64,
+        clockwise: i32,
+    );
     fn CGContextFillPath(ctx: *mut c_void);
     fn CGContextStrokePath(ctx: *mut c_void);
 }
@@ -151,11 +160,23 @@ pub struct OverlayPolicy {
     pub pill_enabled: bool,
 }
 
-pub fn resolve_overlay_policy(pref_cursor_overlay: bool, env_axle_overlay: Option<&str>) -> OverlayPolicy {
+pub fn resolve_overlay_policy(
+    pref_cursor_overlay: bool,
+    env_axle_overlay: Option<&str>,
+) -> OverlayPolicy {
     match env_axle_overlay.and_then(axle_core::prefs::parse_toggle) {
-        Some(false) => OverlayPolicy { cursor_enabled: false, pill_enabled: false },
-        Some(true) => OverlayPolicy { cursor_enabled: true, pill_enabled: true },
-        None => OverlayPolicy { cursor_enabled: pref_cursor_overlay, pill_enabled: true },
+        Some(false) => OverlayPolicy {
+            cursor_enabled: false,
+            pill_enabled: false,
+        },
+        Some(true) => OverlayPolicy {
+            cursor_enabled: true,
+            pill_enabled: true,
+        },
+        None => OverlayPolicy {
+            cursor_enabled: pref_cursor_overlay,
+            pill_enabled: true,
+        },
     }
 }
 
@@ -251,7 +272,11 @@ pub(crate) fn render_screen_glow_rgba(mode: UseMode, paused: bool) -> Vec<u8> {
 pub fn format_pill_text(app_name: &str, mode: UseMode, esc_available: bool, is_script: bool) -> String {
     let name = axle_core::serialize::clip(app_name, 32);
     let prefix = if is_script { "Axle Script" } else { "Axle" };
-    let stop_hint = if esc_available { "Esc to stop" } else { "`axle stop` to stop" };
+    let stop_hint = if esc_available {
+        "Esc to stop"
+    } else {
+        "`axle stop` to stop"
+    };
     format!("{prefix} · {name} · {} · {stop_hint}", mode.short_label())
 }
 
@@ -259,7 +284,11 @@ pub fn format_pill_text(app_name: &str, mode: UseMode, esc_available: bool, is_s
 pub fn format_paused_pill_text(app_name: &str, esc_available: bool, is_script: bool) -> String {
     let name = axle_core::serialize::clip(app_name, 28);
     let prefix = if is_script { "Axle Script" } else { "Axle" };
-    let stop_hint = if esc_available { "Esc to stop" } else { "`axle stop` to stop" };
+    let stop_hint = if esc_available {
+        "Esc to stop"
+    } else {
+        "`axle stop` to stop"
+    };
     format!("{prefix} · PAUSED on {name} · Resume in Menu Bar · {stop_hint}")
 }
 
@@ -275,7 +304,11 @@ pub fn format_narrated_pill_text(
     let name = axle_core::serialize::clip(app_name, 24);
     let action = axle_core::serialize::clip(step_text, 44);
     let prefix = if is_script { "Axle Script" } else { "Axle" };
-    let stop_hint = if esc_available { "Esc to stop" } else { "`axle stop` to stop" };
+    let stop_hint = if esc_available {
+        "Esc to stop"
+    } else {
+        "`axle stop` to stop"
+    };
     if total > 0 {
         let step_num = step_idx.saturating_add(1).min(total);
         let counter = format!("({step_num}/{total})");
@@ -393,7 +426,12 @@ fn describe_target_safe(t: &Target) -> Option<String> {
             {
                 return Some("protected field".into());
             }
-            if let Some(l) = fingerprint.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(l) = fingerprint
+                .label
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 Some(axle_core::serialize::clip(l, 28))
             } else if !fingerprint.role.is_empty() {
                 Some(fingerprint.role.trim_start_matches("AX").to_string())
@@ -462,7 +500,9 @@ pub fn narrate_step(step: &Step) -> String {
             ("action", desc)
         }
         Step::Focus { target } => ("focus", describe_target_safe(target)),
-        Step::Scroll { target, direction, .. } => {
+        Step::Scroll {
+            target, direction, ..
+        } => {
             let dir = match direction {
                 Direction::Up => "up",
                 Direction::Down => "down",
@@ -479,7 +519,9 @@ pub fn narrate_step(step: &Step) -> String {
         Step::Type { target, .. } => ("type", target.as_ref().and_then(describe_target_safe)),
         Step::Paste { target, .. } => ("paste", target.as_ref().and_then(describe_target_safe)),
         Step::Menu { path } => ("menu", (!path.is_empty()).then(|| path.join(" > "))),
-        Step::WaitFor { query, text, gone, .. } => {
+        Step::WaitFor {
+            query, text, gone, ..
+        } => {
             let base = text
                 .as_ref()
                 .map(|t| t.text.trim())
@@ -510,10 +552,18 @@ struct DisplayBoundsCache {
 
 impl DisplayBoundsCache {
     const fn new() -> Self {
-        Self { fetched_at: None, bounds: Vec::new() }
+        Self {
+            fetched_at: None,
+            bounds: Vec::new(),
+        }
     }
 
-    fn get_or_refresh(&mut self, now: Instant, ttl: Duration, fetch: impl FnOnce() -> Vec<Rect>) -> Vec<Rect> {
+    fn get_or_refresh(
+        &mut self,
+        now: Instant,
+        ttl: Duration,
+        fetch: impl FnOnce() -> Vec<Rect>,
+    ) -> Vec<Rect> {
         let fresh = self
             .fetched_at
             .is_some_and(|at| !self.bounds.is_empty() && now.saturating_duration_since(at) < ttl);
@@ -606,9 +656,16 @@ pub fn plan_cursor_glide(from: Option<(f64, f64)>, to: (f64, f64), max_steps: us
     }
     let steps = (((dist / 45.0).ceil() as usize).clamp(4, max_steps)).max(2);
     // Gentle arc perpendicular to motion, capped at 16 pt.
-    let arc = if dist >= 100.0 { (dist * 0.05).min(16.0) } else { 0.0 };
+    let arc = if dist >= 100.0 {
+        (dist * 0.05).min(16.0)
+    } else {
+        0.0
+    };
     let (nx, ny) = (-dy / dist, dx / dist);
-    let ctrl = ((start.0 + to.0) * 0.5 + nx * arc, (start.1 + to.1) * 0.5 + ny * arc);
+    let ctrl = (
+        (start.0 + to.0) * 0.5 + nx * arc,
+        (start.1 + to.1) * 0.5 + ny * arc,
+    );
 
     let mut pts = Vec::with_capacity(steps);
     for i in 1..=steps {
@@ -673,7 +730,13 @@ impl Default for OverlayStateMachine {
 }
 
 impl OverlayStateMachine {
-    pub fn begin(&mut self, app_name: &str, mode: UseMode, is_script: bool, policy: OverlayPolicy) -> u64 {
+    pub fn begin(
+        &mut self,
+        app_name: &str,
+        mode: UseMode,
+        is_script: bool,
+        policy: OverlayPolicy,
+    ) -> u64 {
         self.generation = match self.generation.wrapping_add(1) {
             0 => 1,
             g => g,
@@ -699,7 +762,14 @@ impl OverlayStateMachine {
             format_paused_pill_text(&self.app_name, self.esc_available, self.is_script)
         } else if live_narration {
             if let Some(txt) = &self.step_text {
-                format_narrated_pill_text(&self.app_name, txt, self.step_idx, self.step_total, self.esc_available, self.is_script)
+                format_narrated_pill_text(
+                    &self.app_name,
+                    txt,
+                    self.step_idx,
+                    self.step_total,
+                    self.esc_available,
+                    self.is_script,
+                )
             } else {
                 format_pill_text(&self.app_name, self.mode, self.esc_available, self.is_script)
             }
@@ -800,7 +870,14 @@ pub(crate) fn render_pill_bg_rgba_styled(mode: UseMode, paused: bool) -> Vec<u8>
                 let (ar, ag, ab) = (1.000, 0.690, 0.122);
                 CGContextSetRGBStrokeColor(ctx, ar, ag, ab, 0.88);
                 CGContextSetLineWidth(ctx, 2.5);
-                add_rounded_rect(ctx, pad + 1.25, pad + 1.25, w - (pad + 1.25) * 2.0, h - (pad + 1.25) * 2.0, r - 1.25);
+                add_rounded_rect(
+                    ctx,
+                    pad + 1.25,
+                    pad + 1.25,
+                    w - (pad + 1.25) * 2.0,
+                    h - (pad + 1.25) * 2.0,
+                    r - 1.25,
+                );
                 CGContextStrokePath(ctx);
 
                 // Pause glyph (two vertical amber bars inside a soft amber glow circle)
@@ -818,14 +895,27 @@ pub(crate) fn render_pill_bg_rgba_styled(mode: UseMode, paused: bool) -> Vec<u8>
             } else {
                 // Deep tinted charcoal body so the top-center strip stands out cleanly in Dark/Light mode
                 let (ar, ag, ab) = mode_accent_rgb(mode);
-                CGContextSetRGBFillColor(ctx, 0.055 + ar * 0.07, 0.075 + ag * 0.07, 0.115 + ab * 0.07, 0.94);
+                CGContextSetRGBFillColor(
+                    ctx,
+                    0.055 + ar * 0.07,
+                    0.075 + ag * 0.07,
+                    0.115 + ab * 0.07,
+                    0.94,
+                );
                 add_rounded_rect(ctx, pad, pad, w - pad * 2.0, h - pad * 2.0, r);
                 CGContextFillPath(ctx);
 
                 // Vivid mode-colored border rim
                 CGContextSetRGBStrokeColor(ctx, ar, ag, ab, 0.95);
                 CGContextSetLineWidth(ctx, 4.0);
-                add_rounded_rect(ctx, pad + 2.0, pad + 2.0, w - (pad + 2.0) * 2.0, h - (pad + 2.0) * 2.0, r - 2.0);
+                add_rounded_rect(
+                    ctx,
+                    pad + 2.0,
+                    pad + 2.0,
+                    w - (pad + 2.0) * 2.0,
+                    h - (pad + 2.0) * 2.0,
+                    r - 2.0,
+                );
                 CGContextStrokePath(ctx);
 
                 // Mode indicator dot on the left (soft outer glow + solid core)
@@ -919,10 +1009,16 @@ pub(crate) fn render_cursor_rgba(mode: UseMode, pulse_progress: Option<f64>) -> 
             let poly_scale = 1.25;
             let draw_poly = |ox_pt: f64, oy_pt: f64| {
                 CGContextBeginPath(ctx);
-                let (x0, y0) = to_cg(CURSOR_HOTSPOT_X + ox_pt + AXLE_CURSOR_POLY[0].0 * poly_scale, CURSOR_HOTSPOT_Y + oy_pt + AXLE_CURSOR_POLY[0].1 * poly_scale);
+                let (x0, y0) = to_cg(
+                    CURSOR_HOTSPOT_X + ox_pt + AXLE_CURSOR_POLY[0].0 * poly_scale,
+                    CURSOR_HOTSPOT_Y + oy_pt + AXLE_CURSOR_POLY[0].1 * poly_scale,
+                );
                 CGContextMoveToPoint(ctx, x0, y0);
                 for &(px, py) in &AXLE_CURSOR_POLY[1..] {
-                    let (x, y) = to_cg(CURSOR_HOTSPOT_X + ox_pt + px * poly_scale, CURSOR_HOTSPOT_Y + oy_pt + py * poly_scale);
+                    let (x, y) = to_cg(
+                        CURSOR_HOTSPOT_X + ox_pt + px * poly_scale,
+                        CURSOR_HOTSPOT_Y + oy_pt + py * poly_scale,
+                    );
                     CGContextAddLineToPoint(ctx, x, y);
                 }
                 CGContextClosePath(ctx);
@@ -958,7 +1054,13 @@ pub(crate) fn render_cursor_rgba(mode: UseMode, pulse_progress: Option<f64>) -> 
     buf
 }
 
-pub(crate) unsafe fn rgba_to_nsimage(mut rgba: Vec<u8>, px_w: usize, px_h: usize, pt_w: f64, pt_h: f64) -> *mut AnyObject {
+pub(crate) unsafe fn rgba_to_nsimage(
+    mut rgba: Vec<u8>,
+    px_w: usize,
+    px_h: usize,
+    pt_w: f64,
+    pt_h: f64,
+) -> *mut AnyObject {
     let space = CGColorSpaceCreateDeviceRGB();
     let ctx = CGBitmapContextCreate(
         rgba.as_mut_ptr() as *mut c_void,
@@ -969,7 +1071,11 @@ pub(crate) unsafe fn rgba_to_nsimage(mut rgba: Vec<u8>, px_w: usize, px_h: usize
         space,
         BITMAP_INFO_RGBA,
     );
-    let cg_img = if ctx.is_null() { std::ptr::null() } else { CGBitmapContextCreateImage(ctx) };
+    let cg_img = if ctx.is_null() {
+        std::ptr::null()
+    } else {
+        CGBitmapContextCreateImage(ctx)
+    };
     if !ctx.is_null() {
         CGContextRelease(ctx);
     }
@@ -987,7 +1093,12 @@ pub(crate) unsafe fn rgba_to_nsimage(mut rgba: Vec<u8>, px_w: usize, px_h: usize
 
 // ---------- custom non-activating unclamped NSPanel subclass ----------
 
-unsafe extern "C-unwind" fn panel_constrain_frame(_this: *mut AnyObject, _sel: Sel, frame: R, _screen: *mut AnyObject) -> R {
+unsafe extern "C-unwind" fn panel_constrain_frame(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    frame: R,
+    _screen: *mut AnyObject,
+) -> R {
     frame
 }
 
@@ -1001,20 +1112,30 @@ unsafe extern "C-unwind" fn panel_can_become_main(_this: *mut AnyObject, _sel: S
 
 fn overlay_panel_class() -> &'static AnyClass {
     static CLS: OnceLock<&'static AnyClass> = OnceLock::new();
-    CLS.get_or_init(|| match ClassBuilder::new(c"AxleOverlayPanel", class(c"NSPanel")) {
-        Some(mut b) => {
-            unsafe {
-                b.add_method(
-                    sel!(constrainFrameRect:toScreen:),
-                    panel_constrain_frame as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, R, *mut AnyObject) -> R,
-                );
-                b.add_method(sel!(canBecomeKeyWindow), panel_can_become_key as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
-                b.add_method(sel!(canBecomeMainWindow), panel_can_become_main as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
+    CLS.get_or_init(
+        || match ClassBuilder::new(c"AxleOverlayPanel", class(c"NSPanel")) {
+            Some(mut b) => {
+                unsafe {
+                    b.add_method(
+                        sel!(constrainFrameRect:toScreen:),
+                        panel_constrain_frame
+                            as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, R, *mut AnyObject) -> R,
+                    );
+                    b.add_method(
+                        sel!(canBecomeKeyWindow),
+                        panel_can_become_key as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+                    );
+                    b.add_method(
+                        sel!(canBecomeMainWindow),
+                        panel_can_become_main
+                            as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+                    );
+                }
+                b.register()
             }
-            b.register()
-        }
-        None => class(c"AxleOverlayPanel"),
-    })
+            None => class(c"AxleOverlayPanel"),
+        },
+    )
 }
 
 unsafe fn configure_overlay_panel(rect: R) -> *mut AnyObject {
@@ -1097,7 +1218,13 @@ unsafe fn cached_cursor_image_on_main(mode: UseMode) -> *mut AnyObject {
     if !existing.is_null() {
         return existing;
     }
-    let img = rgba_to_nsimage(render_cursor_rgba(mode, None), CURSOR_PX_W, CURSOR_PX_H, CURSOR_W, CURSOR_H);
+    let img = rgba_to_nsimage(
+        render_cursor_rgba(mode, None),
+        CURSOR_PX_W,
+        CURSOR_PX_H,
+        CURSOR_W,
+        CURSOR_H,
+    );
     if !img.is_null() {
         slot.store(img, Ordering::Relaxed);
     }
@@ -1149,7 +1276,10 @@ unsafe fn ensure_glow_panel_on_main() -> *mut AnyObject {
         let f: R = msg_send![screen, visibleFrame];
         f
     } else {
-        R { o: P { x: 0.0, y: 0.0 }, s: S { w: 1440.0, h: 900.0 } }
+        R {
+            o: P { x: 0.0, y: 0.0 },
+            s: S { w: 1440.0, h: 900.0 },
+        }
     };
     let panel = configure_overlay_panel(frame);
     let content: *mut AnyObject = msg_send![panel, contentView];
@@ -1203,7 +1333,10 @@ unsafe fn ensure_halo_panel_on_main() -> *mut AnyObject {
     if !existing.is_null() {
         return existing;
     }
-    let panel = configure_overlay_panel(R { o: P { x: 0.0, y: 0.0 }, s: S { w: 100.0, h: 100.0 } });
+    let panel = configure_overlay_panel(R {
+        o: P { x: 0.0, y: 0.0 },
+        s: S { w: 100.0, h: 100.0 },
+    });
     let content: *mut AnyObject = msg_send![panel, contentView];
     let _: () = msg_send![content, setWantsLayer: true];
     let layer: *mut AnyObject = msg_send![content, layer];
@@ -1232,8 +1365,14 @@ unsafe fn show_halo_on_main(gen: u64, rect: Rect, mode: UseMode, paused: bool) {
     let pad = 3.0;
     let cocoa_y = main_h - (rect.y + rect.h) - pad;
     let f = R {
-        o: P { x: rect.x - pad, y: cocoa_y },
-        s: S { w: rect.w + pad * 2.0, h: rect.h + pad * 2.0 },
+        o: P {
+            x: rect.x - pad,
+            y: cocoa_y,
+        },
+        s: S {
+            w: rect.w + pad * 2.0,
+            h: rect.h + pad * 2.0,
+        },
     };
     let _: () = msg_send![panel, setFrame: f, display: false];
     let content: *mut AnyObject = msg_send![panel, contentView];
@@ -1343,11 +1482,15 @@ unsafe fn ensure_pill_panel_on_main() -> *mut AnyObject {
     if !existing.is_null() {
         return existing;
     }
-    let panel = configure_overlay_panel(R { o: P { x: 0.0, y: 0.0 }, s: S { w: PILL_W, h: PILL_H } });
+    let panel = configure_overlay_panel(R {
+        o: P { x: 0.0, y: 0.0 },
+        s: S { w: PILL_W, h: PILL_H },
+    });
     let content: *mut AnyObject = msg_send![panel, contentView];
 
     let bg_view: *mut AnyObject = msg_send![class(c"NSImageView"), alloc];
-    let bg_view: *mut AnyObject = msg_send![bg_view, initWithFrame: R { o: P { x: 0.0, y: 0.0 }, s: S { w: PILL_W, h: PILL_H } }];
+    let bg_view: *mut AnyObject =
+        msg_send![bg_view, initWithFrame: R { o: P { x: 0.0, y: 0.0 }, s: S { w: PILL_W, h: PILL_H } }];
     let _: () = msg_send![bg_view, setTag: TAG_PILL_BG];
     let _: () = msg_send![content, addSubview: bg_view];
     let _: () = msg_send![bg_view, release];
@@ -1359,7 +1502,8 @@ unsafe fn ensure_pill_panel_on_main() -> *mut AnyObject {
     let _: () = msg_send![label, setFont: font];
     let _: () = msg_send![label, setAlignment: 0isize]; // left (after status dot)
     let _: () = msg_send![label, setLineBreakMode: 4isize]; // truncate tail
-    let _: () = msg_send![label, setFrame: R { o: P { x: 32.0, y: 9.0 }, s: S { w: PILL_W - 46.0, h: 20.0 } }];
+    let _: () =
+        msg_send![label, setFrame: R { o: P { x: 32.0, y: 9.0 }, s: S { w: PILL_W - 46.0, h: 20.0 } }];
     let _: () = msg_send![label, setTag: TAG_PILL_LABEL];
     let _: () = msg_send![content, addSubview: label];
 
@@ -1376,7 +1520,13 @@ unsafe fn ensure_cursor_panel_on_main() -> *mut AnyObject {
     if !existing.is_null() {
         return existing;
     }
-    let panel = configure_overlay_panel(R { o: P { x: 0.0, y: 0.0 }, s: S { w: CURSOR_W, h: CURSOR_H } });
+    let panel = configure_overlay_panel(R {
+        o: P { x: 0.0, y: 0.0 },
+        s: S {
+            w: CURSOR_W,
+            h: CURSOR_H,
+        },
+    });
     let content: *mut AnyObject = msg_send![panel, contentView];
 
     let img_view: *mut AnyObject = msg_send![class(c"NSImageView"), alloc];
@@ -1391,7 +1541,7 @@ unsafe fn ensure_cursor_panel_on_main() -> *mut AnyObject {
     let font: *mut AnyObject = msg_send![class(c"NSFont"), boldSystemFontOfSize: 10.5f64];
     let _: () = msg_send![badge, setFont: font];
     let _: () = msg_send![badge, setAlignment: 1isize]; // center
-    // Cocoa bottom-up y inside 68pt panel: badge rect top=38, h=18 -> bottom=12
+                                                        // Cocoa bottom-up y inside 68pt panel: badge rect top=38, h=18 -> bottom=12
     let _: () = msg_send![badge, setFrame: R { o: P { x: 46.0, y: 14.0 }, s: S { w: 46.0, h: 14.0 } }];
     let _: () = msg_send![badge, setTag: TAG_CURSOR_TAG_LABEL];
     let _: () = msg_send![content, addSubview: badge];
@@ -1406,7 +1556,11 @@ unsafe fn ensure_cursor_panel_on_main() -> *mut AnyObject {
 
 unsafe fn main_display_height_on_main(displays: &[Rect]) -> f64 {
     let screens: *mut AnyObject = msg_send![class(c"NSScreen"), screens];
-    let n: usize = if screens.is_null() { 0 } else { msg_send![screens, count] };
+    let n: usize = if screens.is_null() {
+        0
+    } else {
+        msg_send![screens, count]
+    };
     if n > 0 {
         let s0: *mut AnyObject = msg_send![screens, objectAtIndex: 0usize];
         let f: R = msg_send![s0, frame];
@@ -1414,7 +1568,11 @@ unsafe fn main_display_height_on_main(displays: &[Rect]) -> f64 {
             return f.s.h;
         }
     }
-    displays.first().map(|d| d.h).filter(|&h| h > 0.0).unwrap_or(900.0)
+    displays
+        .first()
+        .map(|d| d.h)
+        .filter(|&h| h > 0.0)
+        .unwrap_or(900.0)
 }
 
 unsafe fn show_pill_on_main(gen: u64, text: &str, mode: UseMode, paused: bool) {
@@ -1437,7 +1595,10 @@ unsafe fn show_pill_on_main(gen: u64, text: &str, mode: UseMode, paused: bool) {
     let screen: *mut AnyObject = msg_send![class(c"NSScreen"), mainScreen];
     if !screen.is_null() {
         let vf: R = msg_send![screen, visibleFrame];
-        let origin = P { x: vf.o.x + (vf.s.w - PILL_W) / 2.0, y: vf.o.y + vf.s.h - PILL_H - 6.0 };
+        let origin = P {
+            x: vf.o.x + (vf.s.w - PILL_W) / 2.0,
+            y: vf.o.y + vf.s.h - PILL_H - 6.0,
+        };
         let _: () = msg_send![panel, setFrameOrigin: origin];
     }
     let _: () = msg_send![panel, setAlphaValue: 1.0f64];
@@ -1448,8 +1609,17 @@ unsafe fn show_pill_on_main(gen: u64, text: &str, mode: UseMode, paused: bool) {
     }
 }
 
-unsafe fn update_cursor_on_main(gen: u64, gx: f64, gy: f64, mode: UseMode, pulse: Option<f64>, alpha: f64) {
-    if !OVERLAY_ENABLED_MAIN.load(Ordering::Relaxed) || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
+unsafe fn update_cursor_on_main(
+    gen: u64,
+    gx: f64,
+    gy: f64,
+    mode: UseMode,
+    pulse: Option<f64>,
+    alpha: f64,
+) {
+    if !OVERLAY_ENABLED_MAIN.load(Ordering::Relaxed)
+        || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst))
+    {
         return;
     }
     let panel = ensure_cursor_panel_on_main();
@@ -1458,7 +1628,13 @@ unsafe fn update_cursor_on_main(gen: u64, gx: f64, gy: f64, mode: UseMode, pulse
     if !img_view.is_null() {
         if pulse.is_some() {
             LAST_CURSOR_IMG.store(std::ptr::null_mut(), Ordering::Relaxed);
-            let img = rgba_to_nsimage(render_cursor_rgba(mode, pulse), CURSOR_PX_W, CURSOR_PX_H, CURSOR_W, CURSOR_H);
+            let img = rgba_to_nsimage(
+                render_cursor_rgba(mode, pulse),
+                CURSOR_PX_W,
+                CURSOR_PX_H,
+                CURSOR_W,
+                CURSOR_H,
+            );
             if !img.is_null() {
                 let _: () = msg_send![img_view, setImage: img];
                 let _: () = msg_send![img, release];
@@ -1650,7 +1826,10 @@ static ANIM_QUEUE: OnceLock<AnimQueue> = OnceLock::new();
 
 fn ensure_animator() -> &'static AnimQueue {
     ANIM_QUEUE.get_or_init(|| {
-        let q = AnimQueue { slots: Mutex::new(AnimSlots::default()), cv: Condvar::new() };
+        let q = AnimQueue {
+            slots: Mutex::new(AnimSlots::default()),
+            cv: Condvar::new(),
+        };
         std::thread::spawn(animator_loop);
         q
     })
@@ -1714,7 +1893,9 @@ fn animator_loop() {
                     st.move_to(pt, current_overlay_policy())
                 };
                 for (i, &(x, y)) in path.iter().enumerate() {
-                    if ANIM_SEQ.load(Ordering::SeqCst) != my_seq || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
+                    if ANIM_SEQ.load(Ordering::SeqCst) != my_seq
+                        || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst))
+                    {
                         break;
                     }
                     on_main(Box::new(move || unsafe {
@@ -1739,7 +1920,9 @@ fn animator_loop() {
                 };
                 // Quick glide to click point (if moved far), then expanding pulse ring.
                 for (i, &(x, y)) in path.iter().enumerate() {
-                    if ANIM_SEQ.load(Ordering::SeqCst) != my_seq || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
+                    if ANIM_SEQ.load(Ordering::SeqCst) != my_seq
+                        || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst))
+                    {
                         break;
                     }
                     on_main(Box::new(move || unsafe {
@@ -1751,7 +1934,9 @@ fn animator_loop() {
                 }
                 const FRAMES: usize = 8;
                 for frame in 0..=FRAMES {
-                    if ANIM_SEQ.load(Ordering::SeqCst) != my_seq || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
+                    if ANIM_SEQ.load(Ordering::SeqCst) != my_seq
+                        || !should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst))
+                    {
                         break;
                     }
                     let t = frame as f64 / FRAMES as f64;
@@ -1769,7 +1954,10 @@ fn animator_loop() {
                 // Only transition LIVE_GEN -> 0 now that any Move/Pulse for `gen` has completed.
                 // If Esc (`LIVE_GEN == 0`) or a newer batch (`LIVE_GEN != gen`) already took over,
                 // bail out without touching the newer overlay.
-                if LIVE_GEN.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                if LIVE_GEN
+                    .compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_err()
+                {
                     continue;
                 }
                 FADE_GEN.store(gen, Ordering::SeqCst);
@@ -1779,31 +1967,50 @@ fn animator_loop() {
                 let hold_ticks = if after_cursor { 7 } else { 11 };
                 for _ in 0..hold_ticks {
                     if ANIM_SEQ.load(Ordering::SeqCst) != my_seq
-                        || !should_apply_fade_frame(gen, LIVE_GEN.load(Ordering::SeqCst), FADE_GEN.load(Ordering::SeqCst))
+                        || !should_apply_fade_frame(
+                            gen,
+                            LIVE_GEN.load(Ordering::SeqCst),
+                            FADE_GEN.load(Ordering::SeqCst),
+                        )
                     {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 if ANIM_SEQ.load(Ordering::SeqCst) != my_seq
-                    || !should_apply_fade_frame(gen, LIVE_GEN.load(Ordering::SeqCst), FADE_GEN.load(Ordering::SeqCst))
+                    || !should_apply_fade_frame(
+                        gen,
+                        LIVE_GEN.load(Ordering::SeqCst),
+                        FADE_GEN.load(Ordering::SeqCst),
+                    )
                 {
                     continue;
                 }
                 // Smooth 5-step fade out (~100 ms), checking ownership on every step and on main thread.
                 for step in (0..5).rev() {
                     if ANIM_SEQ.load(Ordering::SeqCst) != my_seq
-                        || !should_apply_fade_frame(gen, LIVE_GEN.load(Ordering::SeqCst), FADE_GEN.load(Ordering::SeqCst))
+                        || !should_apply_fade_frame(
+                            gen,
+                            LIVE_GEN.load(Ordering::SeqCst),
+                            FADE_GEN.load(Ordering::SeqCst),
+                        )
                     {
                         break;
                     }
-                    let still_hide = STATE.lock().unwrap_or_else(|e| e.into_inner()).should_hide_for(gen);
+                    let still_hide = STATE
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .should_hide_for(gen);
                     if !still_hide {
                         break;
                     }
                     let alpha = step as f64 / 5.0;
                     on_main(Box::new(move || unsafe {
-                        if !should_apply_fade_frame(gen, LIVE_GEN.load(Ordering::SeqCst), FADE_GEN.load(Ordering::SeqCst)) {
+                        if !should_apply_fade_frame(
+                            gen,
+                            LIVE_GEN.load(Ordering::SeqCst),
+                            FADE_GEN.load(Ordering::SeqCst),
+                        ) {
                             return;
                         }
                         let pill = PILL_PANEL.load(Ordering::SeqCst);
@@ -1828,7 +2035,11 @@ fn animator_loop() {
                 let should_hide = {
                     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
                     if st.should_hide_for(gen)
-                        && should_apply_fade_frame(gen, LIVE_GEN.load(Ordering::SeqCst), FADE_GEN.load(Ordering::SeqCst))
+                        && should_apply_fade_frame(
+                            gen,
+                            LIVE_GEN.load(Ordering::SeqCst),
+                            FADE_GEN.load(Ordering::SeqCst),
+                        )
                     {
                         st.mark_hidden();
                         true
@@ -1838,9 +2049,14 @@ fn animator_loop() {
                 };
                 if should_hide {
                     on_main(Box::new(move || unsafe {
-                        if should_apply_fade_frame(gen, LIVE_GEN.load(Ordering::SeqCst), FADE_GEN.load(Ordering::SeqCst)) {
+                        if should_apply_fade_frame(
+                            gen,
+                            LIVE_GEN.load(Ordering::SeqCst),
+                            FADE_GEN.load(Ordering::SeqCst),
+                        ) {
                             hide_all_on_main();
-                            let _ = FADE_GEN.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
+                            let _ =
+                                FADE_GEN.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
                         }
                     }));
                 }
@@ -1855,37 +2071,37 @@ fn animator_loop() {
 /// Waits briefly (≤ 300 ms) so overlay window IDs are registered before any hit test runs.
 pub fn begin_batch(app_name: &str, mode: UseMode, esc_available: bool, is_script: bool) {
     let policy = current_overlay_policy();
-    let glow_enabled = policy.pill_enabled && prefs::screen_glow();
+    // Full-screen edge glow and floating pill chip are disabled in favor of the topbar status line.
+    let glow_enabled = false;
     OVERLAY_ENABLED_MAIN.store(policy.cursor_enabled, Ordering::Relaxed);
-    GLOW_ENABLED_MAIN.store(glow_enabled, Ordering::Relaxed);
+    GLOW_ENABLED_MAIN.store(false, Ordering::Relaxed);
     let gen = {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
         let g = st.begin(app_name, mode, is_script, policy);
         st.esc_available = esc_available;
         g
     };
-    // Cancel any in-flight fade/move animation from an older batch BEFORE showing the new pill.
+    // Cancel any in-flight fade/move animation from an older batch BEFORE showing the cursor.
     ANIM_SEQ.fetch_add(1, Ordering::SeqCst);
     clear_anim_queue();
     FADE_GEN.store(0, Ordering::SeqCst);
-    if !policy.pill_enabled && !policy.cursor_enabled {
+    if !policy.cursor_enabled {
         LIVE_GEN.store(0, Ordering::SeqCst);
+        on_main(Box::new(|| unsafe {
+            hide_all_on_main();
+        }));
         return;
     }
     LIVE_GEN.store(gen, Ordering::SeqCst);
-    let pill_text = format_pill_text(app_name, mode, esc_available, is_script);
+    let _ = (
+        glow_enabled,
+        format_pill_text(app_name, mode, esc_available, is_script),
+    );
     let (tx, rx) = mpsc::channel();
     on_main(Box::new(move || {
         unsafe {
             if should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
-                if glow_enabled {
-                    show_glow_on_main(gen, mode, false, glow_pulse_alpha(0));
-                } else {
-                    hide_glow_on_main();
-                }
-                if policy.pill_enabled {
-                    show_pill_on_main(gen, &pill_text, mode, false);
-                }
+                hide_glow_on_main();
                 if policy.cursor_enabled {
                     // Pre-create the cursor panel so its windowNumber is registered in
                     // CURSOR_WINDOW_ID before any `check_hit` / `window_owner_at` runs.
@@ -1898,9 +2114,6 @@ pub fn begin_batch(app_name: &str, mode: UseMode, esc_available: bool, is_script
         let _ = tx.send(());
     }));
     let _ = rx.recv_timeout(Duration::from_millis(300));
-    if glow_enabled {
-        spawn_glow_pulse(gen);
-    }
 }
 
 /// Update the Activity Pill and Menu Bar header with live semantic step narration (`step_idx` is
@@ -1924,48 +2137,18 @@ pub fn set_step_narration(step_idx: usize, total: usize, text: &str) {
         crate::menubar::set_step_narration(None);
     }
 
-    let update = {
+    {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
         st.step_idx = step_idx;
         st.step_total = total;
         st.step_text = Some(text.to_string());
-        if st.active && st.pill_visible && !st.paused {
-            Some((st.generation, st.mode, st.current_pill_text(live_narration)))
-        } else {
-            None
-        }
-    };
-    if let Some((gen, mode, pill_text)) = update {
-        if should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
-            on_main(Box::new(move || unsafe {
-                show_pill_on_main(gen, &pill_text, mode, false);
-            }));
-        }
     }
 }
 
-/// Switch the unified Activity Pill between active narration and amber PAUSED styling.
+/// Record paused state (status is surfaced in the top Menu Bar / SwiftBar, not a floating pill).
 pub fn set_paused(paused: bool) {
-    let live_narration = prefs::live_narration();
-    let update = {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        st.paused = paused;
-        if st.active && st.pill_visible {
-            Some((st.generation, st.mode, st.current_pill_text(live_narration)))
-        } else {
-            None
-        }
-    };
-    if let Some((gen, mode, pill_text)) = update {
-        if should_apply_live_frame(gen, LIVE_GEN.load(Ordering::SeqCst)) {
-            on_main(Box::new(move || unsafe {
-                show_pill_on_main(gen, &pill_text, mode, paused);
-                if GLOW_ENABLED_MAIN.load(Ordering::Relaxed) {
-                    show_glow_on_main(gen, mode, paused, glow_pulse_alpha(0));
-                }
-            }));
-        }
-    }
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.paused = paused;
 }
 
 /// Glide the Virtual Cursor smoothly to global top-left screen coordinate `(gx, gy)`.
@@ -1984,7 +2167,11 @@ pub fn move_to(gx: f64, gy: f64) {
         return;
     }
     OVERLAY_ENABLED_MAIN.store(true, Ordering::Relaxed);
-    enqueue_cursor(CursorCmd::Move { pt: (gx, gy), mode, gen });
+    enqueue_cursor(CursorCmd::Move {
+        pt: (gx, gy),
+        mode,
+        gen,
+    });
 }
 
 /// Move the Virtual Cursor to `(gx, gy)` and play an expanding click pulse ring.
@@ -2003,7 +2190,11 @@ pub fn pulse_click(gx: f64, gy: f64) {
         return;
     }
     OVERLAY_ENABLED_MAIN.store(true, Ordering::Relaxed);
-    enqueue_cursor(CursorCmd::Pulse { pt: (gx, gy), mode, gen });
+    enqueue_cursor(CursorCmd::Pulse {
+        pt: (gx, gy),
+        mode,
+        gen,
+    });
 }
 
 /// End the active batch/script and fade out both overlay windows (`immediate = true` on Esc/stop).
@@ -2044,12 +2235,48 @@ mod tests {
 
     #[test]
     fn overlay_policy_respects_prefs_and_env_override() {
-        assert_eq!(resolve_overlay_policy(true, None), OverlayPolicy { cursor_enabled: true, pill_enabled: true });
-        assert_eq!(resolve_overlay_policy(false, None), OverlayPolicy { cursor_enabled: false, pill_enabled: true });
-        assert_eq!(resolve_overlay_policy(true, Some("0")), OverlayPolicy { cursor_enabled: false, pill_enabled: false });
-        assert_eq!(resolve_overlay_policy(true, Some("false")), OverlayPolicy { cursor_enabled: false, pill_enabled: false });
-        assert_eq!(resolve_overlay_policy(false, Some("1")), OverlayPolicy { cursor_enabled: true, pill_enabled: true });
-        assert_eq!(resolve_overlay_policy(false, Some("garbage")), OverlayPolicy { cursor_enabled: false, pill_enabled: true });
+        assert_eq!(
+            resolve_overlay_policy(true, None),
+            OverlayPolicy {
+                cursor_enabled: true,
+                pill_enabled: true
+            }
+        );
+        assert_eq!(
+            resolve_overlay_policy(false, None),
+            OverlayPolicy {
+                cursor_enabled: false,
+                pill_enabled: true
+            }
+        );
+        assert_eq!(
+            resolve_overlay_policy(true, Some("0")),
+            OverlayPolicy {
+                cursor_enabled: false,
+                pill_enabled: false
+            }
+        );
+        assert_eq!(
+            resolve_overlay_policy(true, Some("false")),
+            OverlayPolicy {
+                cursor_enabled: false,
+                pill_enabled: false
+            }
+        );
+        assert_eq!(
+            resolve_overlay_policy(false, Some("1")),
+            OverlayPolicy {
+                cursor_enabled: true,
+                pill_enabled: true
+            }
+        );
+        assert_eq!(
+            resolve_overlay_policy(false, Some("garbage")),
+            OverlayPolicy {
+                cursor_enabled: false,
+                pill_enabled: true
+            }
+        );
     }
 
     #[test]
@@ -2104,7 +2331,10 @@ mod tests {
 
     #[test]
     fn clamp_point_to_displays_handles_multi_display_and_invalid_coords() {
-        let ds = vec![Rect::new(0.0, 0.0, 1440.0, 900.0), Rect::new(1440.0, 0.0, 1920.0, 1080.0)];
+        let ds = vec![
+            Rect::new(0.0, 0.0, 1440.0, 900.0),
+            Rect::new(1440.0, 0.0, 1920.0, 1080.0),
+        ];
         assert_eq!(clamp_point_to_displays(500.0, 400.0, &ds), Some((500.0, 400.0)));
         assert_eq!(clamp_point_to_displays(2000.0, 600.0, &ds), Some((2000.0, 600.0)));
         // Out of bounds left clamps cleanly onto primary display edge.
@@ -2119,7 +2349,10 @@ mod tests {
         // First move (no prior pos) snaps immediately.
         assert_eq!(plan_cursor_glide(None, (300.0, 400.0), 10), vec![(300.0, 400.0)]);
         // Short hop (< 20pt) snaps immediately.
-        assert_eq!(plan_cursor_glide(Some((300.0, 400.0)), (310.0, 405.0), 10), vec![(310.0, 405.0)]);
+        assert_eq!(
+            plan_cursor_glide(Some((300.0, 400.0)), (310.0, 405.0), 10),
+            vec![(310.0, 405.0)]
+        );
         // Long hop interpolates smoothly and ends strictly at target.
         let path = plan_cursor_glide(Some((100.0, 100.0)), (700.0, 500.0), 10);
         assert!(path.len() >= 4 && path.len() <= 10);
@@ -2139,7 +2372,10 @@ mod tests {
     #[test]
     fn overlay_state_machine_prevents_stale_hide_race_and_respects_disabled_cursor() {
         let mut sm = OverlayStateMachine::default();
-        let on = OverlayPolicy { cursor_enabled: true, pill_enabled: true };
+        let on = OverlayPolicy {
+            cursor_enabled: true,
+            pill_enabled: true,
+        };
         let g1 = sm.begin("TextEdit", UseMode::Background, false, on);
         assert!(sm.active && sm.pill_visible);
         let pts = sm.move_to((200.0, 300.0), on);
@@ -2155,7 +2391,10 @@ mod tests {
         assert!(!sm.should_hide_for(g2));
 
         // Cursor disabled -> move_to produces no waypoints and clears cursor_visible.
-        let cursor_off = OverlayPolicy { cursor_enabled: false, pill_enabled: true };
+        let cursor_off = OverlayPolicy {
+            cursor_enabled: false,
+            pill_enabled: true,
+        };
         assert!(sm.move_to((400.0, 500.0), cursor_off).is_empty());
         assert!(!sm.cursor_visible);
 
@@ -2171,15 +2410,24 @@ mod tests {
         let pill_fg = render_pill_bg_rgba(UseMode::Front);
         assert_eq!(pill_bg.len(), PILL_PX_W * PILL_PX_H * 4);
         assert_eq!(pill_fg.len(), PILL_PX_W * PILL_PX_H * 4);
-        assert_ne!(pill_bg, pill_fg, "Background (steel-blue) and Front (amber) pills should visually differ");
+        assert_ne!(
+            pill_bg, pill_fg,
+            "Background (steel-blue) and Front (amber) pills should visually differ"
+        );
 
         let cur_idle = render_cursor_rgba(UseMode::Background, None);
         let cur_pulse = render_cursor_rgba(UseMode::Front, Some(0.35));
         assert_eq!(cur_idle.len(), CURSOR_PX_W * CURSOR_PX_H * 4);
         assert_eq!(cur_pulse.len(), CURSOR_PX_W * CURSOR_PX_H * 4);
         let alpha_sum = |b: &[u8]| -> u64 { b.iter().skip(3).step_by(4).map(|&a| a as u64).sum() };
-        assert!(alpha_sum(&cur_idle) > 100_000, "cursor sprite should draw visible vector pointer + Axle badge");
-        assert!(alpha_sum(&cur_pulse) > alpha_sum(&cur_idle), "pulse frame should add expanding ring pixels");
+        assert!(
+            alpha_sum(&cur_idle) > 100_000,
+            "cursor sprite should draw visible vector pointer + Axle badge"
+        );
+        assert!(
+            alpha_sum(&cur_pulse) > alpha_sum(&cur_idle),
+            "pulse frame should add expanding ring pixels"
+        );
     }
 
     #[test]
@@ -2210,7 +2458,10 @@ mod tests {
         // Disabled overlay policy (`AXLE_OVERLAY=0`) tracks `has_visible_overlay() == false` so
         // `end_batch(false)` skips FadeOut animation cleanly.
         let mut sm = OverlayStateMachine::default();
-        let all_off = OverlayPolicy { cursor_enabled: false, pill_enabled: false };
+        let all_off = OverlayPolicy {
+            cursor_enabled: false,
+            pill_enabled: false,
+        };
         let g = sm.begin("TextEdit", UseMode::Background, false, all_off);
         assert_ne!(g, 0);
         assert!(!sm.has_visible_overlay());
@@ -2219,20 +2470,40 @@ mod tests {
     #[test]
     fn fast_batch_fade_never_clobbers_queued_pulse_and_clear_cancels_both() {
         let mut slots = AnimSlots::default();
-        let pulse = CursorCmd::Pulse { pt: (500.0, 400.0), mode: UseMode::Background, gen: 7 };
+        let pulse = CursorCmd::Pulse {
+            pt: (500.0, 400.0),
+            mode: UseMode::Background,
+            gen: 7,
+        };
         slots.push_cursor(pulse.clone());
         // Batch ends immediately before animator has popped Pulse -> FadeOut queues behind Pulse.
         slots.push_fade(7);
         assert_eq!(slots.pop_next(), Some(NextAnim::Cursor(pulse)));
-        assert_eq!(slots.pop_next(), Some(NextAnim::FadeOut { gen: 7, after_cursor: true }));
+        assert_eq!(
+            slots.pop_next(),
+            Some(NextAnim::FadeOut {
+                gen: 7,
+                after_cursor: true
+            })
+        );
         assert_eq!(slots.pop_next(), None);
 
         // Pill-only batch (no cursor move/pulse) gets after_cursor = false.
         slots.push_fade(8);
-        assert_eq!(slots.pop_next(), Some(NextAnim::FadeOut { gen: 8, after_cursor: false }));
+        assert_eq!(
+            slots.pop_next(),
+            Some(NextAnim::FadeOut {
+                gen: 8,
+                after_cursor: false
+            })
+        );
 
         // Immediate stop / new batch clears both cursor and pending fade.
-        slots.push_cursor(CursorCmd::Move { pt: (100.0, 200.0), mode: UseMode::Front, gen: 9 });
+        slots.push_cursor(CursorCmd::Move {
+            pt: (100.0, 200.0),
+            mode: UseMode::Front,
+            gen: 9,
+        });
         slots.push_fade(9);
         slots.clear();
         assert_eq!(slots.pop_next(), None);
@@ -2249,23 +2520,71 @@ mod tests {
 
     #[test]
     fn format_step_narration_covers_all_ops_and_paused_pill_text() {
-        assert_eq!(format_step_narration("press", Some("Save"), 0, 4), "Pressing \"Save\" (1/4)");
-        assert_eq!(format_step_narration("click", Some("Save"), 1, 4), "Clicking \"Save\" (2/4)");
-        assert_eq!(format_step_narration("type", Some("Email"), 2, 4), "Typing into \"Email\" (3/4)");
-        assert_eq!(format_step_narration("type", None, 2, 4), "Typing into focused field (3/4)");
-        assert_eq!(format_step_narration("paste", Some("Notes"), 0, 2), "Pasting into \"Notes\" (1/2)");
-        assert_eq!(format_step_narration("set_value", Some("Volume"), 0, 1), "Setting \"Volume\" (1/1)");
-        assert_eq!(format_step_narration("select_text", Some("Body"), 0, 1), "Selecting text in \"Body\" (1/1)");
-        assert_eq!(format_step_narration("drag", Some("Layer 1"), 1, 3), "Dragging \"Layer 1\" (2/3)");
-        assert_eq!(format_step_narration("scroll", Some("down"), 0, 2), "Scrolling down (1/2)");
-        assert_eq!(format_step_narration("key", Some("cmd+s"), 1, 2), "Pressing key cmd+s (2/2)");
-        assert_eq!(format_step_narration("menu", Some("File > Export"), 0, 1), "Choosing menu \"File > Export\" (1/1)");
-        assert_eq!(format_step_narration("wait_for", Some("Ready"), 2, 3), "Waiting for \"Ready\" (3/3)");
-        assert_eq!(format_step_narration("wait_for_change", Some("Build done"), 0, 1), "Watching for \"Build done\" (1/1)");
-        assert_eq!(format_step_narration("wait", Some("500 ms"), 0, 1), "Waiting 500 ms (1/1)");
-        assert_eq!(format_step_narration("read", Some("Output"), 0, 1), "Reading \"Output\" (1/1)");
+        assert_eq!(
+            format_step_narration("press", Some("Save"), 0, 4),
+            "Pressing \"Save\" (1/4)"
+        );
+        assert_eq!(
+            format_step_narration("click", Some("Save"), 1, 4),
+            "Clicking \"Save\" (2/4)"
+        );
+        assert_eq!(
+            format_step_narration("type", Some("Email"), 2, 4),
+            "Typing into \"Email\" (3/4)"
+        );
+        assert_eq!(
+            format_step_narration("type", None, 2, 4),
+            "Typing into focused field (3/4)"
+        );
+        assert_eq!(
+            format_step_narration("paste", Some("Notes"), 0, 2),
+            "Pasting into \"Notes\" (1/2)"
+        );
+        assert_eq!(
+            format_step_narration("set_value", Some("Volume"), 0, 1),
+            "Setting \"Volume\" (1/1)"
+        );
+        assert_eq!(
+            format_step_narration("select_text", Some("Body"), 0, 1),
+            "Selecting text in \"Body\" (1/1)"
+        );
+        assert_eq!(
+            format_step_narration("drag", Some("Layer 1"), 1, 3),
+            "Dragging \"Layer 1\" (2/3)"
+        );
+        assert_eq!(
+            format_step_narration("scroll", Some("down"), 0, 2),
+            "Scrolling down (1/2)"
+        );
+        assert_eq!(
+            format_step_narration("key", Some("cmd+s"), 1, 2),
+            "Pressing key cmd+s (2/2)"
+        );
+        assert_eq!(
+            format_step_narration("menu", Some("File > Export"), 0, 1),
+            "Choosing menu \"File > Export\" (1/1)"
+        );
+        assert_eq!(
+            format_step_narration("wait_for", Some("Ready"), 2, 3),
+            "Waiting for \"Ready\" (3/3)"
+        );
+        assert_eq!(
+            format_step_narration("wait_for_change", Some("Build done"), 0, 1),
+            "Watching for \"Build done\" (1/1)"
+        );
+        assert_eq!(
+            format_step_narration("wait", Some("500 ms"), 0, 1),
+            "Waiting 500 ms (1/1)"
+        );
+        assert_eq!(
+            format_step_narration("read", Some("Output"), 0, 1),
+            "Reading \"Output\" (1/1)"
+        );
         assert_eq!(format_step_narration("raise", None, 0, 1), "Raising window (1/1)");
-        assert_eq!(format_step_narration("focus", Some("Search"), 0, 0), "Focusing \"Search\"");
+        assert_eq!(
+            format_step_narration("focus", Some("Search"), 0, 0),
+            "Focusing \"Search\""
+        );
 
         assert_eq!(
             format_narrated_pill_text("TextEdit", "Clicking \"Save\"", 1, 4, true, false),
@@ -2287,7 +2606,11 @@ mod tests {
         use axle_proto::{Button, Caret, Query, TextTarget};
 
         let canary = "S3cr3tP@ssw0rd!";
-        let field = Target::Query(Query { text: Some("Username".into()), role: Some("textfield".into()), ..Default::default() });
+        let field = Target::Query(Query {
+            text: Some("Username".into()),
+            role: Some("textfield".into()),
+            ..Default::default()
+        });
         let secure_idx = Target::Index {
             index: 5,
             fingerprint: Fingerprint {
@@ -2301,18 +2624,48 @@ mod tests {
         };
 
         let steps = [
-            Step::Type { text: canary.into(), target: Some(field.clone()) },
-            Step::Type { text: canary.into(), target: None },
-            Step::Type { text: canary.into(), target: Some(secure_idx.clone()) },
-            Step::Paste { text: canary.into(), target: Some(field.clone()) },
-            Step::SetValue { target: field.clone(), value: canary.into() },
-            Step::SelectText { target: field.clone(), text: canary.into(), occurrence: None, caret: Caret::Select },
-            Step::Key { chord: "x".into(), repeat: 1, front: false },
+            Step::Type {
+                text: canary.into(),
+                target: Some(field.clone()),
+            },
+            Step::Type {
+                text: canary.into(),
+                target: None,
+            },
+            Step::Type {
+                text: canary.into(),
+                target: Some(secure_idx.clone()),
+            },
+            Step::Paste {
+                text: canary.into(),
+                target: Some(field.clone()),
+            },
+            Step::SetValue {
+                target: field.clone(),
+                value: canary.into(),
+            },
+            Step::SelectText {
+                target: field.clone(),
+                text: canary.into(),
+                occurrence: None,
+                caret: Caret::Select,
+            },
+            Step::Key {
+                chord: "x".into(),
+                repeat: 1,
+                front: false,
+            },
         ];
         for s in &steps {
             let text = narrate_step(s);
-            assert!(!text.contains(canary), "secret canary leaked into narration: {text}");
-            assert!(!text.contains("Master Password"), "secure field label leaked: {text}");
+            assert!(
+                !text.contains(canary),
+                "secret canary leaked into narration: {text}"
+            );
+            assert!(
+                !text.contains("Master Password"),
+                "secure field label leaked: {text}"
+            );
         }
         assert_eq!(narrate_step(&steps[0]), "Typing into \"Username\"");
         assert_eq!(narrate_step(&steps[1]), "Typing into focused field");
@@ -2323,11 +2676,26 @@ mod tests {
         assert_eq!(narrate_step(&steps[6]), "Pressing key");
 
         // Non-secret shortcut & menu & click steps retain helpful labels.
-        assert_eq!(narrate_step(&Step::Key { chord: "cmd+s".into(), repeat: 1, front: false }), "Pressing key cmd+s");
-        assert_eq!(narrate_step(&Step::Menu { path: vec!["File".into(), "Save".into()] }), "Choosing menu \"File > Save\"");
+        assert_eq!(
+            narrate_step(&Step::Key {
+                chord: "cmd+s".into(),
+                repeat: 1,
+                front: false
+            }),
+            "Pressing key cmd+s"
+        );
+        assert_eq!(
+            narrate_step(&Step::Menu {
+                path: vec!["File".into(), "Save".into()]
+            }),
+            "Choosing menu \"File > Save\""
+        );
         assert_eq!(
             narrate_step(&Step::Click {
-                target: Target::Text(TextTarget { text: "Publish".into(), ..Default::default() }),
+                target: Target::Text(TextTarget {
+                    text: "Publish".into(),
+                    ..Default::default()
+                }),
                 button: Button::Left,
                 count: 1,
                 modifiers: vec![],
@@ -2339,11 +2707,15 @@ mod tests {
         // WaitForChange MUST use log_safe_description() — never leaking raw watched text strings.
         let watch_canary = "TopSecretWatchNeedle99";
         let appear = Step::WaitForChange {
-            watch: axle_proto::WatchKind::TextAppear { text: watch_canary.into() },
+            watch: axle_proto::WatchKind::TextAppear {
+                text: watch_canary.into(),
+            },
             timeout_ms: Some(10_000),
         };
         let disappear = Step::WaitForChange {
-            watch: axle_proto::WatchKind::TextDisappear { text: watch_canary.into() },
+            watch: axle_proto::WatchKind::TextDisappear {
+                text: watch_canary.into(),
+            },
             timeout_ms: Some(10_000),
         };
         let idle = Step::WaitForChange {
@@ -2354,13 +2726,31 @@ mod tests {
             watch: axle_proto::WatchKind::PixelsChanged { min_area_ratio: 0.05 },
             timeout_ms: None,
         };
-        let ax_chg = Step::WaitForChange { watch: axle_proto::WatchKind::AxChanged, timeout_ms: None };
+        let ax_chg = Step::WaitForChange {
+            watch: axle_proto::WatchKind::AxChanged,
+            timeout_ms: None,
+        };
         for s in [&appear, &disappear] {
             let text = narrate_step(s);
-            assert!(!text.contains(watch_canary), "raw watched text leaked into narration: {text}");
+            assert!(
+                !text.contains(watch_canary),
+                "raw watched text leaked into narration: {text}"
+            );
         }
-        assert_eq!(narrate_step(&appear), format!("Watching for \"text_appear({} chars)\"", watch_canary.chars().count()));
-        assert_eq!(narrate_step(&disappear), format!("Watching for \"text_disappear({} chars)\"", watch_canary.chars().count()));
+        assert_eq!(
+            narrate_step(&appear),
+            format!(
+                "Watching for \"text_appear({} chars)\"",
+                watch_canary.chars().count()
+            )
+        );
+        assert_eq!(
+            narrate_step(&disappear),
+            format!(
+                "Watching for \"text_disappear({} chars)\"",
+                watch_canary.chars().count()
+            )
+        );
         assert_eq!(narrate_step(&idle), "Watching for \"pixels_idle(600ms)\"");
         assert_eq!(narrate_step(&changed), "Watching for \"pixels_changed(0.0500)\"");
         assert_eq!(narrate_step(&ax_chg), "Watching for \"ax_changed\"");
@@ -2372,11 +2762,17 @@ mod tests {
         let front = render_pill_bg_rgba_styled(UseMode::Front, false);
         let paused = render_pill_bg_rgba_styled(UseMode::Background, true);
         assert_eq!(paused.len(), PILL_PX_W * PILL_PX_H * 4);
-        assert_ne!(paused, bg, "paused pill must differ visually from background pill");
+        assert_ne!(
+            paused, bg,
+            "paused pill must differ visually from background pill"
+        );
         assert_ne!(paused, front, "paused pill must differ visually from front pill");
 
         let mut sm = OverlayStateMachine::default();
-        let on = OverlayPolicy { cursor_enabled: true, pill_enabled: true };
+        let on = OverlayPolicy {
+            cursor_enabled: true,
+            pill_enabled: true,
+        };
         sm.begin("TextEdit", UseMode::Background, false, on);
         sm.step_idx = 1;
         sm.step_total = 4;

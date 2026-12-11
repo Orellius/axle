@@ -11,10 +11,21 @@ pub const MIN_REGION: f64 = 64.0;
 pub const MAX_REGIONS: usize = 8;
 
 /// Roles that only contain others: they cover nothing unless they carry text.
-const CONTAINERS: &[&str] = &["AXGroup", "AXUnknown", "AXSplitGroup", "AXLayoutArea", "AXScrollArea", "AXWindow", "AXSplitter", ""];
+const CONTAINERS: &[&str] = &[
+    "AXGroup",
+    "AXUnknown",
+    "AXSplitGroup",
+    "AXLayoutArea",
+    "AXScrollArea",
+    "AXWindow",
+    "AXSplitter",
+    "",
+];
 
 fn has_text(n: &Node) -> bool {
-    [&n.title, &n.description, &n.value].iter().any(|t| t.as_deref().is_some_and(|s| !s.trim().is_empty()))
+    [&n.title, &n.description, &n.value]
+        .iter()
+        .any(|t| t.as_deref().is_some_and(|s| !s.trim().is_empty()))
 }
 
 /// A grid of booleans over a `w`×`h` point area, `CELL` points per cell.
@@ -30,7 +41,12 @@ impl Grid {
     pub fn new(w: f64, h: f64, cell: f64) -> Grid {
         let cols = (w / cell).ceil().max(1.0) as usize;
         let rows = (h / cell).ceil().max(1.0) as usize;
-        Grid { cols, rows, cell, on: vec![false; cols * rows] }
+        Grid {
+            cols,
+            rows,
+            cell,
+            on: vec![false; cols * rows],
+        }
     }
     pub fn get(&self, c: usize, r: usize) -> bool {
         self.on[r * self.cols + c]
@@ -55,17 +71,27 @@ fn overlap(a: &Rect, b: &Rect) -> f64 {
 /// a node that is not a bare container (or that carries text) overlaps a quarter of it.
 /// Uncovered cells become rects greedily, largest first; small ones are dropped.
 pub fn custom_regions(root: &Node) -> Vec<Rect> {
-    let Some(win) = root.frame.filter(|f| !f.is_empty()) else { return vec![] };
+    let Some(win) = root.frame.filter(|f| !f.is_empty()) else {
+        return vec![];
+    };
     let mut covered = Grid::new(win.w, win.h, CELL);
     let mut stack: Vec<&Node> = root.children.iter().collect();
     while let Some(n) = stack.pop() {
         stack.extend(n.children.iter());
-        let Some(f) = n.frame.filter(|f| !f.is_empty()) else { continue };
+        let Some(f) = n.frame.filter(|f| !f.is_empty()) else {
+            continue;
+        };
         if CONTAINERS.contains(&n.role.as_str()) && !has_text(n) {
             continue;
         }
-        let (c0, c1) = ((f.x / CELL).floor().max(0.0) as usize, (((f.x + f.w) / CELL).ceil() as usize).min(covered.cols));
-        let (r0, r1) = ((f.y / CELL).floor().max(0.0) as usize, (((f.y + f.h) / CELL).ceil() as usize).min(covered.rows));
+        let (c0, c1) = (
+            (f.x / CELL).floor().max(0.0) as usize,
+            (((f.x + f.w) / CELL).ceil() as usize).min(covered.cols),
+        );
+        let (r0, r1) = (
+            (f.y / CELL).floor().max(0.0) as usize,
+            (((f.y + f.h) / CELL).ceil() as usize).min(covered.rows),
+        );
         for r in r0..r1 {
             for c in c0..c1 {
                 if overlap(&f, &covered.cell_rect(c, r)) >= CELL * CELL * 0.25 {
@@ -74,14 +100,19 @@ pub fn custom_regions(root: &Node) -> Vec<Rect> {
             }
         }
     }
-    let mut free = Grid { on: covered.on.iter().map(|c| !c).collect(), ..covered };
+    let mut free = Grid {
+        on: covered.on.iter().map(|c| !c).collect(),
+        ..covered
+    };
     let min_c = (MIN_REGION / CELL).ceil() as usize;
     let mut out = Vec::new();
     // A thin strip can be the largest rect left (a gap between panels): drop it and go on.
     let mut tries = 0;
     while out.len() < MAX_REGIONS && tries < 256 {
         tries += 1;
-        let Some((c, r, w, h)) = largest_rect(&free) else { break };
+        let Some((c, r, w, h)) = largest_rect(&free) else {
+            break;
+        };
         for rr in r..r + h {
             for cc in c..c + w {
                 free.on[rr * free.cols + cc] = false;
@@ -93,7 +124,12 @@ pub fn custom_regions(root: &Node) -> Vec<Rect> {
         // Clip to the window (the last row and column may hang past it).
         let x = c as f64 * CELL;
         let y = r as f64 * CELL;
-        out.push(Rect::new(x, y, (w as f64 * CELL).min(win.w - x), (h as f64 * CELL).min(win.h - y)));
+        out.push(Rect::new(
+            x,
+            y,
+            (w as f64 * CELL).min(win.w - x),
+            (h as f64 * CELL).min(win.h - y),
+        ));
     }
     out.sort_by_key(|a| (a.y as i64, a.x as i64));
     out
@@ -113,12 +149,16 @@ pub fn outside_regions(size: (f64, f64), regions: &[Rect], pad: f64, max: (f64, 
         for c in 0..free.cols {
             let cell = free.cell_rect(c, r);
             let (cx, cy) = cell.center();
-            free.on[r * free.cols + c] = !regions.iter().any(|g| cx >= g.x && cx < g.x + g.w && cy >= g.y && cy < g.y + g.h);
+            free.on[r * free.cols + c] = !regions
+                .iter()
+                .any(|g| cx >= g.x && cx < g.x + g.w && cy >= g.y && cy < g.y + g.h);
         }
     }
     let mut out = Vec::new();
     while out.len() < 24 {
-        let Some((c, r, w, h)) = largest_rect(&free) else { break };
+        let Some((c, r, w, h)) = largest_rect(&free) else {
+            break;
+        };
         for rr in r..r + h {
             for cc in c..c + w {
                 free.on[rr * free.cols + cc] = false;
@@ -213,7 +253,9 @@ fn edits(a: &str, b: &str, cap: usize) -> usize {
         cur[0] = i;
         let mut row_min = i;
         for j in 1..=b.len() {
-            let v = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + usize::from(a[i - 1] != b[j - 1]));
+            let v = (prev[j] + 1)
+                .min(cur[j - 1] + 1)
+                .min(prev[j - 1] + usize::from(a[i - 1] != b[j - 1]));
             cur[j] = v;
             row_min = row_min.min(v);
         }
@@ -231,7 +273,13 @@ fn word_eq(read: &str, want: &str) -> Option<bool> {
         return Some(false);
     }
     let n = want.chars().count();
-    let cap = if n >= 9 { 2 } else if n >= 5 { 1 } else { 0 };
+    let cap = if n >= 9 {
+        2
+    } else if n >= 5 {
+        1
+    } else {
+        0
+    };
     (cap > 0 && edits(read, want, cap) <= cap).then_some(true)
 }
 
@@ -250,7 +298,10 @@ fn norm_word(w: &str) -> String {
 }
 
 fn words_of(s: &str) -> Vec<String> {
-    s.split_whitespace().map(norm_word).filter(|w| !w.is_empty()).collect()
+    s.split_whitespace()
+        .map(norm_word)
+        .filter(|w| !w.is_empty())
+        .collect()
 }
 
 /// Lines whose text is the query (whole), then runs of words equal to the query's words
@@ -269,7 +320,12 @@ pub fn find_text(lines: &[TextLine], query: &str) -> Vec<TextHit> {
         let kept: Vec<&str> = w.iter().map(String::as_str).filter(|x| !x.is_empty()).collect();
         if kept.len() == q.len() {
             if let Some(fuzzy) = words_eq(&kept, &q) {
-                tiers[if fuzzy { 2 } else { 0 }].push(TextHit { line: i, frame: l.frame, whole: true, fuzzy });
+                tiers[if fuzzy { 2 } else { 0 }].push(TextHit {
+                    line: i,
+                    frame: l.frame,
+                    whole: true,
+                    fuzzy,
+                });
                 continue;
             }
         }
@@ -278,8 +334,17 @@ pub fn find_text(lines: &[TextLine], query: &str) -> Vec<TextHit> {
         }
         for s in 0..=(w.len() - q.len()) {
             if let Some(fuzzy) = words_eq(&w[s..s + q.len()], &q) {
-                let frame = if l.words.len() == w.len() { union(&l.words[s..s + q.len()]) } else { approx(l, &raw, s, q.len()) };
-                tiers[if fuzzy { 3 } else { 1 }].push(TextHit { line: i, frame, whole: false, fuzzy });
+                let frame = if l.words.len() == w.len() {
+                    union(&l.words[s..s + q.len()])
+                } else {
+                    approx(l, &raw, s, q.len())
+                };
+                tiers[if fuzzy { 3 } else { 1 }].push(TextHit {
+                    line: i,
+                    frame,
+                    whole: false,
+                    fuzzy,
+                });
             }
         }
     }
@@ -340,9 +405,18 @@ fn union(rs: &[Rect]) -> Rect {
 fn approx(l: &TextLine, raw: &[&str], start: usize, n: usize) -> Rect {
     let total: usize = raw.iter().map(|w| w.chars().count() + 1).sum::<usize>().max(1);
     let before: usize = raw[..start].iter().map(|w| w.chars().count() + 1).sum();
-    let span: usize = raw[start..start + n].iter().map(|w| w.chars().count() + 1).sum::<usize>() - 1;
+    let span: usize = raw[start..start + n]
+        .iter()
+        .map(|w| w.chars().count() + 1)
+        .sum::<usize>()
+        - 1;
     let per = l.frame.w / total as f64;
-    Rect::new(l.frame.x + before as f64 * per, l.frame.y, span as f64 * per, l.frame.h)
+    Rect::new(
+        l.frame.x + before as f64 * per,
+        l.frame.y,
+        span as f64 * per,
+        l.frame.h,
+    )
 }
 
 /// Tiles (row-major indices over `cols` columns, `tile_pt` points each) whose center lies
@@ -353,8 +427,13 @@ pub fn tiles_inside(regions: &[Rect], n: usize, cols: usize, tile_pt: f64) -> Ve
     }
     (0..n)
         .map(|i| {
-            let (x, y) = ((i % cols) as f64 * tile_pt + tile_pt / 2.0, (i / cols) as f64 * tile_pt + tile_pt / 2.0);
-            regions.iter().any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            let (x, y) = (
+                (i % cols) as f64 * tile_pt + tile_pt / 2.0,
+                (i / cols) as f64 * tile_pt + tile_pt / 2.0,
+            );
+            regions
+                .iter()
+                .any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
         })
         .collect()
 }
@@ -405,12 +484,23 @@ pub fn changed_tiles(a: &[u64], b: &[u64]) -> Vec<usize> {
     if a.len() != b.len() {
         return (0..b.len()).collect();
     }
-    a.iter().zip(b).enumerate().filter(|(_, (x, y))| x != y).map(|(i, _)| i).collect()
+    a.iter()
+        .zip(b)
+        .enumerate()
+        .filter(|(_, (x, y))| x != y)
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// Bounding boxes (window points) of the 8-connected groups of `tiles`, on a grid of `cols`
 /// columns of `tile_pt` points starting at `origin`, clipped to `within`.
-pub fn tile_groups(tiles: &[usize], cols: usize, tile_pt: f64, origin: (f64, f64), within: Rect) -> Vec<Rect> {
+pub fn tile_groups(
+    tiles: &[usize],
+    cols: usize,
+    tile_pt: f64,
+    origin: (f64, f64),
+    within: Rect,
+) -> Vec<Rect> {
     if cols == 0 || tiles.is_empty() {
         return vec![];
     }
@@ -444,13 +534,23 @@ pub fn tile_groups(tiles: &[usize], cols: usize, tile_pt: f64, origin: (f64, f64
         }
         let x = origin.0 + c0 as f64 * tile_pt;
         let y = origin.1 + r0 as f64 * tile_pt;
-        let r = Rect::new(x, y, (c1 - c0 + 1) as f64 * tile_pt, (r1 - r0 + 1) as f64 * tile_pt);
+        let r = Rect::new(
+            x,
+            y,
+            (c1 - c0 + 1) as f64 * tile_pt,
+            (r1 - r0 + 1) as f64 * tile_pt,
+        );
         let x0 = r.x.max(within.x);
         let y0 = r.y.max(within.y);
         let x1 = (r.x + r.w).min(within.x + within.w);
         let y1 = (r.y + r.h).min(within.y + within.h);
         if x1 > x0 && y1 > y0 {
-            out.push(Rect::new(x0.round(), y0.round(), (x1 - x0).round(), (y1 - y0).round()));
+            out.push(Rect::new(
+                x0.round(),
+                y0.round(),
+                (x1 - x0).round(),
+                (y1 - y0).round(),
+            ));
         }
     }
     out.sort_by_key(|a| (a.y as i64, a.x as i64));
@@ -462,7 +562,13 @@ mod tests {
     use super::*;
 
     fn node(role: &str, f: Rect, title: Option<&str>) -> Node {
-        Node { role: role.into(), frame: Some(f), title: title.map(String::from), enabled: true, ..Default::default() }
+        Node {
+            role: role.into(),
+            frame: Some(f),
+            title: title.map(String::from),
+            enabled: true,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -470,9 +576,15 @@ mod tests {
         // A 640×480 window: a toolbar of buttons on top, a text area on the right, and an
         // empty custom view (no AX) filling the rest.
         let mut root = node("AXWindow", Rect::new(0.0, 0.0, 640.0, 480.0), Some("w"));
-        root.children.push(node("AXButton", Rect::new(0.0, 0.0, 640.0, 40.0), Some("toolbar")));
-        root.children.push(node("AXTextArea", Rect::new(480.0, 40.0, 160.0, 440.0), None));
-        root.children.push(node("AXGroup", Rect::new(0.0, 40.0, 480.0, 440.0), None)); // empty container
+        root.children.push(node(
+            "AXButton",
+            Rect::new(0.0, 0.0, 640.0, 40.0),
+            Some("toolbar"),
+        ));
+        root.children
+            .push(node("AXTextArea", Rect::new(480.0, 40.0, 160.0, 440.0), None));
+        root.children
+            .push(node("AXGroup", Rect::new(0.0, 40.0, 480.0, 440.0), None)); // empty container
         let r = custom_regions(&root);
         assert_eq!(r.len(), 1, "{r:?}");
         // Cells are 32 pt: the toolbar covers rows 0 and 1 (40 pt overlaps a quarter of row 1).
@@ -484,8 +596,10 @@ mod tests {
         // 1000×200 window. AX covers everything but a 1000×32 strip (rows 0) and a 128×96
         // block lower left. The strip is the largest rect but too thin.
         let mut root = node("AXWindow", Rect::new(0.0, 0.0, 1000.0, 200.0), Some("w"));
-        root.children.push(node("AXList", Rect::new(128.0, 32.0, 872.0, 168.0), Some("a")));
-        root.children.push(node("AXList", Rect::new(0.0, 128.0, 128.0, 72.0), Some("b")));
+        root.children
+            .push(node("AXList", Rect::new(128.0, 32.0, 872.0, 168.0), Some("a")));
+        root.children
+            .push(node("AXList", Rect::new(0.0, 128.0, 128.0, 72.0), Some("b")));
         let r = custom_regions(&root);
         assert_eq!(r, vec![Rect::new(0.0, 32.0, 128.0, 96.0)], "{r:?}");
     }
@@ -493,7 +607,8 @@ mod tests {
     #[test]
     fn a_fully_covered_window_has_no_regions() {
         let mut root = node("AXWindow", Rect::new(0.0, 0.0, 300.0, 200.0), Some("w"));
-        root.children.push(node("AXTextArea", Rect::new(0.0, 0.0, 300.0, 200.0), None));
+        root.children
+            .push(node("AXTextArea", Rect::new(0.0, 0.0, 300.0, 200.0), None));
         assert!(custom_regions(&root).is_empty());
     }
 
@@ -501,7 +616,8 @@ mod tests {
     fn two_separate_panels_are_two_regions() {
         let mut root = node("AXWindow", Rect::new(0.0, 0.0, 800.0, 400.0), Some("w"));
         // A vertical AX strip between two custom-drawn panels.
-        root.children.push(node("AXList", Rect::new(384.0, 0.0, 64.0, 400.0), Some("strip")));
+        root.children
+            .push(node("AXList", Rect::new(384.0, 0.0, 64.0, 400.0), Some("strip")));
         let r = custom_regions(&root);
         assert_eq!(r.len(), 2, "{r:?}");
         assert_eq!(r[0].x, 0.0);
@@ -517,17 +633,28 @@ mod tests {
             words.push(Rect::new(cx, y, wd, 12.0));
             cx += wd + 5.0;
         }
-        TextLine { text: t.into(), frame: Rect::new(x, y, cx - 5.0 - x, 12.0), words }
+        TextLine {
+            text: t.into(),
+            frame: Rect::new(x, y, cx - 5.0 - x, 12.0),
+            words,
+        }
     }
 
     #[test]
     fn whole_lines_win_over_words_inside_lines() {
-        let lines = vec![line("Explorer Properties Toolbox", 0.0, 0.0), line("Properties", 300.0, 100.0)];
+        let lines = vec![
+            line("Explorer Properties Toolbox", 0.0, 0.0),
+            line("Properties", 300.0, 100.0),
+        ];
         let h = find_text(&lines, "properties");
         assert_eq!(h.len(), 2);
         assert!(h[0].whole && !h[1].whole);
         assert_eq!(h[0].line, 1);
-        assert_eq!(pick(&h, None), Some(0), "the one whole line is picked without nth");
+        assert_eq!(
+            pick(&h, None),
+            Some(0),
+            "the one whole line is picked without nth"
+        );
         assert_eq!(pick(&h, Some(1)), Some(1), "nth reaches the word run too");
         assert_eq!(pick(&h, Some(2)), None);
     }
@@ -540,15 +667,30 @@ mod tests {
         let h = find_text(&runs, "part");
         assert_eq!((h.len(), pick(&h, None)), (2, None));
         let one = vec![line("Transparency 0", 0.0, 0.0)];
-        assert_eq!(pick(&find_text(&one, "transparency"), None), Some(0), "a single word run is enough");
+        assert_eq!(
+            pick(&find_text(&one, "transparency"), None),
+            Some(0),
+            "a single word run is enough"
+        );
     }
 
     #[test]
     fn a_word_run_gets_its_own_box_and_bullets_are_ignored() {
-        let lines = vec![line("• © Workspace", 0.0, 0.0), line("Explorer Properties Toolbox", 0.0, 50.0)];
+        let lines = vec![
+            line("• © Workspace", 0.0, 0.0),
+            line("Explorer Properties Toolbox", 0.0, 50.0),
+        ];
         let h = find_text(&lines, "Workspace");
         // "•" and "©" normalize to nothing, so this is a whole-line match.
-        assert_eq!(h, vec![TextHit { line: 0, frame: lines[0].frame, whole: true, fuzzy: false }]);
+        assert_eq!(
+            h,
+            vec![TextHit {
+                line: 0,
+                frame: lines[0].frame,
+                whole: true,
+                fuzzy: false
+            }]
+        );
         let h = find_text(&lines, "properties toolbox");
         assert_eq!(h.len(), 1);
         assert!(!h[0].whole);
@@ -565,7 +707,11 @@ mod tests {
 
     #[test]
     fn ocr_misreads_match_fuzzily_but_exact_wins() {
-        let lines = vec![line("Transparency", 0.0, 0.0), line("Transparencv 0", 0.0, 50.0), line("Part", 0.0, 90.0)];
+        let lines = vec![
+            line("Transparency", 0.0, 0.0),
+            line("Transparencv 0", 0.0, 50.0),
+            line("Part", 0.0, 90.0),
+        ];
         let h = find_text(&lines, "Transparency");
         assert_eq!(h.len(), 2);
         assert!(!h[0].fuzzy && h[1].fuzzy && !h[1].whole);
@@ -582,11 +728,26 @@ mod tests {
     #[test]
     fn outside_regions_covers_the_rest_in_bounded_pieces() {
         // A Studio-like window: a viewport and a side panel are custom-drawn.
-        let regions = [Rect::new(0.0, 160.0, 2208.0, 864.0), Rect::new(2208.0, 160.0, 332.0, 416.0)];
+        let regions = [
+            Rect::new(0.0, 160.0, 2208.0, 864.0),
+            Rect::new(2208.0, 160.0, 332.0, 416.0),
+        ];
         let parts = outside_regions((2540.0, 1282.0), &regions, 6.0, (1300.0, 600.0));
-        assert!(parts.iter().all(|p| p.w <= 1300.0 && p.h <= 600.0 && p.x >= 0.0 && p.y >= 0.0 && p.x + p.w <= 2540.0 && p.y + p.h <= 1282.0), "{parts:?}");
+        assert!(
+            parts.iter().all(|p| p.w <= 1300.0
+                && p.h <= 600.0
+                && p.x >= 0.0
+                && p.y >= 0.0
+                && p.x + p.w <= 2540.0
+                && p.y + p.h <= 1282.0),
+            "{parts:?}"
+        );
         // Every point outside the regions is in some piece; the viewport's middle is in none.
-        let inside = |x: f64, y: f64| parts.iter().any(|p| x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h);
+        let inside = |x: f64, y: f64| {
+            parts
+                .iter()
+                .any(|p| x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h)
+        };
         for (x, y) in [(10.0, 10.0), (2300.0, 700.0), (1200.0, 1100.0), (2530.0, 1270.0)] {
             assert!(inside(x, y), "{x},{y} not covered: {parts:?}");
         }
@@ -616,7 +777,17 @@ mod tests {
         let t = changed_tiles(&a, &b);
         assert_eq!(t, vec![0, 1, 11]);
         let g = tile_groups(&t, 4, 16.0, (100.0, 50.0), Rect::new(0.0, 0.0, 1000.0, 1000.0));
-        assert_eq!(g, vec![Rect::new(100.0, 50.0, 32.0, 16.0), Rect::new(148.0, 82.0, 16.0, 16.0)]);
-        assert_eq!(changed_tiles(&a, &a[..3]).len(), 3, "a size change counts as all changed");
+        assert_eq!(
+            g,
+            vec![
+                Rect::new(100.0, 50.0, 32.0, 16.0),
+                Rect::new(148.0, 82.0, 16.0, 16.0)
+            ]
+        );
+        assert_eq!(
+            changed_tiles(&a, &a[..3]).len(),
+            3,
+            "a size change counts as all changed"
+        );
     }
 }

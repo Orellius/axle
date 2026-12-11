@@ -10,20 +10,32 @@
 
 use std::time::{Duration, Instant};
 
-use axle_core::execution::{check_native_effect, BackgroundBackend, ExecutionPolicy, ExecutionPolicyLock, ExecutionState, ExecutionStateMachine, NativeEffect};
-use axle_core::integrity::{BatchFence, BatchIntegrity, BatchOutcome, InterruptedStep, StepEffect, StepPhase};
-use axle_core::input::{plan_input, point_in_window, FallbackBlock, IdleDecision, InputPolicy, Intent, Method, PointerRoute};
+use axle_core::execution::{
+    check_native_effect, BackgroundBackend, ExecutionPolicy, ExecutionPolicyLock, ExecutionState,
+    ExecutionStateMachine, NativeEffect,
+};
+use axle_core::input::{
+    plan_input, point_in_window, FallbackBlock, IdleDecision, InputPolicy, Intent, Method, PointerRoute,
+};
+use axle_core::integrity::{
+    BatchFence, BatchIntegrity, BatchOutcome, InterruptedStep, StepEffect, StepPhase,
+};
+use axle_core::policy::Gate;
 use axle_core::prefs::UseMode;
 use axle_core::query::{self, Spec};
 use axle_core::serialize::describe;
-use axle_core::policy::Gate;
 use axle_core::verify::{classify_step, summarize_diff, ActionKind, StepEvidence, TargetKind};
 use axle_core::{flatten, resolve, Node, Resolved};
-use axle_proto::{codes, ActParams, ActResult, AppInfo, Button, Caret, Direction, Query, RpcError, Settle, SettleResult, Step, StepResult, Target, TextTarget, WindowSel};
+use axle_proto::{
+    codes, ActParams, ActResult, AppInfo, Button, Caret, Direction, Query, RpcError, Settle,
+    SettleResult, Step, StepResult, Target, TextTarget, WindowSel,
+};
 use serde_json::{json, Value};
 
 use crate::ax::{self, Ax, Walk, AX_ERR_CANNOT_COMPLETE, DEFAULT_MAX_DEPTH, DEFAULT_MAX_NODES};
-use crate::bg_input::{self, AuthOutcome, BgInputError, BgPostEngine, BgPostReport, BgTarget, SmartPointerOutcome};
+use crate::bg_input::{
+    self, AuthOutcome, BgInputError, BgPostEngine, BgPostReport, BgTarget, SmartPointerOutcome,
+};
 use crate::input::{self, Foreground};
 use crate::observe::Observer;
 use crate::prompt::Answer;
@@ -36,10 +48,18 @@ const WAIT_CAP_MS: u64 = 30_000;
 pub struct Fail(pub RpcError);
 
 fn fail(code: i32, msg: impl Into<String>) -> Fail {
-    Fail(RpcError { code, message: msg.into(), data: None })
+    Fail(RpcError {
+        code,
+        message: msg.into(),
+        data: None,
+    })
 }
 fn fail_data(code: i32, msg: impl Into<String>, data: Value) -> Fail {
-    Fail(RpcError { code, message: msg.into(), data: Some(data) })
+    Fail(RpcError {
+        code,
+        message: msg.into(),
+        data: Some(data),
+    })
 }
 
 fn user_active_fail(idle_secs: f64, threshold_secs: f64, reason: &str) -> Fail {
@@ -52,7 +72,11 @@ fn user_active_fail(idle_secs: f64, threshold_secs: f64, reason: &str) -> Fail {
 
 fn bg_err_to_fail(e: BgInputError) -> Fail {
     match e {
-        BgInputError::UserActive { idle_secs, threshold_secs, reason } => user_active_fail(idle_secs, threshold_secs, &reason),
+        BgInputError::UserActive {
+            idle_secs,
+            threshold_secs,
+            reason,
+        } => user_active_fail(idle_secs, threshold_secs, &reason),
         BgInputError::RequiresForeground { reason } => fail_data(
             codes::POLICY,
             format!("requires_foreground: {reason}"),
@@ -87,7 +111,10 @@ struct Done {
 }
 
 fn done(method: &str) -> Done {
-    Done { method: Some(method.into()), ..Default::default() }
+    Done {
+        method: Some(method.into()),
+        ..Default::default()
+    }
 }
 
 /// A resolved element on a fresh walk.
@@ -138,7 +165,12 @@ impl Ctx {
         if !ax::alive(self.win.0) {
             return Err(fail(codes::WINDOW_GONE, "the window closed during the batch"));
         }
-        Ok(ax::walk(&self.ae, &self.win, DEFAULT_MAX_NODES, DEFAULT_MAX_DEPTH))
+        Ok(ax::walk(
+            &self.ae,
+            &self.win,
+            DEFAULT_MAX_NODES,
+            DEFAULT_MAX_DEPTH,
+        ))
     }
 
     fn bg_target(&self) -> Option<BgTarget> {
@@ -147,7 +179,12 @@ impl Ctx {
         if wid == 0 || f.is_empty() {
             return None;
         }
-        Some(BgTarget { pid: self.pid(), window_id: wid, win_origin: (f.x, f.y), win_size: (f.w, f.h) })
+        Some(BgTarget {
+            pid: self.pid(),
+            window_id: wid,
+            win_origin: (f.x, f.y),
+            win_size: (f.w, f.h),
+        })
     }
 
     fn bg_target_containing(&self, wx: f64, wy: f64) -> Option<BgTarget> {
@@ -208,7 +245,12 @@ impl Ctx {
         }
     }
 
-    fn input_policy(&self, force_foreground: bool, explicit_foreground: bool, bg_mouse_eligible: bool) -> InputPolicy {
+    fn input_policy(
+        &self,
+        force_foreground: bool,
+        explicit_foreground: bool,
+        bg_mouse_eligible: bool,
+    ) -> InputPolicy {
         let mode = self.use_mode();
         let idle = self.idle_guard_for(explicit_foreground).check();
         let smart_pref = self.allows_experimental_skylight() && crate::prefs::smart_bg_pointer();
@@ -240,7 +282,11 @@ impl Ctx {
             fg.enter_guarded(&win, &idle_guard).map_err(bg_err_to_fail)?;
             self.fg = Some(fg);
         } else {
-            self.fg.as_mut().unwrap().enter_guarded(&win, &idle_guard).map_err(bg_err_to_fail)?;
+            self.fg
+                .as_mut()
+                .unwrap()
+                .enter_guarded(&win, &idle_guard)
+                .map_err(bg_err_to_fail)?;
         }
         let _ = self.exec_state.transition(ExecutionState::ForegroundExecuting);
         Ok(self.fg.as_mut().unwrap())
@@ -285,7 +331,11 @@ impl Ctx {
             None => {
                 let left = Duration::from_millis(s.min_ms).saturating_sub(since.elapsed());
                 std::thread::sleep(left);
-                SettleResult { waited_ms: since.elapsed().as_millis() as u64, events: 0, capped: false }
+                SettleResult {
+                    waited_ms: since.elapsed().as_millis() as u64,
+                    events: 0,
+                    capped: false,
+                }
             }
         }
     }
@@ -317,7 +367,10 @@ impl Ctx {
         let t = Instant::now();
         loop {
             let fw = ax::attr_elem(self.ae.0, "AXFocusedWindow").map(|w| ax::window_id(&w));
-            let wins: Vec<u32> = ax::children_of(self.ae.0, "AXWindows").iter().map(ax::window_id).collect();
+            let wins: Vec<u32> = ax::children_of(self.ae.0, "AXWindows")
+                .iter()
+                .map(ax::window_id)
+                .collect();
             if focused_window_ready(id, fw, &wins, t.elapsed().as_millis() as u64) {
                 return Ok(());
             }
@@ -333,12 +386,17 @@ impl Ctx {
     /// Another standard window of the app is main and ours could not be made main: a menu item
     /// that acts on the main window (Save, Close, Bold) would act on that one.
     fn other_main(&self) -> Option<(u32, String)> {
-        if self.make_main() || ax::attr_str(self.win.0, "AXSubrole").as_deref() != Some("AXStandardWindow") {
+        if self.make_main()
+            || ax::attr_str(self.win.0, "AXSubrole").as_deref() != Some("AXStandardWindow")
+        {
             return None;
         }
         let m = ax::attr_elem(self.ae.0, "AXMainWindow")?;
         let id = ax::window_id(&m);
-        (id != 0 && id != ax::window_id(&self.win) && ax::attr_str(m.0, "AXSubrole").as_deref() == Some("AXStandardWindow")).then(|| (id, ax::attr_str(m.0, "AXTitle").unwrap_or_default()))
+        (id != 0
+            && id != ax::window_id(&self.win)
+            && ax::attr_str(m.0, "AXSubrole").as_deref() == Some("AXStandardWindow"))
+        .then(|| (id, ax::attr_str(m.0, "AXTitle").unwrap_or_default()))
     }
 }
 
@@ -369,7 +427,12 @@ pub(crate) fn effective_input_policy(
 ///   focused window before the key window settles; keep raising for up to 200 ms, then allow (for
 ///   apps that never expose `AXFocusedWindow`).
 /// - `Some(other)` in `app_window_ids` -> another window of the app is still focused; not ready.
-pub(crate) fn focused_window_ready(target_id: u32, focused_win: Option<u32>, app_window_ids: &[u32], elapsed_ms: u64) -> bool {
+pub(crate) fn focused_window_ready(
+    target_id: u32,
+    focused_win: Option<u32>,
+    app_window_ids: &[u32],
+    elapsed_ms: u64,
+) -> bool {
     match focused_win {
         Some(fw) if fw == target_id => true,
         None | Some(0) => target_id == 0 || elapsed_ms >= 200,
@@ -378,7 +441,11 @@ pub(crate) fn focused_window_ready(target_id: u32, focused_win: Option<u32>, app
 }
 
 fn spec(q: &Query) -> Spec<'_> {
-    Spec { text: q.text.as_deref(), role: q.role.as_deref(), id: q.id.as_deref() }
+    Spec {
+        text: q.text.as_deref(),
+        role: q.role.as_deref(),
+        id: q.id.as_deref(),
+    }
 }
 
 /// Resolve a query on a walk: unique, or the `nth` match.
@@ -389,15 +456,32 @@ fn query_index(w: &Walk, q: &Query) -> R<usize> {
         return Err(fail(codes::INVALID_PARAMS, "a query needs text, role or id"));
     }
     let hits = query::find(&flat, &s);
-    let list = |hits: &[usize]| -> Vec<String> { hits.iter().take(8).map(|&i| format!("[{i}] {}", describe(flat[i].node))).collect() };
+    let list = |hits: &[usize]| -> Vec<String> {
+        hits.iter()
+            .take(8)
+            .map(|&i| format!("[{i}] {}", describe(flat[i].node)))
+            .collect()
+    };
     match (hits.len(), q.nth) {
-        (0, _) => Err(fail_data(codes::QUERY, format!("nothing matches {}", show_query(q)), json!({"matches": 0}))),
+        (0, _) => Err(fail_data(
+            codes::QUERY,
+            format!("nothing matches {}", show_query(q)),
+            json!({"matches": 0}),
+        )),
         (_, Some(n)) if n < hits.len() => Ok(hits[n]),
-        (k, Some(n)) => Err(fail_data(codes::QUERY, format!("nth {n} but only {k} match {}", show_query(q)), json!({"candidates": list(&hits)}))),
+        (k, Some(n)) => Err(fail_data(
+            codes::QUERY,
+            format!("nth {n} but only {k} match {}", show_query(q)),
+            json!({"candidates": list(&hits)}),
+        )),
         (1, None) => Ok(hits[0]),
         (k, None) => Err(fail_data(
             codes::QUERY,
-            format!("{k} elements match {}; add role/id or nth: {}", show_query(q), list(&hits).join("; ")),
+            format!(
+                "{k} elements match {}; add role/id or nth: {}",
+                show_query(q),
+                list(&hits).join("; ")
+            ),
             json!({"candidates": list(&hits)}),
         )),
     }
@@ -419,12 +503,20 @@ fn show_query(q: &Query) -> String {
 
 fn el_at(w: &Walk, i: usize, resolved: Option<Resolved>) -> El {
     let flat = flatten(&w.root);
-    El { i, el: w.elements[i].clone(), node: strip(flat[i].node), resolved }
+    El {
+        i,
+        el: w.elements[i].clone(),
+        node: strip(flat[i].node),
+        resolved,
+    }
 }
 
 /// A node without its children (callers only need its own fields).
 fn strip(n: &Node) -> Node {
-    Node { children: vec![], ..n.clone() }
+    Node {
+        children: vec![],
+        ..n.clone()
+    }
 }
 
 fn target(c: &Ctx, w: &Walk, t: &Target) -> R<Tgt> {
@@ -436,7 +528,11 @@ fn target(c: &Ctx, w: &Walk, t: &Target) -> R<Tgt> {
                     let i = r.index();
                     Ok(Tgt::El(Box::new(el_at(w, i, Some(r)))))
                 }
-                Err(e) => Err(fail_data(codes::RESOLVE, e.to_string(), serde_json::to_value(&e).unwrap_or(Value::Null))),
+                Err(e) => Err(fail_data(
+                    codes::RESOLVE,
+                    e.to_string(),
+                    serde_json::to_value(&e).unwrap_or(Value::Null),
+                )),
             }
         }
         Target::Query(q) => {
@@ -457,15 +553,33 @@ fn target(c: &Ctx, w: &Walk, t: &Target) -> R<Tgt> {
 /// Resolve a text target on what is on screen now (decision 0003 §2).
 fn text_hit(c: &Ctx, w: &Walk, tt: &TextTarget) -> R<drawn::Hit> {
     if !ax::grants().screen_recording {
-        return Err(fail(codes::CAPTURE, "a text target needs OCR, and Axle.app has no Screen Recording grant; run `axle doctor`"));
+        return Err(fail(
+            codes::CAPTURE,
+            "a text target needs OCR, and Axle.app has no Screen Recording grant; run `axle doctor`",
+        ));
     }
     let size = w.root.frame.map_or((0.0, 0.0), |f| (f.w, f.h));
     let regions = axle_core::custom::custom_regions(&w.root);
-    let h = drawn::resolve(c.pid(), ax::window_id(&c.win), c.origin(), size, &regions, tt).map_err(|m| fail(codes::QUERY, m))?;
+    let h = drawn::resolve(c.pid(), ax::window_id(&c.win), c.origin(), size, &regions, tt)
+        .map_err(|m| fail(codes::QUERY, m))?;
     let f = h.line.frame;
     let wh = h.popup.map(|p| format!(" in pop-up {p}")).unwrap_or_default();
-    let fz = if h.fuzzy { format!(" (close match for {:?}: OCR misread?)", axle_core::serialize::clip(&tt.text, 60)) } else { String::new() };
-    c.notes.borrow_mut().push(format!("ocr {:?} @{},{},{},{}{wh}{fz}", axle_core::serialize::clip(&h.line.text, 60), f.x, f.y, f.w, f.h));
+    let fz = if h.fuzzy {
+        format!(
+            " (close match for {:?}: OCR misread?)",
+            axle_core::serialize::clip(&tt.text, 60)
+        )
+    } else {
+        String::new()
+    };
+    c.notes.borrow_mut().push(format!(
+        "ocr {:?} @{},{},{},{}{wh}{fz}",
+        axle_core::serialize::clip(&h.line.text, 60),
+        f.x,
+        f.y,
+        f.w,
+        f.h
+    ));
     Ok(h)
 }
 
@@ -486,7 +600,8 @@ fn element(c: &Ctx, w: &Walk, t: &Target) -> R<El> {
         Tgt::El(e) => Ok(*e),
         Tgt::Point(x, y) => {
             let flat = flatten(&w.root);
-            let i = query::hit(&flat, x, y).ok_or_else(|| fail(codes::QUERY, format!("no element at {x:.0},{y:.0}")))?;
+            let i = query::hit(&flat, x, y)
+                .ok_or_else(|| fail(codes::QUERY, format!("no element at {x:.0},{y:.0}")))?;
             Ok(el_at(w, i, None))
         }
     }
@@ -495,7 +610,10 @@ fn element(c: &Ctx, w: &Walk, t: &Target) -> R<El> {
 fn center(e: &El) -> R<(f64, f64)> {
     match e.node.frame {
         Some(f) if !f.is_empty() => Ok(f.center()),
-        _ => Err(fail(codes::NO_METHOD, format!("[{}] {} has no frame to click", e.i, describe(&e.node)))),
+        _ => Err(fail(
+            codes::NO_METHOD,
+            format!("[{}] {} has no frame to click", e.i, describe(&e.node)),
+        )),
     }
 }
 
@@ -505,7 +623,10 @@ fn is_secure(n: &Node) -> bool {
 
 fn secure_guard(n: &Node) -> R<()> {
     if is_secure(n) {
-        Err(fail(codes::POLICY, "refused: secure text field (axle never types passwords)"))
+        Err(fail(
+            codes::POLICY,
+            "refused: secure text field (axle never types passwords)",
+        ))
     } else {
         Ok(())
     }
@@ -514,7 +635,8 @@ fn secure_guard(n: &Node) -> R<()> {
 /// The app's focused element is a secure field.
 fn focused_is_secure(c: &Ctx) -> bool {
     ax::attr_elem(c.ae.0, "AXFocusedUIElement").is_some_and(|f| {
-        ax::attr_str(f.0, "AXRole").as_deref() == Some("AXSecureTextField") || ax::attr_str(f.0, "AXSubrole").as_deref() == Some("AXSecureTextField")
+        ax::attr_str(f.0, "AXRole").as_deref() == Some("AXSecureTextField")
+            || ax::attr_str(f.0, "AXSubrole").as_deref() == Some("AXSecureTextField")
     })
 }
 
@@ -543,7 +665,8 @@ fn with(mut d: Done, e: &El) -> Done {
 /// window, so the press would flip the segment and change nothing else (trial 1). Such presses
 /// go to the foreground. Returns why, or None to press in the background.
 fn acts_on_focused_text(c: &Ctx, w: &Walk, e: &El) -> Option<String> {
-    let segment = matches!(e.node.role.as_str(), "AXCheckBox" | "AXRadioButton") && e.node.subrole.as_deref().is_some_and(|s| s.contains("Segment"));
+    let segment = matches!(e.node.role.as_str(), "AXCheckBox" | "AXRadioButton")
+        && e.node.subrole.as_deref().is_some_and(|s| s.contains("Segment"));
     if !segment || c.front() {
         return None;
     }
@@ -560,7 +683,8 @@ fn focused_text_next_to(c: &Ctx, w: &Walk, e: &El) -> Option<String> {
     let f = ax::attr_elem(c.ae.0, "AXFocusedUIElement")?;
     let fi = w.elements.iter().position(|x| ax::same(x, &f))?;
     let n = flat[fi].node;
-    let editable = n.role == "AXTextArea" || (matches!(n.role.as_str(), "AXTextField" | "AXComboBox") && n.settable);
+    let editable = n.role == "AXTextArea"
+        || (matches!(n.role.as_str(), "AXTextField" | "AXComboBox") && n.settable);
     if !editable || fi == e.i || in_sheet(&flat, fi) {
         return None;
     }
@@ -594,19 +718,37 @@ fn verify_signed_pointer_effect(obs: Option<&Observer>, before_ax: u64, rep: &Bg
 /// or `AXLE_BG_POINTER=1`, with `hold_ms == 0`).
 /// Preserves M3 same-app floating-window occlusion checks and M4 `hold_ms` crash-marker semantics.
 #[allow(clippy::too_many_arguments)]
-fn dispatch_click(c: &mut Ctx, x: f64, y: f64, button: Button, count: u32, flags: u64, hold_ms: u64, front: bool) -> R<(&'static str, String)> {
+fn dispatch_click(
+    c: &mut Ctx,
+    x: f64,
+    y: f64,
+    button: Button,
+    count: u32,
+    flags: u64,
+    hold_ms: u64,
+    front: bool,
+) -> R<(&'static str, String)> {
     let (gx, gy) = c.global(x, y);
     let smart_pref = c.allows_experimental_skylight() && crate::prefs::smart_bg_pointer();
     let bg_tgt = c.bg_target_containing(x, y);
     let wid = bg_tgt.map_or(0, |t| t.window_id);
-    let route = bg_input::decide_system_pointer_route(smart_pref, c.use_mode(), front || c.has_foreground(), hold_ms, wid);
+    let route = bg_input::decide_system_pointer_route(
+        smart_pref,
+        c.use_mode(),
+        front || c.has_foreground(),
+        hold_ms,
+        wid,
+    );
     if route == PointerRoute::ForegroundLease {
         c.require_effect(NativeEffect::HidEventPost)?;
-        c.foreground_with(front)?.click(gx, gy, button, count, flags, hold_ms).map_err(|m| fail(codes::POLICY, m))?;
+        c.foreground_with(front)?
+            .click(gx, gy, button, count, flags, hold_ms)
+            .map_err(|m| fail(codes::POLICY, m))?;
         return Ok(("foreground_click", String::new()));
     }
     if let Some(tgt) = bg_tgt {
-        input::check_same_app_occlusion(c.pid(), tgt.window_id, gx, gy).map_err(|m| fail(codes::POLICY, m))?;
+        input::check_same_app_occlusion(c.pid(), tgt.window_id, gx, gy)
+            .map_err(|m| fail(codes::POLICY, m))?;
     }
     let idle_guard = c.idle_guard_for(front);
     let pid = c.pid();
@@ -618,16 +760,26 @@ fn dispatch_click(c: &mut Ctx, x: f64, y: f64, button: Button, count: u32, flags
         route,
         &idle_guard,
         || {
-            let tgt = bg_tgt.ok_or_else(|| BgInputError::InvalidTarget("point outside target window or no CGWindowID (popup?)".into()))?;
+            let tgt = bg_tgt.ok_or_else(|| {
+                BgInputError::InvalidTarget(
+                    "point outside target window or no CGWindowID (popup?)".into(),
+                )
+            })?;
             let r = BgPostEngine::system().click_signed(tgt, x, y, button, count, flags, hold_ms)?;
             crate::overlay::pulse_click(gx, gy);
             if !verify_signed_pointer_effect(obs_ref, before_ax, &r) {
-                return Err(BgInputError::DeliveryFailed(axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into()));
+                return Err(BgInputError::DeliveryFailed(
+                    axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into(),
+                ));
             }
             Ok(Some(r.transport))
         },
         || {
-            let tgt = bg_tgt.ok_or_else(|| BgInputError::InvalidTarget("point outside target window or no CGWindowID (popup?)".into()))?;
+            let tgt = bg_tgt.ok_or_else(|| {
+                BgInputError::InvalidTarget(
+                    "point outside target window or no CGWindowID (popup?)".into(),
+                )
+            })?;
             let r = BgPostEngine::system().click_signed(tgt, x, y, button, count, flags, hold_ms)?;
             crate::overlay::pulse_click(gx, gy);
             Ok((Some(r.transport), r))
@@ -641,17 +793,28 @@ fn dispatch_click(c: &mut Ctx, x: f64, y: f64, button: Button, count: u32, flags
                 .as_mut()
                 .unwrap()
                 .click(gx, gy, button, count, flags, hold_ms)
-                .map_err(|m| if stop::stopped() { BgInputError::Stopped(m) } else { BgInputError::Refused(m) })?;
+                .map_err(|m| {
+                    if stop::stopped() {
+                        BgInputError::Stopped(m)
+                    } else {
+                        BgInputError::Refused(m)
+                    }
+                })?;
             Ok(None)
         },
     )
     .map_err(bg_err_to_fail)?;
     match out {
-        SmartPointerOutcome::GhostDisplay { value } => {
-            Ok(("bg_click", format!("via ghost_display ({})", value.unwrap_or("SLEventPostToPid"))))
+        SmartPointerOutcome::GhostDisplay { value } => Ok((
+            "bg_click",
+            format!("via ghost_display ({})", value.unwrap_or("SLEventPostToPid")),
+        )),
+        SmartPointerOutcome::SignedBackground { report, .. } => {
+            Ok(("bg_click", format!("via {}", report.transport)))
         }
-        SmartPointerOutcome::SignedBackground { report, .. } => Ok(("bg_click", format!("via {}", report.transport))),
-        SmartPointerOutcome::Foreground { reason, .. } => Ok(("foreground_click", format!("foreground fallback ({reason})"))),
+        SmartPointerOutcome::Foreground { reason, .. } => {
+            Ok(("foreground_click", format!("foreground fallback ({reason})")))
+        }
     }
 }
 
@@ -696,13 +859,36 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
         Tgt::El(e) => {
             destructive_node_guard(&e.node)?;
             // In front when asked, or when the press may act on the focused text.
-            let why = if front && !c.front() { Some("with the app in front (front: true)".to_string()) } else { acts_on_focused_text(c, &w, &e) };
-            let planned = plan_input(&Intent::Press, Some(&e.node), c.input_policy(front || why.is_some(), front, true));
+            let why = if front && !c.front() {
+                Some("with the app in front (front: true)".to_string())
+            } else {
+                acts_on_focused_text(c, &w, &e)
+            };
+            let planned = plan_input(
+                &Intent::Press,
+                Some(&e.node),
+                c.input_policy(front || why.is_some(), front, true),
+            );
             if planned.methods.is_empty() {
-                if let Some(FallbackBlock::UserActive { idle_secs, threshold_secs }) = planned.foreground_blocked {
-                    return Err(user_active_fail(idle_secs, threshold_secs, "foreground click fallback blocked"));
+                if let Some(FallbackBlock::UserActive {
+                    idle_secs,
+                    threshold_secs,
+                }) = planned.foreground_blocked
+                {
+                    return Err(user_active_fail(
+                        idle_secs,
+                        threshold_secs,
+                        "foreground click fallback blocked",
+                    ));
                 }
-                return Err(fail(codes::NO_METHOD, format!("[{}] {} cannot be pressed (disabled, or no AXPress and no frame)", e.i, describe(&e.node))));
+                return Err(fail(
+                    codes::NO_METHOD,
+                    format!(
+                        "[{}] {} cannot be pressed (disabled, or no AXPress and no frame)",
+                        e.i,
+                        describe(&e.node)
+                    ),
+                ));
             }
             if why.is_some() {
                 c.foreground_on_window_with(front)?;
@@ -722,7 +908,11 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
                             // the next step does not open another menu first (actions reorder).
                             wait_menu_closed(c, &e.el, Duration::from_millis(1000));
                         }
-                        let method = if why.is_some() { "ax_press_front" } else { "ax_press" };
+                        let method = if why.is_some() {
+                            "ax_press_front"
+                        } else {
+                            "ax_press"
+                        };
                         if err == 0 {
                             let mut d = with(done(method), &e);
                             d.note = why.clone().map(|w| format!("pressed {w}")).unwrap_or_default();
@@ -730,7 +920,8 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
                         }
                         if err == AX_ERR_CANNOT_COMPLETE {
                             let mut d = with(done(method), &e);
-                            d.note = "sent; the app is still handling it (a menu or dialog may be open)".into();
+                            d.note = "sent; the app is still handling it (a menu or dialog may be open)"
+                                .into();
                             return Ok(d);
                         }
                         last = format!("AXPress failed with AXError {err}");
@@ -743,14 +934,19 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
                         let (x, y) = center(&e)?;
                         let (gx, gy) = c.global(x, y);
                         if let Some(tgt) = c.bg_target_containing(x, y) {
-                            input::check_same_app_occlusion(c.pid(), tgt.window_id, gx, gy).map_err(|m| fail(codes::POLICY, m))?;
+                            input::check_same_app_occlusion(c.pid(), tgt.window_id, gx, gy)
+                                .map_err(|m| fail(codes::POLICY, m))?;
                             let before_ax = c.obs.as_ref().map_or(0, Observer::events);
                             match BgPostEngine::system().click_signed(tgt, x, y, Button::Left, 1, 0, 0) {
                                 Ok(rep) => {
                                     crate::overlay::pulse_click(gx, gy);
                                     if verify_signed_pointer_effect(c.obs.as_ref(), before_ax, &rep) {
                                         let mut d = with(done("bg_click"), &e);
-                                        d.note = if last.is_empty() { format!("via {}", rep.transport) } else { format!("{last}; via {}", rep.transport) };
+                                        d.note = if last.is_empty() {
+                                            format!("via {}", rep.transport)
+                                        } else {
+                                            format!("{last}; via {}", rep.transport)
+                                        };
                                         return Ok(d);
                                     }
                                     last = axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into();
@@ -767,7 +963,9 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
                     Method::ForegroundClick => {
                         let (x, y) = center(&e)?;
                         let (gx, gy) = c.global(x, y);
-                        c.foreground_with(front)?.click(gx, gy, Button::Left, 1, 0, 0).map_err(|m| fail(codes::POLICY, m))?;
+                        c.foreground_with(front)?
+                            .click(gx, gy, Button::Left, 1, 0, 0)
+                            .map_err(|m| fail(codes::POLICY, m))?;
                         let mut d = with(done("foreground_click"), &e);
                         d.note = last;
                         return Ok(d);
@@ -775,7 +973,11 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
                     _ => {}
                 }
             }
-            if let Some(FallbackBlock::UserActive { idle_secs, threshold_secs }) = planned.foreground_blocked {
+            if let Some(FallbackBlock::UserActive {
+                idle_secs,
+                threshold_secs,
+            }) = planned.foreground_blocked
+            {
                 return Err(user_active_fail(idle_secs, threshold_secs, &last));
             }
             Err(fail(codes::ACTION_FAILED, last))
@@ -787,7 +989,9 @@ fn press(c: &mut Ctx, t: &Target, front: bool) -> R<Done> {
 /// view, not under the app): the item's action runs once the menu has closed, so wait for that
 /// (≤ cap). Menu-bar menus pressed without opening have a 0×0 frame and need no wait.
 fn wait_menu_closed(c: &Ctx, item: &Ax, cap: Duration) {
-    let Some(menu) = ax::attr_elem(item.0, "AXParent") else { return };
+    let Some(menu) = ax::attr_elem(item.0, "AXParent") else {
+        return;
+    };
     let open = |m: &Ax| ax::alive(m.0) && ax::screen_frame(m.0).is_some_and(|f| !f.is_empty());
     let t = Instant::now();
     while open(&menu) && t.elapsed() < cap {
@@ -796,7 +1000,14 @@ fn wait_menu_closed(c: &Ctx, item: &Ax, cap: Duration) {
     c.pump(Duration::from_millis(30));
 }
 
-fn click(c: &mut Ctx, t: &Target, button: Button, count: u32, modifiers: &[String], hold_ms: u64) -> R<Done> {
+fn click(
+    c: &mut Ctx,
+    t: &Target,
+    button: Button,
+    count: u32,
+    modifiers: &[String],
+    hold_ms: u64,
+) -> R<Done> {
     destructive_text_target_guard(t)?;
     let flags = input::flags_of(modifiers).map_err(|e| fail(codes::INVALID_PARAMS, e))?;
     let w = c.fresh()?;
@@ -807,7 +1018,16 @@ fn click(c: &mut Ctx, t: &Target, button: Button, count: u32, modifiers: &[Strin
             (center(&e)?, Some(e))
         }
     };
-    let (method, note) = dispatch_click(c, pt.0, pt.1, button, count.clamp(1, 3), flags, hold_ms.min(5000), false)?;
+    let (method, note) = dispatch_click(
+        c,
+        pt.0,
+        pt.1,
+        button,
+        count.clamp(1, 3),
+        flags,
+        hold_ms.min(5000),
+        false,
+    )?;
     let mut d = done(method);
     d.note = note;
     Ok(match el {
@@ -826,7 +1046,15 @@ fn check_drop_for_pid(pid: i32, (x, y): (f64, f64)) -> R<()> {
         return Ok(());
     }
     let ra = ax::running_app(owner);
-    let info = if ra.is_null() { AppInfo { name: format!("pid {owner}"), pid: owner, bundle_id: None } } else { ax::app_info(ra) };
+    let info = if ra.is_null() {
+        AppInfo {
+            name: format!("pid {owner}"),
+            pid: owner,
+            bundle_id: None,
+        }
+    } else {
+        ax::app_info(ra)
+    };
     let (mode, why) = policy::decide(&info);
     if mode < policy::Mode::Full {
         return Err(fail(
@@ -850,7 +1078,10 @@ fn drag(
     to_window: Option<&WindowSel>,
 ) -> R<Done> {
     if path.len() < 2 {
-        return Err(fail(codes::INVALID_PARAMS, "a drag path needs at least two points"));
+        return Err(fail(
+            codes::INVALID_PARAMS,
+            "a drag path needs at least two points",
+        ));
     }
     let flags = input::flags_of(modifiers).map_err(|e| fail(codes::INVALID_PARAMS, e))?;
     let w = c.fresh()?;
@@ -905,15 +1136,25 @@ fn drag(
     let bg_tgt = if cross_window {
         None
     } else {
-        c.bg_target()
-            .filter(|tgt| local_pts.iter().all(|&(lx, ly)| point_in_window(lx, ly, tgt.win_size.0, tgt.win_size.1)))
+        c.bg_target().filter(|tgt| {
+            local_pts
+                .iter()
+                .all(|&(lx, ly)| point_in_window(lx, ly, tgt.win_size.0, tgt.win_size.1))
+        })
     };
     let route = bg_tgt.map_or(PointerRoute::ForegroundLease, |tgt| {
-        bg_input::decide_system_pointer_route(smart_pref, c.use_mode(), c.has_foreground(), 0, tgt.window_id)
+        bg_input::decide_system_pointer_route(
+            smart_pref,
+            c.use_mode(),
+            c.has_foreground(),
+            0,
+            tgt.window_id,
+        )
     });
     if route != PointerRoute::ForegroundLease {
         if let Some(tgt) = bg_tgt {
-            input::check_same_app_occlusion(c.pid(), tgt.window_id, pts[0].0, pts[0].1).map_err(|m| fail(codes::POLICY, m))?;
+            input::check_same_app_occlusion(c.pid(), tgt.window_id, pts[0].0, pts[0].1)
+                .map_err(|m| fail(codes::POLICY, m))?;
             crate::overlay::move_to(pts[0].0, pts[0].1);
             let idle_guard = c.idle_guard_for(false);
             let pid = c.pid();
@@ -929,7 +1170,9 @@ fn drag(
                     let rep = BgPostEngine::system().drag_signed(tgt, &local_pts, flags, dur)?;
                     crate::overlay::move_to(end_pt.0, end_pt.1);
                     if !verify_signed_pointer_effect(obs_ref, before_ax, &rep) {
-                        return Err(BgInputError::DeliveryFailed(axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into()));
+                        return Err(BgInputError::DeliveryFailed(
+                            axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into(),
+                        ));
                     }
                     Ok(Some(rep.transport))
                 },
@@ -946,11 +1189,13 @@ fn drag(
                     fg.enter_guarded(&win, &idle_guard)?;
                     *fg_slot = Some(fg);
                     check_drop_for_pid(pid, end_pt).map_err(|f| BgInputError::Refused(f.0.message))?;
-                    fg_slot
-                        .as_mut()
-                        .unwrap()
-                        .drag(&pts, flags, dur)
-                        .map_err(|m| if stop::stopped() { BgInputError::Stopped(m) } else { BgInputError::Refused(m) })?;
+                    fg_slot.as_mut().unwrap().drag(&pts, flags, dur).map_err(|m| {
+                        if stop::stopped() {
+                            BgInputError::Stopped(m)
+                        } else {
+                            BgInputError::Refused(m)
+                        }
+                    })?;
                     Ok(None)
                 },
             )
@@ -958,7 +1203,11 @@ fn drag(
             return match out {
                 SmartPointerOutcome::GhostDisplay { value } => {
                     let mut d = done("bg_drag");
-                    d.note = format!("{} points over {dur} ms via ghost_display ({})", pts.len(), value.unwrap_or("SLEventPostToPid"));
+                    d.note = format!(
+                        "{} points over {dur} ms via ghost_display ({})",
+                        pts.len(),
+                        value.unwrap_or("SLEventPostToPid")
+                    );
                     Ok(d)
                 }
                 SmartPointerOutcome::SignedBackground { report, .. } => {
@@ -978,13 +1227,25 @@ fn drag(
     check_drop(c, *pts.last().unwrap())?;
     c.foreground()?;
     check_drop(c, *pts.last().unwrap())?;
-    c.foreground()?.drag(&pts, flags, dur).map_err(|m| fail(codes::POLICY, m))?;
+    c.foreground()?
+        .drag(&pts, flags, dur)
+        .map_err(|m| fail(codes::POLICY, m))?;
     let mut d = done("foreground_drag");
     d.note = format!("{} points over {dur} ms", pts.len());
     Ok(d)
 }
 
-const NUMERIC_ROLES: &[&str] = &["AXCheckBox", "AXRadioButton", "AXSlider", "AXIncrementor", "AXScrollBar", "AXLevelIndicator", "AXValueIndicator", "AXStepper", "AXDisclosureTriangle"];
+const NUMERIC_ROLES: &[&str] = &[
+    "AXCheckBox",
+    "AXRadioButton",
+    "AXSlider",
+    "AXIncrementor",
+    "AXScrollBar",
+    "AXLevelIndicator",
+    "AXValueIndicator",
+    "AXStepper",
+    "AXDisclosureTriangle",
+];
 
 fn parse_num(v: &str) -> Option<f64> {
     match v.trim().to_lowercase().as_str() {
@@ -1006,12 +1267,24 @@ fn set_value(c: &mut Ctx, t: &Target, value: &str) -> R<Done> {
     let role = e.node.role.as_str();
     if role == "AXPopUpButton" || (role == "AXMenuButton" && !e.node.settable) {
         // A format bar's style or font pop-up acts on the focused text, as its segments do.
-        let why = if c.front() { None } else { focused_text_next_to(c, &w, &e) };
+        let why = if c.front() {
+            None
+        } else {
+            focused_text_next_to(c, &w, &e)
+        };
         if why.is_some() {
             c.foreground_on_window()?;
         }
-        let note = menu::choose_in_popup(&e.el, c.pid(), value).map_err(|m| fail(codes::ACTION_FAILED, m))?;
-        let mut d = with(done(if why.is_some() { "popup_menu_front" } else { "popup_menu" }), &e);
+        let note =
+            menu::choose_in_popup(&e.el, c.pid(), value).map_err(|m| fail(codes::ACTION_FAILED, m))?;
+        let mut d = with(
+            done(if why.is_some() {
+                "popup_menu_front"
+            } else {
+                "popup_menu"
+            }),
+            &e,
+        );
         d.note = match why {
             Some(w) => format!("{note}; chosen {w}"),
             None => note,
@@ -1019,8 +1292,16 @@ fn set_value(c: &mut Ctx, t: &Target, value: &str) -> R<Done> {
         return Ok(d);
     }
     if NUMERIC_ROLES.contains(&role) {
-        let want = parse_num(value).ok_or_else(|| fail(codes::INVALID_PARAMS, format!("{role} needs a number or true/false, got {value:?}")))?;
-        if e.node.settable && ax::set_number(e.el.0, "AXValue", want) == 0 && ax::attr_f64(e.el.0, "AXValue").is_some_and(|v| (v - want).abs() < 1e-6) {
+        let want = parse_num(value).ok_or_else(|| {
+            fail(
+                codes::INVALID_PARAMS,
+                format!("{role} needs a number or true/false, got {value:?}"),
+            )
+        })?;
+        if e.node.settable
+            && ax::set_number(e.el.0, "AXValue", want) == 0
+            && ax::attr_f64(e.el.0, "AXValue").is_some_and(|v| (v - want).abs() < 1e-6)
+        {
             return Ok(with(done("ax_set_value"), &e));
         }
         // Checkboxes and radio buttons: press when the state differs.
@@ -1037,13 +1318,26 @@ fn set_value(c: &mut Ctx, t: &Target, value: &str) -> R<Done> {
             }
             let err = ax::perform(&e.el, "AXPress", Some(0.5));
             if err == 0 || err == AX_ERR_CANNOT_COMPLETE {
-                let mut d = with(done(if why.is_some() { "ax_press_front" } else { "ax_press" }), &e);
+                let mut d = with(
+                    done(if why.is_some() {
+                        "ax_press_front"
+                    } else {
+                        "ax_press"
+                    }),
+                    &e,
+                );
                 d.note = why.map(|w| format!("pressed {w}")).unwrap_or_default();
                 return Ok(d);
             }
-            return Err(fail(codes::ACTION_FAILED, format!("AXPress failed with AXError {err}")));
+            return Err(fail(
+                codes::ACTION_FAILED,
+                format!("AXPress failed with AXError {err}"),
+            ));
         }
-        return Err(fail(codes::ACTION_FAILED, format!("could not set {role} to {want}")));
+        return Err(fail(
+            codes::ACTION_FAILED,
+            format!("could not set {role} to {want}"),
+        ));
     }
     if e.node.settable {
         let err = ax::set_string(e.el.0, "AXValue", value);
@@ -1057,22 +1351,43 @@ fn set_value(c: &mut Ctx, t: &Target, value: &str) -> R<Done> {
     ax::set_bool(e.el.0, "AXFocused", true);
     std::thread::sleep(Duration::from_millis(40));
     if focused_is_secure(c) {
-        return Err(fail(codes::POLICY, "refused: focus landed in a secure text field"));
+        return Err(fail(
+            codes::POLICY,
+            "refused: focus landed in a secure text field",
+        ));
     }
     let k = focus_here(c)?;
     if k.index.is_some() && k.el.as_ref().is_some_and(|f| !ax_related(&e.el, f)) {
-        return Err(fail(codes::ACTION_FAILED, format!("refused: [{}] did not take the keyboard focus (it is on {}); nothing was typed", e.i, k.describe())));
+        return Err(fail(
+            codes::ACTION_FAILED,
+            format!(
+                "refused: [{}] did not take the keyboard focus (it is on {}); nothing was typed",
+                e.i,
+                k.describe()
+            ),
+        ));
     }
     let before = ax::attr_full_string(e.el.0, "AXValue");
     // Select all: by AX range when the element allows it (background), else cmd+a.
     let len = ax::attr_full_string(e.el.0, "AXValue").map_or(0, |v| v.encode_utf16().count() as isize);
-    let ranged = ax::is_settable(e.el.0, "AXSelectedTextRange") && ax::set_range(e.el.0, "AXSelectedTextRange", ax::CFRange { location: 0, length: len }) == 0;
+    let ranged = ax::is_settable(e.el.0, "AXSelectedTextRange")
+        && ax::set_range(
+            e.el.0,
+            "AXSelectedTextRange",
+            ax::CFRange {
+                location: 0,
+                length: len,
+            },
+        ) == 0;
     if !ranged && !matches!(menu_shortcut(c, "cmd+a", 1, false), Ok(Some(_))) {
         input::chord_to_pid(c.pid(), "cmd+a", 1).map_err(|m| fail(codes::INTERNAL, m))?;
     }
     let n = input::type_to_pid(c.pid(), value);
     if crate::stop::stopped() {
-        return Err(stopped_fail(format!("typed {n} of {} chars", value.chars().count())));
+        return Err(stopped_fail(format!(
+            "typed {n} of {} chars",
+            value.chars().count()
+        )));
     }
     let t0 = Instant::now();
     let mut now = ax::attr_full_string(e.el.0, "AXValue");
@@ -1081,7 +1396,13 @@ fn set_value(c: &mut Ctx, t: &Target, value: &str) -> R<Done> {
         now = ax::attr_full_string(e.el.0, "AXValue");
     }
     if before.is_some() && now == before && before.as_deref() != Some(value) {
-        return Err(fail(codes::ACTION_FAILED, format!("selected all and typed {n} chars, but [{}] did not change: the keys did not reach it", e.i)));
+        return Err(fail(
+            codes::ACTION_FAILED,
+            format!(
+                "selected all and typed {n} chars, but [{}] did not change: the keys did not reach it",
+                e.i
+            ),
+        ));
     }
     let mut d = with(done("focus_keys"), &e);
     d.note = "AXValue not settable; selected all and typed".into();
@@ -1091,9 +1412,15 @@ fn set_value(c: &mut Ctx, t: &Target, value: &str) -> R<Done> {
 fn select_text(c: &mut Ctx, t: &Target, text: &str, occurrence: Option<usize>, caret: Caret) -> R<Done> {
     let w = c.fresh()?;
     let e = element(c, &w, t)?;
-    let full = ax::attr_full_string(e.el.0, "AXValue").ok_or_else(|| fail(codes::NO_METHOD, format!("[{}] {} has no text value", e.i, describe(&e.node))))?;
+    let full = ax::attr_full_string(e.el.0, "AXValue").ok_or_else(|| {
+        fail(
+            codes::NO_METHOD,
+            format!("[{}] {} has no text value", e.i, describe(&e.node)),
+        )
+    })?;
     let n = occurrence.unwrap_or(0);
-    let find_all = |hay: &str, needle: &str| -> Vec<usize> { hay.match_indices(needle).map(|m| m.0).collect() };
+    let find_all =
+        |hay: &str, needle: &str| -> Vec<usize> { hay.match_indices(needle).map(|m| m.0).collect() };
     let mut hits = find_all(&full, text);
     if hits.is_empty() {
         // Case-insensitive retry (lowercasing can change byte lengths for some scripts; map by chars).
@@ -1102,18 +1429,40 @@ fn select_text(c: &mut Ctx, t: &Target, text: &str, occurrence: Option<usize>, c
             hits = find_all(&lower, &text.to_lowercase());
         }
     }
-    let at = *hits.get(n).ok_or_else(|| fail(codes::QUERY, format!("{text:?} occurs {} times in [{}]; occurrence {n} asked", hits.len(), e.i)))?;
+    let at = *hits.get(n).ok_or_else(|| {
+        fail(
+            codes::QUERY,
+            format!(
+                "{text:?} occurs {} times in [{}]; occurrence {n} asked",
+                hits.len(),
+                e.i
+            ),
+        )
+    })?;
     let loc = full[..at].encode_utf16().count() as isize;
     let len = full[at..at + text.len()].encode_utf16().count() as isize;
     let range = match caret {
-        Caret::Select => ax::CFRange { location: loc, length: len },
-        Caret::Before => ax::CFRange { location: loc, length: 0 },
-        Caret::After => ax::CFRange { location: loc + len, length: 0 },
+        Caret::Select => ax::CFRange {
+            location: loc,
+            length: len,
+        },
+        Caret::Before => ax::CFRange {
+            location: loc,
+            length: 0,
+        },
+        Caret::After => ax::CFRange {
+            location: loc + len,
+            length: 0,
+        },
     };
     ax::set_bool(e.el.0, "AXFocused", true);
     let err = ax::set_range(e.el.0, "AXSelectedTextRange", range);
     if err != 0 {
-        return Err(fail_data(codes::ACTION_FAILED, format!("setting AXSelectedTextRange failed with AXError {err}"), json!({"ax_error": err})));
+        return Err(fail_data(
+            codes::ACTION_FAILED,
+            format!("setting AXSelectedTextRange failed with AXError {err}"),
+            json!({"ax_error": err}),
+        ));
     }
     let mut d = with(done("ax_selected_text_range"), &e);
     d.note = format!("range {}+{}", range.location, range.length);
@@ -1124,7 +1473,11 @@ fn action(c: &mut Ctx, t: &Target, name: &str) -> R<Done> {
     let w = c.fresh()?;
     let e = element(c, &w, t)?;
     // A standard action by label or AX name, or a custom action by its name.
-    let name = e.node.action_named(name).map(str::to_string).unwrap_or_else(|| ax_name(name));
+    let name = e
+        .node
+        .action_named(name)
+        .map(str::to_string)
+        .unwrap_or_else(|| ax_name(name));
     let err = ax::perform(&e.el, &name, Some(0.5));
     match err {
         0 => Ok(with(done(&name), &e)),
@@ -1135,10 +1488,18 @@ fn action(c: &mut Ctx, t: &Target, name: &str) -> R<Done> {
         }
         AX_ERR_ACTION_UNSUPPORTED => Err(fail_data(
             codes::NO_METHOD,
-            format!("[{}] does not support {name}; it has: {}", e.i, e.node.actions.join(", ")),
+            format!(
+                "[{}] does not support {name}; it has: {}",
+                e.i,
+                e.node.actions.join(", ")
+            ),
             json!({"actions": e.node.actions}),
         )),
-        _ => Err(fail_data(codes::ACTION_FAILED, format!("{name} failed with AXError {err}"), json!({"ax_error": err}))),
+        _ => Err(fail_data(
+            codes::ACTION_FAILED,
+            format!("{name} failed with AXError {err}"),
+            json!({"ax_error": err}),
+        )),
     }
 }
 
@@ -1154,7 +1515,11 @@ fn focus(c: &mut Ctx, t: &Target) -> R<Done> {
     c.make_main();
     let err = ax::set_bool(e.el.0, "AXFocused", true);
     if err != 0 {
-        return Err(fail_data(codes::ACTION_FAILED, format!("setting AXFocused failed with AXError {err}"), json!({"ax_error": err})));
+        return Err(fail_data(
+            codes::ACTION_FAILED,
+            format!("setting AXFocused failed with AXError {err}"),
+            json!({"ax_error": err}),
+        ));
     }
     Ok(with(done("ax_focused"), &e))
 }
@@ -1171,9 +1536,18 @@ fn scroll(c: &mut Ctx, t: Option<&Target>, dir: Direction, pages: f64) -> R<Done
             p = flat[k].parent;
         }
         // Below the element.
-        flat.iter().skip(i + 1).take_while(|f| f.depth > flat[i].depth).find(|f| f.node.role == "AXScrollArea").map(|f| f.index)
+        flat.iter()
+            .skip(i + 1)
+            .take_while(|f| f.depth > flat[i].depth)
+            .find(|f| f.node.role == "AXScrollArea")
+            .map(|f| f.index)
     };
-    let largest = || flat.iter().filter(|f| f.node.role == "AXScrollArea").max_by(|a, b| area(a.node).total_cmp(&area(b.node))).map(|f| f.index);
+    let largest = || {
+        flat.iter()
+            .filter(|f| f.node.role == "AXScrollArea")
+            .max_by(|a, b| area(a.node).total_cmp(&area(b.node)))
+            .map(|f| f.index)
+    };
     let (area_i, at) = match t {
         Some(t) => {
             let e = element(c, &w, t)?;
@@ -1192,19 +1566,35 @@ fn scroll(c: &mut Ctx, t: Option<&Target>, dir: Direction, pages: f64) -> R<Done
     let mut bar = None;
     if let Some(ai) = area_i {
         let afr = flat[ai].node.frame.unwrap_or_default();
-        let kids: Vec<usize> = flat.iter().filter(|f| f.parent == Some(ai)).map(|f| f.index).collect();
+        let kids: Vec<usize> = flat
+            .iter()
+            .filter(|f| f.parent == Some(ai))
+            .map(|f| f.index)
+            .collect();
         bar = kids.iter().copied().find(|&k| {
             flat[k].node.role == "AXScrollBar" && {
                 let o = ax::attr_str(w.elements[k].0, "AXOrientation").unwrap_or_default();
-                o == if vertical { "AXVerticalOrientation" } else { "AXHorizontalOrientation" }
+                o == if vertical {
+                    "AXVerticalOrientation"
+                } else {
+                    "AXHorizontalOrientation"
+                }
             }
         });
         // 1. The scroll bar's value: exact, background, verified by reading it back.
         if let Some(b) = bar {
             if !flat[b].node.enabled {
-                return none(ai, "nothing to scroll: the scroll bar is disabled (the content fits)".into());
+                return none(
+                    ai,
+                    "nothing to scroll: the scroll bar is disabled (the content fits)".into(),
+                );
             }
-            let content = kids.iter().copied().filter(|&k| flat[k].node.role != "AXScrollBar").filter_map(|k| flat[k].node.frame).max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)));
+            let content = kids
+                .iter()
+                .copied()
+                .filter(|&k| flat[k].node.role != "AXScrollBar")
+                .filter_map(|k| flat[k].node.frame)
+                .max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)));
             let el = &w.elements[b];
             if let (Some(cf), Some(cur)) = (content, ax::attr_f64(el.0, "AXValue")) {
                 let (vis, total) = if vertical { (afr.h, cf.h) } else { (afr.w, cf.w) };
@@ -1214,12 +1604,21 @@ fn scroll(c: &mut Ctx, t: Option<&Target>, dir: Direction, pages: f64) -> R<Done
                 let step = pages * vis * 0.9 / (total - vis);
                 let want = (cur + if forward { step } else { -step }).clamp(0.0, 1.0);
                 if (want - cur).abs() < 1e-6 {
-                    return none(ai, format!("already at the {}", if forward { "end" } else { "start" }));
+                    return none(
+                        ai,
+                        format!("already at the {}", if forward { "end" } else { "start" }),
+                    );
                 }
-                if ax::set_number(el.0, "AXValue", want) == 0 && ax::attr_f64(el.0, "AXValue").is_some_and(|v| (v - cur).abs() > 1e-6) {
+                if ax::set_number(el.0, "AXValue", want) == 0
+                    && ax::attr_f64(el.0, "AXValue").is_some_and(|v| (v - cur).abs() > 1e-6)
+                {
                     let mut d = done("ax_scroll_bar");
                     d.index = Some(ai);
-                    d.note = format!("position {:.2} → {:.2}", cur, ax::attr_f64(el.0, "AXValue").unwrap_or(want));
+                    d.note = format!(
+                        "position {:.2} → {:.2}",
+                        cur,
+                        ax::attr_f64(el.0, "AXValue").unwrap_or(want)
+                    );
                     return Ok(d);
                 }
             }
@@ -1247,7 +1646,13 @@ fn scroll(c: &mut Ctx, t: Option<&Target>, dir: Direction, pages: f64) -> R<Done
                 return Ok(d);
             }
             if bar.is_none() {
-                return none(ai, format!("nothing to scroll: no {} scroll bar and {name} refused (AXError {err})", if vertical { "vertical" } else { "horizontal" }));
+                return none(
+                    ai,
+                    format!(
+                        "nothing to scroll: no {} scroll bar and {name} refused (AXError {err})",
+                        if vertical { "vertical" } else { "horizontal" }
+                    ),
+                );
             }
         }
     }
@@ -1261,9 +1666,15 @@ fn scroll(c: &mut Ctx, t: Option<&Target>, dir: Direction, pages: f64) -> R<Done
         (Some(p), _, _) => p,
         (None, Some(f), _) => f.center(),
         (None, None, Some(e)) => center(e)?,
-        (None, None, None) => w.root.frame.map(|f| (f.w / 2.0, f.h / 2.0)).unwrap_or((100.0, 100.0)),
+        (None, None, None) => w
+            .root
+            .frame
+            .map(|f| (f.w / 2.0, f.h / 2.0))
+            .unwrap_or((100.0, 100.0)),
     };
-    let vis = area_i.and_then(|a| flat[a].node.frame).map_or(400.0, |f| if vertical { f.h } else { f.w });
+    let vis = area_i
+        .and_then(|a| flat[a].node.frame)
+        .map_or(400.0, |f| if vertical { f.h } else { f.w });
     let px = (pages * vis * 0.9).round() as i32;
     let sign = if forward { -1 } else { 1 };
     let (dy, dx) = if vertical { (sign * px, 0) } else { (0, sign * px) };
@@ -1271,14 +1682,18 @@ fn scroll(c: &mut Ctx, t: Option<&Target>, dir: Direction, pages: f64) -> R<Done
     let smart_pref = c.allows_experimental_skylight() && crate::prefs::smart_bg_pointer();
     let bg_tgt = c.bg_target_containing(x, y);
     let wid = bg_tgt.map_or(0, |t| t.window_id);
-    let route = bg_input::decide_system_pointer_route(smart_pref, c.use_mode(), c.has_foreground(), 0, wid);
+    let route =
+        bg_input::decide_system_pointer_route(smart_pref, c.use_mode(), c.has_foreground(), 0, wid);
     let (method, extra) = if route == PointerRoute::ForegroundLease {
         c.require_effect(NativeEffect::HidEventPost)?;
-        c.foreground()?.wheel(gx, gy, dy, dx).map_err(|m| fail(codes::POLICY, m))?;
+        c.foreground()?
+            .wheel(gx, gy, dy, dx)
+            .map_err(|m| fail(codes::POLICY, m))?;
         ("foreground_wheel", String::new())
     } else {
         if let Some(tgt) = bg_tgt {
-            input::check_same_app_occlusion(c.pid(), tgt.window_id, gx, gy).map_err(|m| fail(codes::POLICY, m))?;
+            input::check_same_app_occlusion(c.pid(), tgt.window_id, gx, gy)
+                .map_err(|m| fail(codes::POLICY, m))?;
         }
         let idle_guard = c.idle_guard_for(false);
         let pid = c.pid();
@@ -1290,44 +1705,64 @@ fn scroll(c: &mut Ctx, t: Option<&Target>, dir: Direction, pages: f64) -> R<Done
             route,
             &idle_guard,
             || {
-                let tgt = bg_tgt.ok_or_else(|| BgInputError::InvalidTarget("scroll point outside window or no CGWindowID".into()))?;
+                let tgt = bg_tgt.ok_or_else(|| {
+                    BgInputError::InvalidTarget("scroll point outside window or no CGWindowID".into())
+                })?;
                 crate::overlay::move_to(gx, gy);
                 let rep = BgPostEngine::system().scroll_signed(tgt, x, y, dy, dx)?;
                 if !verify_signed_pointer_effect(obs_ref, before_ax, &rep) {
-                    return Err(BgInputError::DeliveryFailed(axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into()));
+                    return Err(BgInputError::DeliveryFailed(
+                        axle_core::input::POINTER_VERIFICATION_MISSED_REASON.into(),
+                    ));
                 }
                 Ok(Some(rep.transport))
             },
             || {
-                let tgt = bg_tgt.ok_or_else(|| BgInputError::InvalidTarget("scroll point outside window or no CGWindowID".into()))?;
+                let tgt = bg_tgt.ok_or_else(|| {
+                    BgInputError::InvalidTarget("scroll point outside window or no CGWindowID".into())
+                })?;
                 crate::overlay::move_to(gx, gy);
-                BgPostEngine::system().scroll_signed(tgt, x, y, dy, dx).map(|r| (Some(r.transport), r))
+                BgPostEngine::system()
+                    .scroll_signed(tgt, x, y, dy, dx)
+                    .map(|r| (Some(r.transport), r))
             },
             |_, rep| verify_signed_pointer_effect(obs_ref, before_ax, rep),
             || {
                 let mut fg = Foreground::new(pid);
                 fg.enter_guarded(&win, &idle_guard)?;
                 *fg_slot = Some(fg);
-                fg_slot
-                    .as_mut()
-                    .unwrap()
-                    .wheel(gx, gy, dy, dx)
-                    .map_err(|m| if stop::stopped() { BgInputError::Stopped(m) } else { BgInputError::Refused(m) })?;
+                fg_slot.as_mut().unwrap().wheel(gx, gy, dy, dx).map_err(|m| {
+                    if stop::stopped() {
+                        BgInputError::Stopped(m)
+                    } else {
+                        BgInputError::Refused(m)
+                    }
+                })?;
                 Ok(None)
             },
         )
         .map_err(bg_err_to_fail)?;
         match out {
-            SmartPointerOutcome::GhostDisplay { value } => {
-                ("bg_wheel", format!(" via ghost_display ({})", value.unwrap_or("SLEventPostToPid")))
+            SmartPointerOutcome::GhostDisplay { value } => (
+                "bg_wheel",
+                format!(" via ghost_display ({})", value.unwrap_or("SLEventPostToPid")),
+            ),
+            SmartPointerOutcome::SignedBackground { report, .. } => {
+                ("bg_wheel", format!(" via {}", report.transport))
             }
-            SmartPointerOutcome::SignedBackground { report, .. } => ("bg_wheel", format!(" via {}", report.transport)),
             SmartPointerOutcome::Foreground { .. } => ("foreground_wheel", String::new()),
         }
     };
     let mut d = done(method);
     d.index = area_i;
-    d.note = format!("{px} px{}{extra}", if bar.is_some() { "" } else { " (no scroll bar seen)" });
+    d.note = format!(
+        "{px} px{}{extra}",
+        if bar.is_some() {
+            ""
+        } else {
+            " (no scroll bar seen)"
+        }
+    );
     Ok(d)
 }
 
@@ -1341,13 +1776,30 @@ fn area(n: &Node) -> f64 {
 /// On macOS 26+, AppKit may keep `AXEnabled = false` cached on a closed `NSMenu` even after the
 /// window becomes key, so if the item stays disabled after activation we open its parent menu
 /// chain (`parents`) once to force `-[NSMenu update]` / `validateMenuItem:`. Returns a note on how.
-fn press_menu_item(c: &mut Ctx, find: &dyn Fn(&Ctx) -> Result<Ax, String>, parents: &[&str], what: &str, repeat: u32, allow_front: bool) -> R<String> {
+fn press_menu_item(
+    c: &mut Ctx,
+    find: &dyn Fn(&Ctx) -> Result<Ax, String>,
+    parents: &[&str],
+    what: &str,
+    repeat: u32,
+    allow_front: bool,
+) -> R<String> {
     let mut item = find(c).map_err(|m| fail(codes::ACTION_FAILED, m))?;
     let mut note = String::new();
     let mut opened_top: Option<&str> = None;
     if !menu::enabled(&item) {
         if !allow_front {
-            return Err(fail(codes::ACTION_FAILED, format!("{what} is disabled now{}", if c.front() { "" } else { " (some menu items act only on the app's front window: try front: true)" })));
+            return Err(fail(
+                codes::ACTION_FAILED,
+                format!(
+                    "{what} is disabled now{}",
+                    if c.front() {
+                        ""
+                    } else {
+                        " (some menu items act only on the app's front window: try front: true)"
+                    }
+                ),
+            ));
         }
         let was_front = c.front();
         if !was_front {
@@ -1359,8 +1811,16 @@ fn press_menu_item(c: &mut Ctx, find: &dyn Fn(&Ctx) -> Result<Ax, String>, paren
             ));
         }
         let t = Instant::now();
-        let refresh_at = if was_front { Duration::from_millis(0) } else { Duration::from_millis(250) };
-        let cap = if was_front { Duration::from_millis(350) } else { Duration::from_millis(650) };
+        let refresh_at = if was_front {
+            Duration::from_millis(0)
+        } else {
+            Duration::from_millis(250)
+        };
+        let cap = if was_front {
+            Duration::from_millis(350)
+        } else {
+            Duration::from_millis(650)
+        };
         loop {
             item = match find(c) {
                 Ok(it) => it,
@@ -1374,7 +1834,11 @@ fn press_menu_item(c: &mut Ctx, find: &dyn Fn(&Ctx) -> Result<Ax, String>, paren
             if menu::enabled(&item) {
                 break;
             }
-            if opened_top.is_none() && !parents.is_empty() && t.elapsed() >= refresh_at && menu::open_chain(&c.ae, parents) {
+            if opened_top.is_none()
+                && !parents.is_empty()
+                && t.elapsed() >= refresh_at
+                && menu::open_chain(&c.ae, parents)
+            {
                 opened_top = parents.first().copied();
                 c.pump_always(Duration::from_millis(120));
                 continue;
@@ -1412,7 +1876,10 @@ fn press_menu_item(c: &mut Ctx, find: &dyn Fn(&Ctx) -> Result<Ax, String>, paren
             if let Some(top) = opened_top.take() {
                 menu::close_top(&c.ae, c.pid(), top);
             }
-            return Err(fail(codes::ACTION_FAILED, format!("pressing {what} failed: AX error {e}")));
+            return Err(fail(
+                codes::ACTION_FAILED,
+                format!("pressing {what} failed: AX error {e}"),
+            ));
         }
         if opened_top.take().is_some() {
             wait_menu_closed(c, &item, Duration::from_millis(1000));
@@ -1426,28 +1893,62 @@ fn press_menu_item(c: &mut Ctx, find: &dyn Fn(&Ctx) -> Result<Ax, String>, paren
 /// Press the menu item that carries `chord` as its shortcut, by AX (works in the background,
 /// where shortcuts posted to the pid are ignored). `Ok(None)`: no menu item carries it.
 /// `Some((path, note))` otherwise.
-fn menu_shortcut(c: &mut Ctx, chord: &str, repeat: u32, allow_front: bool) -> R<Option<(String, String)>> {
+fn menu_shortcut(
+    c: &mut Ctx,
+    chord: &str,
+    repeat: u32,
+    allow_front: bool,
+) -> R<Option<(String, String)>> {
     let (flags, code, _) = input::parse_chord(chord).map_err(|e| fail(codes::INVALID_PARAMS, e))?;
-    let key_name = if chord.ends_with("++") || chord == "+" { "+" } else { chord.rsplit('+').next().unwrap_or(chord) };
+    let key_name = if chord.ends_with("++") || chord == "+" {
+        "+"
+    } else {
+        chord.rsplit('+').next().unwrap_or(chord)
+    };
     let has = |f: u64| flags & f != 0;
-    let (shift, opt, ctrl, cmd) = (has(input::FLAG_SHIFT), has(input::FLAG_OPT), has(input::FLAG_CTRL), has(input::FLAG_CMD));
+    let (shift, opt, ctrl, cmd) = (
+        has(input::FLAG_SHIFT),
+        has(input::FLAG_OPT),
+        has(input::FLAG_CTRL),
+        has(input::FLAG_CMD),
+    );
     let Some(s) = menu::find_shortcut(&c.ae, key_name, code, shift, opt, ctrl, cmd) else {
         return Ok(None);
     };
-    let path_segs: Vec<&str> = s.path.split(" > ").map(str::trim).filter(|p| !p.is_empty()).collect();
+    let path_segs: Vec<&str> = s
+        .path
+        .split(" > ")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
     if let Some(reason) = axle_core::policy::destructive_menu_path(&path_segs) {
         return Err(fail(codes::POLICY, reason));
     }
     let parents = menu::parent_chain(&s.path);
-    let find = |c: &Ctx| menu::find_shortcut(&c.ae, key_name, code, shift, opt, ctrl, cmd).map(|s| s.item).ok_or_else(|| "the menu item went away".to_string());
-    let note = press_menu_item(c, &find, &parents, &format!("{:?} (the item for {chord})", s.path), repeat, allow_front)?;
+    let find = |c: &Ctx| {
+        menu::find_shortcut(&c.ae, key_name, code, shift, opt, ctrl, cmd)
+            .map(|s| s.item)
+            .ok_or_else(|| "the menu item went away".to_string())
+    };
+    let note = press_menu_item(
+        c,
+        &find,
+        &parents,
+        &format!("{:?} (the item for {chord})", s.path),
+        repeat,
+        allow_front,
+    )?;
     Ok(Some((s.path, note)))
 }
 
 /// `menu` step: press the item at `path` (see `press_menu_item`).
 fn menu_path(c: &mut Ctx, path: &[String]) -> R<Done> {
     let find = |c: &Ctx| menu::item(&c.ae, c.pid(), path);
-    let parents: Vec<&str> = if path.len() > 1 { path[..path.len() - 1].iter().map(String::as_str).collect() } else { Vec::new() };
+    let parents: Vec<&str> = if path.len() > 1 {
+        path[..path.len() - 1].iter().map(String::as_str).collect()
+    } else {
+        Vec::new()
+    };
     let what = format!("menu item {:?}", path.join(" > "));
     let note = press_menu_item(c, &find, &parents, &what, 1, true)?;
     let mut d = done(if note.is_empty() { "menu" } else { "menu_front" });
@@ -1465,9 +1966,14 @@ fn key(c: &mut Ctx, chord: &str, repeat: u32, front: bool) -> R<Done> {
     // menu_shortcut, and pid fallback) using parsed flags and key code.
     let mods = input::mods_of(flags);
     if let Some(why) = axle_core::input::system_chord(mods, code) {
-        return Err(fail(codes::POLICY, format!("refused: {chord} {why} (a system shortcut)")));
+        return Err(fail(
+            codes::POLICY,
+            format!("refused: {chord} {why} (a system shortcut)"),
+        ));
     }
-    if let Some(why) = axle_core::policy::destructive_chord_for_app(&policy::keys_of(&c.info), mods, code) {
+    if let Some(why) =
+        axle_core::policy::destructive_chord_for_app(&policy::keys_of(&c.info), mods, code)
+    {
         return Err(fail(codes::POLICY, format!("destructive hardlock: {why}")));
     }
     let printable = chord.chars().count() == 1 || chord.eq_ignore_ascii_case("space");
@@ -1481,8 +1987,16 @@ fn key(c: &mut Ctx, chord: &str, repeat: u32, front: bool) -> R<Done> {
     let remote_open = !front && remote_sheet(c);
     if cmdish && !front && !remote_open {
         if let Some((path, how)) = menu_shortcut(c, chord, repeat, true)? {
-            let mut d = done(if how.is_empty() { "menu_shortcut" } else { "menu_shortcut_front" });
-            d.note = if how.is_empty() { format!("pressed {path:?}") } else { format!("pressed {path:?}; {how}") };
+            let mut d = done(if how.is_empty() {
+                "menu_shortcut"
+            } else {
+                "menu_shortcut_front"
+            });
+            d.note = if how.is_empty() {
+                format!("pressed {path:?}")
+            } else {
+                format!("pressed {path:?}; {how}")
+            };
             return Ok(d);
         }
     }
@@ -1490,7 +2004,10 @@ fn key(c: &mut Ctx, chord: &str, repeat: u32, front: bool) -> R<Done> {
         // On the parsed flags and key code, so spellings cannot slip past ("cmd+ ", "⌘+tab",
         // "cmd+$" is cmd+shift+4).
         if let Some(why) = axle_core::input::system_chord(input::mods_of(flags), code) {
-            return Err(fail(codes::POLICY, format!("refused: {chord} {why} (a system shortcut)")));
+            return Err(fail(
+                codes::POLICY,
+                format!("refused: {chord} {why} (a system shortcut)"),
+            ));
         }
         let fg = c.foreground_explicit()?;
         fg.keys(chord, repeat).map_err(|m| fail(codes::POLICY, m))?;
@@ -1500,7 +2017,10 @@ fn key(c: &mut Ctx, chord: &str, repeat: u32, front: bool) -> R<Done> {
     let k = if cmdish { None } else { Some(focus_here(c)?) };
     if remote_open || k.as_ref().is_some_and(|k| k.remote) {
         if let Some(why) = axle_core::input::system_chord(input::mods_of(flags), code) {
-            return Err(fail(codes::POLICY, format!("refused: {chord} {why} (a system shortcut)")));
+            return Err(fail(
+                codes::POLICY,
+                format!("refused: {chord} {why} (a system shortcut)"),
+            ));
         }
         c.foreground_on_window()?;
         c.pump_always(Duration::from_millis(100));
@@ -1509,18 +2029,27 @@ fn key(c: &mut Ctx, chord: &str, repeat: u32, front: bool) -> R<Done> {
             return Err(fail(codes::POLICY, "refused: typing into a secure text field"));
         }
         let to = key_focus(c).ok().filter(|k| k.el.is_some() && !k.nothing);
-        c.fg.as_mut().unwrap().keys(chord, repeat).map_err(|m| fail(codes::POLICY, m))?;
+        c.fg.as_mut()
+            .unwrap()
+            .keys(chord, repeat)
+            .map_err(|m| fail(codes::POLICY, m))?;
         let mut d = done("foreground_keys");
         d.index = to.as_ref().and_then(|k| k.index);
-        let what = to.map(|k| format!("to {}, in an out-of-process panel", k.describe())).unwrap_or_else(|| "an out-of-process panel is open on this window".into());
-        d.note = format!("{what}: keys posted to the app do not reach it, so it was sent with the app in front");
+        let what = to
+            .map(|k| format!("to {}, in an out-of-process panel", k.describe()))
+            .unwrap_or_else(|| "an out-of-process panel is open on this window".into());
+        d.note = format!(
+            "{what}: keys posted to the app do not reach it, so it was sent with the app in front"
+        );
         return Ok(d);
     }
     c.make_main();
     c.check_physical_modifiers()?;
     if let Some(tgt) = c.bg_target() {
         if c.allows_experimental_skylight() && BgPostEngine::system().is_bg_keyboard_available() {
-            BgPostEngine::system().key_chord(tgt, chord, repeat).map_err(bg_err_to_fail)?;
+            BgPostEngine::system()
+                .key_chord(tgt, chord, repeat)
+                .map_err(bg_err_to_fail)?;
         } else {
             input::chord_to_pid(c.pid(), chord, repeat).map_err(|e| fail(codes::INVALID_PARAMS, e))?;
         }
@@ -1557,7 +2086,10 @@ fn focus_for_text(c: &mut Ctx, t: Option<&Target>) -> R<Option<El>> {
         None => None,
     };
     if focused_is_secure(c) {
-        return Err(fail(codes::POLICY, "refused: the focused element is a secure text field"));
+        return Err(fail(
+            codes::POLICY,
+            "refused: the focused element is a secure text field",
+        ));
     }
     Ok(e)
 }
@@ -1605,7 +2137,10 @@ impl KeyFocus {
     fn text(&self) -> Option<String> {
         let el = self.el.as_ref()?;
         let n = self.node.as_ref()?;
-        let texty = matches!(n.role.as_str(), "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField");
+        let texty = matches!(
+            n.role.as_str(),
+            "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField"
+        );
         texty.then(|| ax::attr_full_string(el.0, "AXValue")).flatten()
     }
 }
@@ -1627,14 +2162,27 @@ fn remote_sheet(c: &Ctx) -> bool {
     ax::children_of(c.win.0, "AXChildren").iter().any(|k| {
         ax::attr_str(k.0, "AXRole").as_deref() == Some("AXSheet") && {
             let kids = ax::children_of(k.0, "AXChildren");
-            !kids.is_empty() && kids.iter().take(4).all(|x| ax::attr_elem(x.0, "AXWindow").is_none())
+            !kids.is_empty()
+                && kids
+                    .iter()
+                    .take(4)
+                    .all(|x| ax::attr_elem(x.0, "AXWindow").is_none())
         }
     })
 }
 
 fn key_focus(c: &Ctx) -> R<KeyFocus> {
-    let mut k = KeyFocus { el: None, index: None, node: None, elsewhere: None, remote: remote_sheet(c), nothing: false };
-    let Some(f) = ax::attr_elem(c.ae.0, "AXFocusedUIElement") else { return Ok(k) };
+    let mut k = KeyFocus {
+        el: None,
+        index: None,
+        node: None,
+        elsewhere: None,
+        remote: remote_sheet(c),
+        nothing: false,
+    };
+    let Some(f) = ax::attr_elem(c.ae.0, "AXFocusedUIElement") else {
+        return Ok(k);
+    };
     let w = c.fresh()?;
     let flat = flatten(&w.root);
     k.index = w.elements.iter().position(|e| ax::same(e, &f));
@@ -1652,13 +2200,21 @@ fn key_focus(c: &Ctx) -> R<KeyFocus> {
     if k.index.is_none() {
         if let Some(fw) = &fwin {
             let id = ax::window_id(fw);
-            if id != 0 && id != ax::window_id(&c.win) && ax::children_of(c.ae.0, "AXWindows").iter().any(|x| ax::window_id(x) == id) {
+            if id != 0
+                && id != ax::window_id(&c.win)
+                && ax::children_of(c.ae.0, "AXWindows")
+                    .iter()
+                    .any(|x| ax::window_id(x) == id)
+            {
                 k.elsewhere = Some((id, ax::attr_str(fw.0, "AXTitle").unwrap_or_default()));
             }
         }
     }
     k.remote |= fwin.is_none() && k.index.is_some_and(|i| in_sheet(&flat, i));
-    k.nothing = k.node.as_ref().is_some_and(|n| matches!(n.role.as_str(), "AXWindow" | "AXSheet" | "AXApplication"));
+    k.nothing = k
+        .node
+        .as_ref()
+        .is_some_and(|n| matches!(n.role.as_str(), "AXWindow" | "AXSheet" | "AXApplication"));
     k.el = Some(f);
     Ok(k)
 }
@@ -1711,7 +2267,6 @@ fn ax_related(a: &Ax, b: &Ax) -> bool {
     ax_within(a, b) || ax_within(b, a)
 }
 
-
 /// Type text, then check it arrived: the focused element's text must change (polled, as the
 /// app may apply keys late). Keys go to the pid; a field in an out-of-process panel gets HID
 /// keys with the app in front. Refused before sending when the focus is in another window or
@@ -1726,14 +2281,24 @@ fn type_text(c: &mut Ctx, text: &str, t: Option<&Target>) -> R<Done> {
         c.pump_always(Duration::from_millis(150));
         // In the background the panel reported no focus, so the secure check had nothing to test.
         if focused_is_secure(c) {
-            return Err(fail(codes::POLICY, "refused: the focused element is a secure text field"));
+            return Err(fail(
+                codes::POLICY,
+                "refused: the focused element is a secure text field",
+            ));
         }
         k = key_focus(c)?;
     }
     // Elements, not indices: the walks before and after focusing may number them differently.
     if let (Some(e), Some(f), Some(_)) = (&target, &k.el, k.index) {
         if !ax_related(&e.el, f) {
-            return Err(fail(codes::ACTION_FAILED, format!("refused: [{}] did not take the keyboard focus (it is on {}); nothing was typed", e.i, k.describe())));
+            return Err(fail(
+                codes::ACTION_FAILED,
+                format!(
+                    "refused: [{}] did not take the keyboard focus (it is on {}); nothing was typed",
+                    e.i,
+                    k.describe()
+                ),
+            ));
         }
     }
     if k.nothing {
@@ -1743,14 +2308,23 @@ fn type_text(c: &mut Ctx, text: &str, t: Option<&Target>) -> R<Done> {
         ));
     }
     let before = k.text();
-    let sel_before = k.el.as_ref().and_then(|f| ax::attr_full_string(f.0, "AXSelectedText"));
+    let sel_before =
+        k.el.as_ref()
+            .and_then(|f| ax::attr_full_string(f.0, "AXSelectedText"));
     let (n, method) = if remote {
-        let n = c.fg.as_mut().unwrap().type_text(text).map_err(|m| fail(codes::POLICY, m))?;
+        let n =
+            c.fg.as_mut()
+                .unwrap()
+                .type_text(text)
+                .map_err(|m| fail(codes::POLICY, m))?;
         (n, "foreground_keys")
     } else if let Some(tgt) = c.bg_target() {
         c.check_physical_modifiers()?;
-        let n = if c.allows_experimental_skylight() && BgPostEngine::system().is_bg_keyboard_available() {
-            BgPostEngine::system().type_text(tgt, text).map_err(bg_err_to_fail)?
+        let n = if c.allows_experimental_skylight() && BgPostEngine::system().is_bg_keyboard_available()
+        {
+            BgPostEngine::system()
+                .type_text(tgt, text)
+                .map_err(bg_err_to_fail)?
         } else {
             input::type_to_pid(c.pid(), text)
         };
@@ -1760,11 +2334,18 @@ fn type_text(c: &mut Ctx, text: &str, t: Option<&Target>) -> R<Done> {
         (input::type_to_pid(c.pid(), text), "keys_to_pid")
     };
     if crate::stop::stopped() {
-        return Err(stopped_fail(format!("typed {n} of {} chars", text.chars().count())));
+        return Err(stopped_fail(format!(
+            "typed {n} of {} chars",
+            text.chars().count()
+        )));
     }
     let mut d = done(method);
     let into = format!("into {}", k.describe());
-    let route = if remote { "; the field is in an out-of-process panel, which keys posted to the app do not reach, so it was typed with the app in front" } else { "" };
+    let route = if remote {
+        "; the field is in an out-of-process panel, which keys posted to the app do not reach, so it was typed with the app in front"
+    } else {
+        ""
+    };
     d.note = match (&k.el, before) {
         (Some(f), Some(b)) => {
             let t0 = Instant::now();
@@ -1852,7 +2433,10 @@ fn paste(c: &mut Ctx, text: &str, t: Option<&Target>) -> R<Done> {
         c.foreground_on_window()?;
         c.pump_always(Duration::from_millis(100));
         if focused_is_secure(c) {
-            return Err(fail(codes::POLICY, "refused: the focused element is a secure text field"));
+            return Err(fail(
+                codes::POLICY,
+                "refused: the focused element is a secure text field",
+            ));
         }
     }
     // Read right before the clipboard path, so a change above cannot count as evidence.
@@ -1863,9 +2447,16 @@ fn paste(c: &mut Ctx, text: &str, t: Option<&Target>) -> R<Done> {
     clip::put_text(&mut saved, text);
     // Edit > Paste by AX when enabled (background); else cmd+v with the app in front (a
     // background app ignores shortcuts posted to its pid, and its Paste item is disabled).
-    let r: Result<&'static str, Fail> = match if remote { Ok(None) } else { menu_shortcut(c, "cmd+v", 1, true) } {
+    let r: Result<&'static str, Fail> = match if remote {
+        Ok(None)
+    } else {
+        menu_shortcut(c, "cmd+v", 1, true)
+    } {
         Ok(Some(_)) => Ok("paste_menu"),
-        Ok(None) | Err(_) => c.foreground().and_then(|fg| fg.keys("cmd+v", 1).map_err(|m| fail(codes::POLICY, m))).map(|_| "paste_foreground_keys"),
+        Ok(None) | Err(_) => c
+            .foreground()
+            .and_then(|fg| fg.keys("cmd+v", 1).map_err(|m| fail(codes::POLICY, m)))
+            .map(|_| "paste_foreground_keys"),
     };
     // Put the user's items back only once the paste visibly landed (the focused value changed,
     // or the app reported an edit): restoring too early would paste the user's own clipboard.
@@ -1883,11 +2474,19 @@ fn paste(c: &mut Ctx, text: &str, t: Option<&Target>) -> R<Done> {
     c.pump_always(Duration::from_millis(80));
     let restored = clip::restore(&saved);
     let how = r?;
-    let check = if restored { clip::verify(&saved) } else { Err("someone else changed the pasteboard meanwhile; left as is".into()) };
+    let check = if restored {
+        clip::verify(&saved)
+    } else {
+        Err("someone else changed the pasteboard meanwhile; left as is".into())
+    };
     let mut d = done(how);
     d.note = format!(
         "{}; pasteboard: {}",
-        if landed { "paste landed" } else { "paste NOT confirmed within 3 s" },
+        if landed {
+            "paste landed"
+        } else {
+            "paste NOT confirmed within 3 s"
+        },
         match &check {
             Ok(m) | Err(m) => m.as_str(),
         }
@@ -1909,8 +2508,15 @@ fn secs(ms: u64) -> String {
 
 /// The step error for a stop (Esc or `axle stop`).
 fn stopped_fail(detail: String) -> Fail {
-    let how = if stop::esc_available() { "Esc or `axle stop`" } else { "`axle stop`" };
-    fail(codes::STOPPED, format!("stopped by the user ({how}): {detail}; the rest of the batch did not run"))
+    let how = if stop::esc_available() {
+        "Esc or `axle stop`"
+    } else {
+        "`axle stop`"
+    };
+    fail(
+        codes::STOPPED,
+        format!("stopped by the user ({how}): {detail}; the rest of the batch did not run"),
+    )
 }
 
 fn wait_for(c: &mut Ctx, q: &Query, gone: bool, timeout_ms: Option<u64>) -> R<Done> {
@@ -1934,7 +2540,15 @@ fn wait_for(c: &mut Ctx, q: &Query, gone: bool, timeout_ms: Option<u64>) -> R<Do
             return Ok(d);
         }
         if t.elapsed() >= cap {
-            return Err(fail(codes::TIMEOUT, format!("{} {} within {} ms", show_query(q), if gone { "still there" } else { "did not appear" }, cap.as_millis())));
+            return Err(fail(
+                codes::TIMEOUT,
+                format!(
+                    "{} {} within {} ms",
+                    show_query(q),
+                    if gone { "still there" } else { "did not appear" },
+                    cap.as_millis()
+                ),
+            ));
         }
         c.pump(Duration::from_millis(100));
     }
@@ -1944,10 +2558,18 @@ fn wait_for_text(c: &mut Ctx, tt: &TextTarget, gone: bool, timeout_ms: Option<u6
     let cap = Duration::from_millis(timeout_ms.unwrap_or(5000).min(WAIT_CAP_MS));
     let t = Instant::now();
     // Any match counts, so the first one is enough (nth 0); offsets do not matter here.
-    let probe = TextTarget { nth: Some(tt.nth.unwrap_or(0)), dx: 0.0, dy: 0.0, ..tt.clone() };
+    let probe = TextTarget {
+        nth: Some(tt.nth.unwrap_or(0)),
+        dx: 0.0,
+        dy: 0.0,
+        ..tt.clone()
+    };
     loop {
         if stop::stopped() {
-            return Err(stopped_fail(format!("while waiting for text {:?}", axle_core::serialize::clip(&tt.text, 60))));
+            return Err(stopped_fail(format!(
+                "while waiting for text {:?}",
+                axle_core::serialize::clip(&tt.text, 60)
+            )));
         }
         let w = c.fresh()?;
         let found = match text_hit(c, &w, &probe) {
@@ -1969,7 +2591,14 @@ fn wait_for_text(c: &mut Ctx, tt: &TextTarget, gone: bool, timeout_ms: Option<u6
         if t.elapsed() >= cap {
             c.notes.borrow_mut().clear();
             let what = format!("text {:?}", axle_core::serialize::clip(&tt.text, 60));
-            return Err(fail(codes::TIMEOUT, format!("{what} {} within {} ms", if gone { "still there" } else { "did not appear" }, cap.as_millis())));
+            return Err(fail(
+                codes::TIMEOUT,
+                format!(
+                    "{what} {} within {} ms",
+                    if gone { "still there" } else { "did not appear" },
+                    cap.as_millis()
+                ),
+            ));
         }
         c.pump(Duration::from_millis(150));
     }
@@ -1988,7 +2617,10 @@ fn read(c: &mut Ctx, t: &Target, tail: Option<usize>, head: Option<usize>) -> R<
         _ => {
             let e = element(c, &w, t)?;
             if is_secure(&e.node) {
-                return Err(fail(codes::POLICY, format!("refused: [{}] is a secure text field; axle never reads one", e.i)));
+                return Err(fail(
+                    codes::POLICY,
+                    format!("refused: [{}] is a secure text field; axle never reads one", e.i),
+                ));
             }
             let n = &e.node;
             // The walked value is clipped (start and end); a log needs all of it.
@@ -1996,17 +2628,33 @@ fn read(c: &mut Ctx, t: &Target, tail: Option<usize>, head: Option<usize>) -> R<
             // paragraph: runs and links) as the text inside it.
             let flat = flatten(&w.root);
             if let Some(t) = axle_core::readtext::read_text(&flat, e.i) {
-                let how = if n.role == "AXHeading" { "ax_section" } else { "ax_subtree" };
+                let how = if n.role == "AXHeading" {
+                    "ax_section"
+                } else {
+                    "ax_subtree"
+                };
                 (t, with(done(how), &e))
             } else {
-                let value = ax::full_value(e.el.0).filter(|s| !s.is_empty()).or_else(|| n.value.clone());
-                let text = [&value, &n.title, &n.description].into_iter().find_map(|v| v.clone().filter(|s| !s.is_empty())).unwrap_or_default();
+                let value = ax::full_value(e.el.0)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| n.value.clone());
+                let text = [&value, &n.title, &n.description]
+                    .into_iter()
+                    .find_map(|v| v.clone().filter(|s| !s.is_empty()))
+                    .unwrap_or_default();
                 (text, with(done("ax_value"), &e))
             }
         }
     };
     // A log is read from its end; a section or a paragraph from its start.
-    let head = if tail.is_none() && head.is_none() && matches!(d.method.as_deref(), Some("ax_section" | "ax_subtree")) { Some(40) } else { head };
+    let head = if tail.is_none()
+        && head.is_none()
+        && matches!(d.method.as_deref(), Some("ax_section" | "ax_subtree"))
+    {
+        Some(40)
+    } else {
+        head
+    };
     let all: Vec<&str> = text.lines().collect();
     let total = all.len();
     let picked: Vec<&str> = match head {
@@ -2027,7 +2675,16 @@ fn read(c: &mut Ctx, t: &Target, tail: Option<usize>, head: Option<usize>) -> R<
             out.chars().skip(n - READ_CAP).collect()
         };
     }
-    d.note = format!("{} of {} lines{}", picked.len(), total, if cut { format!(", clipped to {READ_CAP} chars") } else { String::new() });
+    d.note = format!(
+        "{} of {} lines{}",
+        picked.len(),
+        total,
+        if cut {
+            format!(", clipped to {READ_CAP} chars")
+        } else {
+            String::new()
+        }
+    );
     d.text = Some(out);
     Ok(d)
 }
@@ -2044,7 +2701,12 @@ fn raise(c: &mut Ctx, stay: bool) -> R<Done> {
     }
     ax::perform(&c.win, "AXRaise", None);
     let mut d = done("activate_raise");
-    d.note = if stay { "the app stays in front after the batch".into() } else { "brought to front under ForegroundExplicit (no automatic host focus reactivation on release)".into() };
+    d.note = if stay {
+        "the app stays in front after the batch".into()
+    } else {
+        "brought to front under ForegroundExplicit (no automatic host focus reactivation on release)"
+            .into()
+    };
     Ok(d)
 }
 
@@ -2053,18 +2715,26 @@ fn wait_for_change(c: &mut Ctx, watch: &axle_proto::WatchKind, timeout_ms: Optio
         Ok(ok) => {
             let mut d = done(ok.method);
             d.note = format!("{} ({} ms)", ok.reason, ok.elapsed_ms);
-            d.verification = Some(axle_core::watch::format_watch_confirmation(ok.elapsed_ms, &ok.reason));
+            d.verification = Some(axle_core::watch::format_watch_confirmation(
+                ok.elapsed_ms,
+                &ok.reason,
+            ));
             Ok(d)
         }
         Err(crate::watcher::WatchError::Invalid(m)) => Err(fail(codes::INVALID_PARAMS, m)),
         Err(crate::watcher::WatchError::Capture(m)) => Err(fail(codes::CAPTURE, m)),
-        Err(crate::watcher::WatchError::WindowGone) => Err(fail(codes::WINDOW_GONE, "the window closed while watching")),
-        Err(crate::watcher::WatchError::Stopped { elapsed_ms }) => {
-            Err(stopped_fail(format!("while watching {} after {elapsed_ms} ms", watch.log_safe_description())))
+        Err(crate::watcher::WatchError::WindowGone) => {
+            Err(fail(codes::WINDOW_GONE, "the window closed while watching"))
         }
+        Err(crate::watcher::WatchError::Stopped { elapsed_ms }) => Err(stopped_fail(format!(
+            "while watching {} after {elapsed_ms} ms",
+            watch.log_safe_description()
+        ))),
         Err(crate::watcher::WatchError::Cancelled { elapsed_ms }) => Err(fail(
             codes::STOPPED,
-            format!("watcher cancelled by user after {elapsed_ms} ms; the rest of the batch did not run"),
+            format!(
+                "watcher cancelled by user after {elapsed_ms} ms; the rest of the batch did not run"
+            ),
         )),
         Err(crate::watcher::WatchError::TimedOut { reason, .. }) => Err(fail(codes::TIMEOUT, reason)),
         Err(crate::watcher::WatchError::Failed(m)) => Err(fail(codes::ACTION_FAILED, m)),
@@ -2074,31 +2744,75 @@ fn wait_for_change(c: &mut Ctx, watch: &axle_proto::WatchKind, timeout_ms: Optio
 fn run_step(c: &mut Ctx, s: &Step) -> R<Done> {
     match s {
         Step::Press { target, front } => press(c, target, *front),
-        Step::Click { target, button, count, modifiers, hold_ms } => click(c, target, *button, *count, modifiers, *hold_ms),
-        Step::Drag { path, modifiers, duration_ms, to_app, to_window } => {
-            drag(c, path, modifiers, *duration_ms, to_app.as_deref(), to_window.as_ref())
-        }
+        Step::Click {
+            target,
+            button,
+            count,
+            modifiers,
+            hold_ms,
+        } => click(c, target, *button, *count, modifiers, *hold_ms),
+        Step::Drag {
+            path,
+            modifiers,
+            duration_ms,
+            to_app,
+            to_window,
+        } => drag(
+            c,
+            path,
+            modifiers,
+            *duration_ms,
+            to_app.as_deref(),
+            to_window.as_ref(),
+        ),
         Step::SetValue { target, value } => set_value(c, target, value),
-        Step::SelectText { target, text, occurrence, caret } => select_text(c, target, text, *occurrence, *caret),
+        Step::SelectText {
+            target,
+            text,
+            occurrence,
+            caret,
+        } => select_text(c, target, text, *occurrence, *caret),
         Step::Action { target, name } => action(c, target, name),
         Step::Focus { target } => focus(c, target),
-        Step::Scroll { target, direction, pages } => scroll(c, target.as_ref(), *direction, pages.unwrap_or(1.0).clamp(0.05, 50.0)),
+        Step::Scroll {
+            target,
+            direction,
+            pages,
+        } => scroll(
+            c,
+            target.as_ref(),
+            *direction,
+            pages.unwrap_or(1.0).clamp(0.05, 50.0),
+        ),
         Step::Key { chord, repeat, front } => key(c, chord, *repeat, *front),
         Step::Type { text, target } => type_text(c, text, target.as_ref()),
         Step::Paste { text, target } => paste(c, text, target.as_ref()),
         Step::Menu { path } => menu_path(c, path),
-        Step::WaitFor { query, text: Some(tt), gone, timeout_ms } => {
+        Step::WaitFor {
+            query,
+            text: Some(tt),
+            gone,
+            timeout_ms,
+        } => {
             let _ = query;
             wait_for_text(c, tt, *gone, *timeout_ms)
         }
-        Step::WaitFor { query, text: None, gone, timeout_ms } => wait_for(c, query, *gone, *timeout_ms),
+        Step::WaitFor {
+            query,
+            text: None,
+            gone,
+            timeout_ms,
+        } => wait_for(c, query, *gone, *timeout_ms),
         Step::WaitForChange { watch, timeout_ms } => wait_for_change(c, watch, *timeout_ms),
         Step::Read { target, tail, head } => read(c, target, *tail, *head),
         Step::Wait { ms } => {
             let t = Instant::now();
             c.pump(Duration::from_millis((*ms).min(WAIT_CAP_MS)));
             if stop::stopped() {
-                return Err(stopped_fail(format!("after {} of {ms} ms", t.elapsed().as_millis())));
+                return Err(stopped_fail(format!(
+                    "after {} of {ms} ms",
+                    t.elapsed().as_millis()
+                )));
             }
             Ok(done("wait"))
         }
@@ -2111,7 +2825,9 @@ fn log_detail(s: &Step) -> String {
     match s {
         Step::Type { text, .. } | Step::Paste { text, .. } => format!("{} chars", text.chars().count()),
         Step::SetValue { value, .. } => format!("value of {} chars", value.chars().count()),
-        Step::Key { chord, repeat, front } => format!("{chord} x{repeat}{}", if *front { " front" } else { "" }),
+        Step::Key { chord, repeat, front } => {
+            format!("{chord} x{repeat}{}", if *front { " front" } else { "" })
+        }
         Step::Menu { path } => path.join(" > "),
         Step::Action { name, .. } => name.clone(),
         Step::WaitForChange { watch, .. } => watch.log_safe_description(),
@@ -2122,7 +2838,11 @@ fn log_detail(s: &Step) -> String {
 pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     let total = Instant::now();
     if !crate::shutdown::can_start_act_batch(crate::shutdown::is_shutting_down()) {
-        return Err(RpcError { code: codes::STOPPED, message: "Axle is shutting down; nothing ran".into(), data: None });
+        return Err(RpcError {
+            code: codes::STOPPED,
+            message: "Axle is shutting down; nothing ran".into(),
+            data: None,
+        });
     }
     let host_lock = ExecutionPolicyLock::new(crate::prefs::execution_policy());
     let policy_lock = host_lock.derive_child(p.execution_policy).map_err(|e| RpcError {
@@ -2138,14 +2858,29 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     let _ = exec_state.transition(ExecutionState::Preflight);
     let experimental_skylight = crate::prefs::experimental_skylight_enabled();
     crate::server::denied_first(&p.target)?;
-    let (info, ae, win) = ax::pick(&p.target, &p.window).map_err(|f| crate::server::ax_fail(f, &p.target))?;
-    policy::check_observe(&info).map_err(|m| RpcError { code: codes::POLICY, message: m, data: None })?;
+    let (info, ae, win) =
+        ax::pick(&p.target, &p.window).map_err(|f| crate::server::ax_fail(f, &p.target))?;
+    policy::check_observe(&info).map_err(|m| RpcError {
+        code: codes::POLICY,
+        message: m,
+        data: None,
+    })?;
     // Nothing acts while Axle's grant prompt is on screen (axle must never answer it).
     if crate::prompt::showing() {
-        return Err(RpcError { code: codes::POLICY, message: "a grant prompt from Axle is on screen; nothing ran (try again once it is answered)".into(), data: None });
+        return Err(RpcError {
+            code: codes::POLICY,
+            message:
+                "a grant prompt from Axle is on screen; nothing ran (try again once it is answered)"
+                    .into(),
+            data: None,
+        });
     }
     if !crate::shutdown::can_start_act_batch(crate::shutdown::is_shutting_down()) {
-        return Err(RpcError { code: codes::STOPPED, message: "Axle is shutting down; nothing ran".into(), data: None });
+        return Err(RpcError {
+            code: codes::STOPPED,
+            message: "Axle is shutting down; nothing ran".into(),
+            data: None,
+        });
     }
     // Pre-flight: check policy and show any interactive grant prompt BEFORE acquiring ACT_LOCK
     // so a 90s prompt never blocks unrelated batches.
@@ -2153,45 +2888,83 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
         let (mode, why) = policy::decide(&info);
         let refuse = |tail: String| RpcError {
             code: codes::POLICY,
-            message: format!("policy: {} is in {} mode ({why}); step {} `{}` needs {}; {tail}; nothing ran", info.name, mode.as_str(), k + 1, p.steps[k].op(), need.as_str()),
+            message: format!(
+                "policy: {} is in {} mode ({why}); step {} `{}` needs {}; {tail}; nothing ran",
+                info.name,
+                mode.as_str(),
+                k + 1,
+                p.steps[k].op(),
+                need.as_str()
+            ),
             data: None,
         };
         match crate::prompt::gate(&info, mode, need, p.prompt_timeout_ms) {
             Gate::Run => {}
             Gate::Refuse(r) => return Err(refuse(r)),
-            Gate::Prompt { timeout_ms } => match crate::prompt::ask(&info, mode, need, &why, timeout_ms) {
+            Gate::Prompt { timeout_ms } => match crate::prompt::ask(&info, mode, need, &why, timeout_ms)
+            {
                 Answer::Session | Answer::Always => {}
                 Answer::Deny => return Err(refuse("the user denied it in Axle's prompt".into())),
                 Answer::Timeout => {
-                    return Err(refuse(format!("no one answered Axle's prompt within {}", secs(timeout_ms))))
+                    return Err(refuse(format!(
+                        "no one answered Axle's prompt within {}",
+                        secs(timeout_ms)
+                    )))
                 }
             },
         }
     }
     // Re-check after prompt: nothing acts while Axle's grant prompt is on screen.
     if crate::prompt::showing() {
-        return Err(RpcError { code: codes::POLICY, message: "a grant prompt from Axle is on screen; nothing ran (try again once it is answered)".into(), data: None });
+        return Err(RpcError {
+            code: codes::POLICY,
+            message:
+                "a grant prompt from Axle is on screen; nothing ran (try again once it is answered)"
+                    .into(),
+            data: None,
+        });
     }
     // One batch at a time: two would fight over the front app and the cursor.
     let _one = match stop::ACT_LOCK.try_lock() {
         Ok(g) => g,
         Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => {
-            return Err(RpcError { code: codes::ACTION_FAILED, message: "another act batch is running; nothing ran".into(), data: None });
+            return Err(RpcError {
+                code: codes::ACTION_FAILED,
+                message: "another act batch is running; nothing ran".into(),
+                data: None,
+            });
         }
     };
     if !crate::shutdown::can_start_act_batch(crate::shutdown::is_shutting_down()) {
-        return Err(RpcError { code: codes::STOPPED, message: "Axle is shutting down; nothing ran".into(), data: None });
+        return Err(RpcError {
+            code: codes::STOPPED,
+            message: "Axle is shutting down; nothing ran".into(),
+            data: None,
+        });
     }
     // The overlay and the Esc kill switch, for the length of the batch (dropped last).
     let _batch = stop::Batch::begin(&info.name);
     crate::overlay::set_target_window_frame(ax::screen_frame(win.0));
     ax::warm(&ae, &win, DEFAULT_MAX_NODES, DEFAULT_MAX_DEPTH);
     // Windows that existed before the batch: the snapshot follows focus only to a new one.
-    let before: Vec<u32> = ax::children_of(ae.0, "AXWindows").iter().map(ax::window_id).collect();
+    let before: Vec<u32> = ax::children_of(ae.0, "AXWindows")
+        .iter()
+        .map(ax::window_id)
+        .collect();
     let obs = Observer::new(info.pid);
     let _ = exec_state.transition(ExecutionState::BackgroundExecuting);
-    let mut c = Ctx { info, ae, win, fg: None, obs, notes: Default::default(), policy_lock, exec_state, experimental_skylight };
+    let mut c = Ctx {
+        info,
+        ae,
+        win,
+        fg: None,
+        obs,
+        notes: Default::default(),
+        policy_lock,
+        exec_state,
+        experimental_skylight,
+    };
     // Pixels: only for windows with custom-drawn regions (decision 0003 §5).
     // Reuse the initial walk as the pre-step AX baseline for verification.
     let needs_verify_walk = p.steps.iter().any(|s| !is_passive_step(s));
@@ -2232,8 +3005,16 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
         let ed0 = c.obs.as_ref().map_or(0, Observer::edits);
         let in_bg0 = !c.front();
         let foc0 = (!passive_verify && !paused_stopped).then(|| focus_probe(&c));
-        let wins0 = if !passive_verify && !paused_stopped { window_ids(&c.ae) } else { Vec::new() };
-        let pops0 = if !passive_verify && !paused_stopped { popup_ids(&c) } else { Vec::new() };
+        let wins0 = if !passive_verify && !paused_stopped {
+            window_ids(&c.ae)
+        } else {
+            Vec::new()
+        };
+        let pops0 = if !passive_verify && !paused_stopped {
+            popup_ids(&c)
+        } else {
+            Vec::new()
+        };
 
         // Unified dispatch_step fence: check monotonic epochs + kill switch before every native step.
         let t = Instant::now();
@@ -2243,7 +3024,12 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
             outcome = BatchOutcome::AbortedBeforeStep;
             Err(fail_data(
                 codes::STOPPED,
-                format!("aborted before step {}: {} ({})", k + 1, tripped.as_str(), fence.integrity().as_str()),
+                format!(
+                    "aborted before step {}: {} ({})",
+                    k + 1,
+                    tripped.as_str(),
+                    fence.integrity().as_str()
+                ),
                 json!({
                     "reason": tripped.as_str(),
                     "integrity": fence.integrity().as_str(),
@@ -2255,30 +3041,55 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
         } else if paused_stopped || stop::stopped() {
             interrupted_step = Some(InterruptedStep::before_dispatch(k, s.op()));
             outcome = BatchOutcome::AbortedBeforeStep;
-            Err(stopped_fail(if paused_stopped { "stopped while paused".into() } else { "this step did not run".into() }))
+            Err(stopped_fail(if paused_stopped {
+                "stopped while paused".into()
+            } else {
+                "this step did not run".into()
+            }))
         } else {
-            policy::check_step(&c.info, s).map_err(|m| fail(codes::POLICY, m)).and_then(|_| run_step(&mut c, s))
+            policy::check_step(&c.info, s)
+                .map_err(|m| fail(codes::POLICY, m))
+                .and_then(|_| run_step(&mut c, s))
         };
         // Re-evaluate sticky fence after step execution to catch mid-step taint or monitor fault.
-        let post_tripped = if pre_tripped.is_none() { fence.evaluate(stop::input_epochs()) } else { None };
+        let post_tripped = if pre_tripped.is_none() {
+            fence.evaluate(stop::input_epochs())
+        } else {
+            None
+        };
         // A stop during the step wins over whatever error it caused (a refused key, a half
         // drag): the caller sees STOPPED.
         let r = match r {
             Err(Fail(e)) if stop::stopped() && e.code != codes::STOPPED => {
                 if interrupted_step.is_none() {
-                    interrupted_step = Some(InterruptedStep::mid_step(k, s.op(), StepPhase::Dispatched, StepEffect::Unknown));
+                    interrupted_step = Some(InterruptedStep::mid_step(
+                        k,
+                        s.op(),
+                        StepPhase::Dispatched,
+                        StepEffect::Unknown,
+                    ));
                     outcome = BatchOutcome::AbortedMidStep;
                 }
                 Err(stopped_fail(e.message))
             }
             Ok(d) if post_tripped.is_some() => {
                 let tripped = post_tripped.unwrap();
-                interrupted_step = Some(InterruptedStep::mid_step(k, s.op(), StepPhase::Dispatched, StepEffect::Applied));
+                interrupted_step = Some(InterruptedStep::mid_step(
+                    k,
+                    s.op(),
+                    StepPhase::Dispatched,
+                    StepEffect::Applied,
+                ));
                 outcome = BatchOutcome::AbortedMidStep;
                 let _ = d;
                 Err(fail_data(
                     codes::STOPPED,
-                    format!("aborted mid-step {}: {} ({})", k + 1, tripped.as_str(), fence.integrity().as_str()),
+                    format!(
+                        "aborted mid-step {}: {} ({})",
+                        k + 1,
+                        tripped.as_str(),
+                        fence.integrity().as_str()
+                    ),
                     json!({
                         "reason": tripped.as_str(),
                         "integrity": fence.integrity().as_str(),
@@ -2289,7 +3100,12 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
                 ))
             }
             Err(e) if post_tripped.is_some() => {
-                interrupted_step = Some(InterruptedStep::mid_step(k, s.op(), StepPhase::Dispatched, StepEffect::Unknown));
+                interrupted_step = Some(InterruptedStep::mid_step(
+                    k,
+                    s.op(),
+                    StepPhase::Dispatched,
+                    StepEffect::Unknown,
+                ));
                 outcome = BatchOutcome::AbortedMidStep;
                 Err(e)
             }
@@ -2310,9 +3126,31 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
                 if !d.note.is_empty() {
                     matched.push(d.note);
                 }
-                StepResult { op: s.op().into(), ok: true, method: d.method, index: d.index, resolved: d.resolved, note: matched.join("; "), text: d.text, error: None, verification: d.verification, ms }
+                StepResult {
+                    op: s.op().into(),
+                    ok: true,
+                    method: d.method,
+                    index: d.index,
+                    resolved: d.resolved,
+                    note: matched.join("; "),
+                    text: d.text,
+                    error: None,
+                    verification: d.verification,
+                    ms,
+                }
             }
-            Err(Fail(e)) => StepResult { op: s.op().into(), ok: false, method: None, index: None, resolved: None, note: matched.join("; "), text: None, error: Some(e), verification: None, ms },
+            Err(Fail(e)) => StepResult {
+                op: s.op().into(),
+                ok: false,
+                method: None,
+                index: None,
+                resolved: None,
+                note: matched.join("; "),
+                text: None,
+                error: Some(e),
+                verification: None,
+                ms,
+            },
         };
         logf!(
             "act app={} pid={} step={}/{} op={} ok={} method={:?} index={:?} {} {}ms{}",
@@ -2326,7 +3164,10 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
             res.index,
             log_detail(s),
             ms,
-            res.error.as_ref().map(|e| format!(" error={} {}", e.code, e.message)).unwrap_or_default()
+            res.error
+                .as_ref()
+                .map(|e| format!(" error={} {}", e.code, e.message))
+                .unwrap_or_default()
         );
         results.push(res);
         last_end = Instant::now();
@@ -2336,7 +3177,10 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
             break;
         }
         // Let the UI catch up before the next step resolves its target.
-        let passive = matches!(s, Step::Wait { .. } | Step::WaitFor { .. } | Step::WaitForChange { .. });
+        let passive = matches!(
+            s,
+            Step::Wait { .. } | Step::WaitFor { .. } | Step::WaitForChange { .. }
+        );
         let step_settle = if k + 1 < n && !passive {
             let spec = inter_step_settle_spec(s, results.last().unwrap(), p.settle);
             Some(c.settle(last_end, spec))
@@ -2348,7 +3192,16 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
             &c,
             s,
             results.last().unwrap(),
-            PreStepSnap { ev0, ed0, in_bg0, foc0, wins0, pops0, has_custom_ui, passive_verify },
+            PreStepSnap {
+                ev0,
+                ed0,
+                in_bg0,
+                foc0,
+                wins0,
+                pops0,
+                has_custom_ui,
+                passive_verify,
+            },
             step_settle.as_ref(),
             &mut prev_root,
             is_last,
@@ -2357,36 +3210,73 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
     }
     // Release any foreground lease BEFORE post-batch settle and snapshot walks so focus and the
     // physical cursor return to the user immediately after the last input step.
-    let pre_drop_focus = if ax::alive(c.win.0) { Some(focus_probe(&c)) } else { None };
+    let pre_drop_focus = if ax::alive(c.win.0) {
+        Some(focus_probe(&c))
+    } else {
+        None
+    };
     drop(c.fg.take());
     // After a stop, no long settle: the user wants control back.
-    let settle_spec = if stop::stopped() { Settle { quiet_ms: 0, min_ms: 0, cap_ms: 0 } } else { p.settle };
+    let settle_spec = if stop::stopped() {
+        Settle {
+            quiet_ms: 0,
+            min_ms: 0,
+            cap_ms: 0,
+        }
+    } else {
+        p.settle
+    };
     let settle = c.settle(last_end, settle_spec);
     // Windows the batch opened (a new document, a dialog, a panel).
     let new_wins: Vec<Ax> = ax::children_of(c.ae.0, "AXWindows")
         .into_iter()
         .filter(|w| {
             let id = ax::window_id(w);
-            id != 0 && !before.contains(&id) && ax::attr_str(w.0, "AXRole").as_deref() == Some("AXWindow") && ax::screen_frame(w.0).is_some_and(|f| !f.is_empty())
+            id != 0
+                && !before.contains(&id)
+                && ax::attr_str(w.0, "AXRole").as_deref() == Some("AXWindow")
+                && ax::screen_frame(w.0).is_some_and(|f| !f.is_empty())
         })
         .collect();
     let new_windows: Vec<axle_proto::WindowInfo> = new_wins
         .iter()
-        .map(|w| axle_proto::WindowInfo { title: ax::attr_str(w.0, "AXTitle").unwrap_or_default(), frame: ax::screen_frame(w.0).unwrap_or_default(), cg_window_id: ax::window_id(w) })
+        .map(|w| axle_proto::WindowInfo {
+            title: ax::attr_str(w.0, "AXTitle").unwrap_or_default(),
+            frame: ax::screen_frame(w.0).unwrap_or_default(),
+            cg_window_id: ax::window_id(w),
+        })
         .collect();
     let snapshot = if p.snapshot_after {
-        let win = if ax::alive(c.win.0) { Some(c.win.clone()) } else { ax::main_window(&c.ae) };
+        let win = if ax::alive(c.win.0) {
+            Some(c.win.clone())
+        } else {
+            ax::main_window(&c.ae)
+        };
         // A window the batch opened that became the app's main or focused window (a new
         // document, even in a background app, where none is focused) takes the snapshot. A
         // window that already existed, or a new panel that is neither, does not.
-        let followed = new_wins.iter().find(|w| ax::attr_bool(w.0, "AXMain") == Some(true) || ax::attr_bool(w.0, "AXFocused") == Some(true)).cloned();
+        let followed = new_wins
+            .iter()
+            .find(|w| {
+                ax::attr_bool(w.0, "AXMain") == Some(true)
+                    || ax::attr_bool(w.0, "AXFocused") == Some(true)
+            })
+            .cloned();
         let win = match (followed, win) {
             (Some(f), Some(w)) if ax::window_id(&f) != ax::window_id(&w) => Some(f),
             (f, w) => w.or(f),
         };
         win.map(|w| {
             let mode = policy::mode_for(&c.info).as_str();
-            ax::snapshot_of(c.info.clone(), &c.ae, &w, DEFAULT_MAX_NODES, DEFAULT_MAX_DEPTH, mode).0
+            ax::snapshot_of(
+                c.info.clone(),
+                &c.ae,
+                &w,
+                DEFAULT_MAX_NODES,
+                DEFAULT_MAX_DEPTH,
+                mode,
+            )
+            .0
         })
     } else {
         None
@@ -2396,8 +3286,23 @@ pub fn act(p: &ActParams) -> Result<ActResult, RpcError> {
         std::thread::sleep(Duration::from_millis(60));
         drawn::finish(b)
     });
-    let popups = if ax::alive(c.win.0) { ax::popup_infos(&c.ae, c.info.pid, c.origin()) } else { vec![] };
-    finalize_verifications(&c, &mut results, probes, prev_root.as_ref(), pre_drop_focus.as_ref(), snapshot.as_ref(), pixels.as_ref(), &settle, &new_windows, &popups);
+    let popups = if ax::alive(c.win.0) {
+        ax::popup_infos(&c.ae, c.info.pid, c.origin())
+    } else {
+        vec![]
+    };
+    finalize_verifications(
+        &c,
+        &mut results,
+        probes,
+        prev_root.as_ref(),
+        pre_drop_focus.as_ref(),
+        snapshot.as_ref(),
+        pixels.as_ref(),
+        &settle,
+        &new_windows,
+        &popups,
+    );
     let _ = fence.evaluate(stop::input_epochs());
     let integrity: BatchIntegrity = fence.integrity();
     let test_valid = integrity.is_clean();
@@ -2453,7 +3358,14 @@ struct StepProbe {
 }
 
 fn is_passive_step(s: &Step) -> bool {
-    matches!(s, Step::Read { .. } | Step::WaitFor { .. } | Step::WaitForChange { .. } | Step::Wait { .. } | Step::Raise { .. })
+    matches!(
+        s,
+        Step::Read { .. }
+            | Step::WaitFor { .. }
+            | Step::WaitForChange { .. }
+            | Step::Wait { .. }
+            | Step::Raise { .. }
+    )
 }
 
 fn focus_probe(c: &Ctx) -> FocusProbe {
@@ -2466,21 +3378,36 @@ fn focus_probe(c: &Ctx) -> FocusProbe {
             if secure {
                 (None, None)
             } else {
-                (ax::attr_full_string(f.0, "AXValue"), ax::attr_full_string(f.0, "AXSelectedText"))
+                (
+                    ax::attr_full_string(f.0, "AXValue"),
+                    ax::attr_full_string(f.0, "AXSelectedText"),
+                )
             }
         }
         None => (None, None),
     };
-    FocusProbe { front, el, value, selected }
+    FocusProbe {
+        front,
+        el,
+        value,
+        selected,
+    }
 }
 
 fn window_ids(ae: &Ax) -> Vec<u32> {
-    ax::children_of(ae.0, "AXWindows").iter().map(ax::window_id).filter(|&id| id != 0).collect()
+    ax::children_of(ae.0, "AXWindows")
+        .iter()
+        .map(ax::window_id)
+        .filter(|&id| id != 0)
+        .collect()
 }
 
 fn popup_ids(c: &Ctx) -> Vec<u32> {
     if ax::alive(c.win.0) {
-        ax::popup_infos(&c.ae, c.info.pid, c.origin()).into_iter().map(|p| p.id).collect()
+        ax::popup_infos(&c.ae, c.info.pid, c.origin())
+            .into_iter()
+            .map(|p| p.id)
+            .collect()
     } else {
         Vec::new()
     }
@@ -2503,8 +3430,13 @@ fn target_kind_of(s: &Step) -> TargetKind {
         | Step::Action { target, .. }
         | Step::Focus { target }
         | Step::Read { target, .. } => target_kind_of_target(target),
-        Step::Drag { path, .. } => path.first().map(target_kind_of_target).unwrap_or(TargetKind::Point),
-        Step::Scroll { target: Some(t), .. } | Step::Type { target: Some(t), .. } | Step::Paste { target: Some(t), .. } => target_kind_of_target(t),
+        Step::Drag { path, .. } => path
+            .first()
+            .map(target_kind_of_target)
+            .unwrap_or(TargetKind::Point),
+        Step::Scroll { target: Some(t), .. }
+        | Step::Type { target: Some(t), .. }
+        | Step::Paste { target: Some(t), .. } => target_kind_of_target(t),
         Step::Menu { .. } => TargetKind::MenuPath,
         Step::Scroll { target: None, .. }
         | Step::Key { .. }
@@ -2523,7 +3455,11 @@ fn target_point_of(s: &Step) -> Option<(f64, f64)> {
         _ => None,
     };
     match s {
-        Step::Press { target, .. } | Step::Click { target, .. } | Step::Scroll { target: Some(target), .. } => pt(target),
+        Step::Press { target, .. }
+        | Step::Click { target, .. }
+        | Step::Scroll {
+            target: Some(target), ..
+        } => pt(target),
         Step::Drag { path, .. } => path.first().and_then(pt),
         _ => None,
     }
@@ -2597,12 +3533,10 @@ fn collect_step_probe(
     prev_root: &mut Option<Node>,
     is_last: bool,
 ) -> StepProbe {
-    let action = ActionKind::from_op(s.op()).unwrap_or_else(|| {
-        if matches!(s, Step::WaitForChange { .. }) {
-            ActionKind::WaitFor
-        } else {
-            ActionKind::Action
-        }
+    let action = ActionKind::from_op(s.op()).unwrap_or(if matches!(s, Step::WaitForChange { .. }) {
+        ActionKind::WaitFor
+    } else {
+        ActionKind::Action
     });
     let target = target_kind_of(s);
     let mut ev = StepEvidence {
@@ -2610,7 +3544,10 @@ fn collect_step_probe(
         method: res.method.clone(),
         has_custom_ui: pre.has_custom_ui,
         ax_tree_observed: prev_root.is_some(),
-        in_background: pre.in_bg0 && !res.method.as_deref().is_some_and(|m| m.contains("front") || m.contains("foreground") || m.contains("activate")),
+        in_background: pre.in_bg0
+            && !res.method.as_deref().is_some_and(|m| {
+                m.contains("front") || m.contains("foreground") || m.contains("activate")
+            }),
         target_point: target_point_of(s),
         target_index: res.index,
         chord: match s {
@@ -2625,7 +3562,15 @@ fn collect_step_probe(
     }
 
     if pre.passive_verify {
-        return StepProbe { action, target, ev, foc0: None, pops0: Vec::new(), pending_final_diff: false, passive_verify: true };
+        return StepProbe {
+            action,
+            target,
+            ev,
+            foc0: None,
+            pops0: Vec::new(),
+            pending_final_diff: false,
+            passive_verify: true,
+        };
     }
 
     ev.ax_events = c.obs.as_ref().map_or(0, Observer::events).saturating_sub(pre.ev0);
@@ -2661,7 +3606,9 @@ fn collect_step_probe(
         Step::Paste { .. } => {
             if res.note.contains("already is this text") {
                 ev.intentional_noop = true;
-            } else if res.method.as_deref() == Some("ax_selected_text") || res.note.contains("paste landed") {
+            } else if res.method.as_deref() == Some("ax_selected_text")
+                || res.note.contains("paste landed")
+            {
                 ev.clipboard_confirmed = true;
             }
         }
@@ -2700,13 +3647,24 @@ fn collect_step_probe(
         pending_final_diff = true;
     }
 
-    StepProbe { action, target, ev, foc0: pre.foc0, pops0: pre.pops0, pending_final_diff, passive_verify: false }
+    StepProbe {
+        action,
+        target,
+        ev,
+        foc0: pre.foc0,
+        pops0: pre.pops0,
+        pending_final_diff,
+        passive_verify: false,
+    }
 }
 
 /// Choose a fast inter-step settle window based on whether the step is synchronous in AX.
 pub(crate) fn inter_step_settle_spec(s: &Step, res: &StepResult, batch: Settle) -> Settle {
-    let sync_ax = matches!(s, Step::SelectText { .. } | Step::Raise { .. } | Step::Read { .. })
-        || (matches!(s, Step::SetValue { .. }) && res.method.as_deref() == Some("ax_set_value"));
+    let sync_ax = matches!(
+        s,
+        Step::SelectText { .. } | Step::Raise { .. } | Step::Read { .. }
+    ) || (matches!(s, Step::SetValue { .. })
+        && res.method.as_deref() == Some("ax_set_value"));
     if sync_ax {
         Settle {
             quiet_ms: batch.quiet_ms.min(20),
@@ -2741,8 +3699,8 @@ fn mark_already_satisfied(s: &Step, res: &StepResult, old: &Node, new: &Node, ev
                 if let (Some(o), Some(n)) = (fo.get(ix), fnw.get(ix)) {
                     let radio_or_segment = o.node.role == "AXRadioButton"
                         || o.node.subrole.as_deref().is_some_and(|sr| sr.contains("Segment"));
-                    let already_active = o.node.value.as_deref() == Some("1")
-                        && n.node.value.as_deref() == Some("1");
+                    let already_active =
+                        o.node.value.as_deref() == Some("1") && n.node.value.as_deref() == Some("1");
                     if radio_or_segment && already_active {
                         ev.intentional_noop = true;
                     }
@@ -2816,7 +3774,10 @@ fn finalize_verifications(
                             apply_focus_delta(&mut probe.ev, f0, &f1);
                         }
                     }
-                    let owned_walk = if snapshot.is_some_and(|sn| sn.window.cg_window_id == ax::window_id(&c.win)) || stop::stopped() {
+                    let owned_walk = if snapshot
+                        .is_some_and(|sn| sn.window.cg_window_id == ax::window_id(&c.win))
+                        || stop::stopped()
+                    {
                         None
                     } else {
                         Some(ax::walk(&c.ae, &c.win, DEFAULT_MAX_NODES, DEFAULT_MAX_DEPTH))
@@ -2829,7 +3790,10 @@ fn finalize_verifications(
                         probe.ev.apply_diff(summarize_diff(old, new));
                         if let Some(res) = results.get(last_idx) {
                             let step_kind = probe.action;
-                            if step_kind == ActionKind::SetValue && res.method.as_deref() == Some("ax_set_value") && probe.ev.ax_diff_total() == 0 {
+                            if step_kind == ActionKind::SetValue
+                                && res.method.as_deref() == Some("ax_set_value")
+                                && probe.ev.ax_diff_total() == 0
+                            {
                                 probe.ev.intentional_noop = true;
                             } else if step_kind == ActionKind::Press && probe.ev.ax_diff_total() == 0 {
                                 if let Some(ix) = res.index {
@@ -2837,7 +3801,10 @@ fn finalize_verifications(
                                     let fnw = flatten(new);
                                     if let (Some(o), Some(n)) = (fo.get(ix), fnw.get(ix)) {
                                         let radio_or_segment = o.node.role == "AXRadioButton"
-                                            || o.node.subrole.as_deref().is_some_and(|sr| sr.contains("Segment"));
+                                            || o.node
+                                                .subrole
+                                                .as_deref()
+                                                .is_some_and(|sr| sr.contains("Segment"));
                                         let already_active = o.node.value.as_deref() == Some("1")
                                             && n.node.value.as_deref() == Some("1");
                                         if radio_or_segment && already_active {
@@ -2876,7 +3843,10 @@ fn finalize_verifications(
             }
             if changed == 0 {
                 probe.ev.pixel_changes = Some(0);
-            } else if matches!(probe.target, TargetKind::Point | TargetKind::OcrText) || probe.ev.has_custom_ui || probe.ev.ax_diff_total() == 0 {
+            } else if matches!(probe.target, TargetKind::Point | TargetKind::OcrText)
+                || probe.ev.has_custom_ui
+                || probe.ev.ax_diff_total() == 0
+            {
                 probe.ev.pixel_changes = Some(changed);
             }
         }
@@ -2897,26 +3867,93 @@ mod verify_tests {
 
     #[test]
     fn step_target_classification_and_passive_detection() {
-        let q = Target::Query(Query { text: Some("Save".into()), ..Default::default() });
+        let q = Target::Query(Query {
+            text: Some("Save".into()),
+            ..Default::default()
+        });
         let pt = Target::Point { x: 120.0, y: 80.0 };
-        let ocr = Target::Text(TextTarget { text: "SpikePart".into(), ..Default::default() });
+        let ocr = Target::Text(TextTarget {
+            text: "SpikePart".into(),
+            ..Default::default()
+        });
 
-        assert_eq!(target_kind_of(&Step::Press { target: q.clone(), front: false }), TargetKind::AxElement);
-        assert_eq!(target_kind_of(&Step::Click { target: pt.clone(), button: Button::Left, count: 1, modifiers: vec![], hold_ms: 0 }), TargetKind::Point);
-        assert_eq!(target_point_of(&Step::Click { target: pt, button: Button::Left, count: 1, modifiers: vec![], hold_ms: 0 }), Some((120.0, 80.0)));
-        assert_eq!(target_kind_of(&Step::Click { target: ocr, button: Button::Left, count: 1, modifiers: vec![], hold_ms: 0 }), TargetKind::OcrText);
-        assert_eq!(target_kind_of(&Step::Menu { path: vec!["File".into(), "Save".into()] }), TargetKind::MenuPath);
-        assert_eq!(target_kind_of(&Step::Key { chord: "cmd+s".into(), repeat: 1, front: false }), TargetKind::WindowOrFocus);
+        assert_eq!(
+            target_kind_of(&Step::Press {
+                target: q.clone(),
+                front: false
+            }),
+            TargetKind::AxElement
+        );
+        assert_eq!(
+            target_kind_of(&Step::Click {
+                target: pt.clone(),
+                button: Button::Left,
+                count: 1,
+                modifiers: vec![],
+                hold_ms: 0
+            }),
+            TargetKind::Point
+        );
+        assert_eq!(
+            target_point_of(&Step::Click {
+                target: pt,
+                button: Button::Left,
+                count: 1,
+                modifiers: vec![],
+                hold_ms: 0
+            }),
+            Some((120.0, 80.0))
+        );
+        assert_eq!(
+            target_kind_of(&Step::Click {
+                target: ocr,
+                button: Button::Left,
+                count: 1,
+                modifiers: vec![],
+                hold_ms: 0
+            }),
+            TargetKind::OcrText
+        );
+        assert_eq!(
+            target_kind_of(&Step::Menu {
+                path: vec!["File".into(), "Save".into()]
+            }),
+            TargetKind::MenuPath
+        );
+        assert_eq!(
+            target_kind_of(&Step::Key {
+                chord: "cmd+s".into(),
+                repeat: 1,
+                front: false
+            }),
+            TargetKind::WindowOrFocus
+        );
 
-        assert!(is_passive_step(&Step::Read { target: q, tail: None, head: None }));
+        assert!(is_passive_step(&Step::Read {
+            target: q,
+            tail: None,
+            head: None
+        }));
         assert!(is_passive_step(&Step::Wait { ms: 100 }));
         assert!(is_passive_step(&Step::Raise { stay: false }));
-        let wc = Step::WaitForChange { watch: axle_proto::WatchKind::TextAppear { text: "SecretWord".into() }, timeout_ms: Some(5000) };
+        let wc = Step::WaitForChange {
+            watch: axle_proto::WatchKind::TextAppear {
+                text: "SecretWord".into(),
+            },
+            timeout_ms: Some(5000),
+        };
         assert!(is_passive_step(&wc));
         assert_eq!(target_kind_of(&wc), TargetKind::WindowOrFocus);
         let ld = log_detail(&wc);
-        assert!(!ld.contains("SecretWord"), "wait_for_change log_detail must not leak raw text: {ld}");
-        assert!(!is_passive_step(&Step::Key { chord: "return".into(), repeat: 1, front: false }));
+        assert!(
+            !ld.contains("SecretWord"),
+            "wait_for_change log_detail must not leak raw text: {ld}"
+        );
+        assert!(!is_passive_step(&Step::Key {
+            chord: "return".into(),
+            repeat: 1,
+            front: false
+        }));
     }
 
     #[test]
@@ -2927,56 +3964,155 @@ mod verify_tests {
         tf.focused = true;
         root.children.push(tf);
 
-        let sv = Step::SetValue { target: Target::Query(Query::default()), value: "same".into() };
-        let res = StepResult { op: "set_value".into(), ok: true, method: Some("ax_set_value".into()), index: Some(1), resolved: None, note: String::new(), text: None, error: None, verification: None, ms: 2 };
-        let mut ev = StepEvidence { ax_tree_observed: true, ..Default::default() };
+        let sv = Step::SetValue {
+            target: Target::Query(Query::default()),
+            value: "same".into(),
+        };
+        let res = StepResult {
+            op: "set_value".into(),
+            ok: true,
+            method: Some("ax_set_value".into()),
+            index: Some(1),
+            resolved: None,
+            note: String::new(),
+            text: None,
+            error: None,
+            verification: None,
+            ms: 2,
+        };
+        let mut ev = StepEvidence {
+            ax_tree_observed: true,
+            ..Default::default()
+        };
         mark_already_satisfied(&sv, &res, &root, &root, &mut ev);
         assert!(ev.intentional_noop);
-        assert_eq!(classify_step(ActionKind::SetValue, TargetKind::AxElement, &ev).status, axle_core::VerificationStatus::Confirmed);
+        assert_eq!(
+            classify_step(ActionKind::SetValue, TargetKind::AxElement, &ev).status,
+            axle_core::VerificationStatus::Confirmed
+        );
 
-        let foc = Step::Focus { target: Target::Query(Query::default()) };
-        let res_f = StepResult { op: "focus".into(), ok: true, method: Some("ax_focused".into()), index: Some(1), resolved: None, note: String::new(), text: None, error: None, verification: None, ms: 2 };
-        let mut ev_f = StepEvidence { ax_tree_observed: true, ..Default::default() };
+        let foc = Step::Focus {
+            target: Target::Query(Query::default()),
+        };
+        let res_f = StepResult {
+            op: "focus".into(),
+            ok: true,
+            method: Some("ax_focused".into()),
+            index: Some(1),
+            resolved: None,
+            note: String::new(),
+            text: None,
+            error: None,
+            verification: None,
+            ms: 2,
+        };
+        let mut ev_f = StepEvidence {
+            ax_tree_observed: true,
+            ..Default::default()
+        };
         mark_already_satisfied(&foc, &res_f, &root, &root, &mut ev_f);
         assert!(ev_f.intentional_noop);
-        assert_eq!(classify_step(ActionKind::Focus, TargetKind::AxElement, &ev_f).status, axle_core::VerificationStatus::Confirmed);
+        assert_eq!(
+            classify_step(ActionKind::Focus, TargetKind::AxElement, &ev_f).status,
+            axle_core::VerificationStatus::Confirmed
+        );
     }
 
     #[test]
     fn focus_delta_requires_same_element_for_value_and_matching_activation_for_presence() {
         // Moving focus to a DIFFERENT existing text field sets focus_changed, NOT target_value_changed.
         let mut ev = StepEvidence::default();
-        apply_focus_values(&mut ev, true, true, true, false, Some("old field"), Some("other field"), None, None);
+        apply_focus_values(
+            &mut ev,
+            true,
+            true,
+            true,
+            false,
+            Some("old field"),
+            Some("other field"),
+            None,
+            None,
+        );
         assert_eq!(ev.focus_changed, Some(true));
         assert_eq!(ev.target_value_changed, None);
 
         // Moving focus from None to an existing field in same activation sets focus_changed, NOT target_value_changed.
         let mut ev = StepEvidence::default();
-        apply_focus_values(&mut ev, true, false, true, false, None, Some("existing"), None, None);
+        apply_focus_values(
+            &mut ev,
+            true,
+            false,
+            true,
+            false,
+            None,
+            Some("existing"),
+            None,
+            None,
+        );
         assert_eq!(ev.focus_changed, Some(true));
         assert_eq!(ev.target_value_changed, None);
 
         // Same element whose value actually changed sets target_value_changed without focus_changed.
         let mut ev = StepEvidence::default();
-        apply_focus_values(&mut ev, true, true, true, true, Some("before"), Some("after"), None, None);
+        apply_focus_values(
+            &mut ev,
+            true,
+            true,
+            true,
+            true,
+            Some("before"),
+            Some("after"),
+            None,
+            None,
+        );
         assert_eq!(ev.focus_changed, None);
         assert_eq!(ev.target_value_changed, Some(true));
 
         // Same element whose selection changed sets focus_changed (selection delta) without value delta.
         let mut ev = StepEvidence::default();
-        apply_focus_values(&mut ev, true, true, true, true, Some("hello world"), Some("hello world"), None, Some("hello"));
+        apply_focus_values(
+            &mut ev,
+            true,
+            true,
+            true,
+            true,
+            Some("hello world"),
+            Some("hello world"),
+            None,
+            Some("hello"),
+        );
         assert_eq!(ev.focus_changed, Some(true));
         assert_eq!(ev.target_value_changed, None);
 
         // Mismatched activation (background None -> foreground Some) must NOT false-positive focus or value change.
         let mut ev = StepEvidence::default();
-        apply_focus_values(&mut ev, false, false, true, false, None, Some("existing"), None, None);
+        apply_focus_values(
+            &mut ev,
+            false,
+            false,
+            true,
+            false,
+            None,
+            Some("existing"),
+            None,
+            None,
+        );
         assert_eq!(ev.focus_changed, None);
         assert_eq!(ev.target_value_changed, None);
 
         // Mismatched activation (foreground Some -> background None) must NOT false-positive.
         let mut ev = StepEvidence::default();
-        apply_focus_values(&mut ev, false, true, false, false, Some("existing"), None, None, None);
+        apply_focus_values(
+            &mut ev,
+            false,
+            true,
+            false,
+            false,
+            Some("existing"),
+            None,
+            None,
+            None,
+        );
         assert_eq!(ev.focus_changed, None);
         assert_eq!(ev.target_value_changed, None);
     }
@@ -3002,8 +4138,14 @@ mod verify_tests {
 
     #[test]
     fn effective_input_policy_routes_background_vs_front_use_mode() {
-        let active = IdleDecision::UserActive { idle_secs: 0.2, threshold_secs: 3.0 };
-        let idle = IdleDecision::Idle { idle_secs: 10.0, threshold_secs: 3.0 };
+        let active = IdleDecision::UserActive {
+            idle_secs: 0.2,
+            threshold_secs: 3.0,
+        };
+        let idle = IdleDecision::Idle {
+            idle_secs: 10.0,
+            threshold_secs: 3.0,
+        };
 
         // Background mode: protects active user, keeps background-first ordering when available.
         let bg_active = effective_input_policy(UseMode::Background, false, false, true, active);
@@ -3032,11 +4174,19 @@ mod verify_tests {
         let mut canvas = Node::new("AXGroup");
         canvas.frame = Some(axle_core::Rect::new(10.0, 20.0, 100.0, 40.0));
         canvas.enabled = true;
-        let bg_plan = plan_input(&Intent::Press, Some(&canvas), effective_input_policy(UseMode::Background, false, false, false, active));
+        let bg_plan = plan_input(
+            &Intent::Press,
+            Some(&canvas),
+            effective_input_policy(UseMode::Background, false, false, false, active),
+        );
         assert!(bg_plan.methods.is_empty());
         assert!(bg_plan.foreground_blocked.is_some());
 
-        let front_plan = plan_input(&Intent::Press, Some(&canvas), effective_input_policy(UseMode::Front, false, false, false, active));
+        let front_plan = plan_input(
+            &Intent::Press,
+            Some(&canvas),
+            effective_input_policy(UseMode::Front, false, false, false, active),
+        );
         assert_eq!(front_plan.methods, vec![Method::ForegroundClick]);
         assert_eq!(front_plan.foreground_blocked, None);
     }
@@ -3066,9 +4216,25 @@ mod verify_tests {
         assert!(!signed_pointer_effect_confirmed(2, AuthOutcome::Attached, 0));
         assert!(signed_pointer_effect_confirmed(2, AuthOutcome::Attached, 1));
         assert!(!signed_pointer_effect_confirmed(0, AuthOutcome::Attached, 5));
-        assert!(!signed_pointer_effect_confirmed(2, AuthOutcome::DelegatedToWindowServer, 0));
-        assert!(signed_pointer_effect_confirmed(2, AuthOutcome::DelegatedToWindowServer, 1));
-        assert!(!signed_pointer_effect_confirmed(2, AuthOutcome::Unavailable("missing"), 0));
-        assert!(signed_pointer_effect_confirmed(2, AuthOutcome::Unavailable("missing"), 2));
+        assert!(!signed_pointer_effect_confirmed(
+            2,
+            AuthOutcome::DelegatedToWindowServer,
+            0
+        ));
+        assert!(signed_pointer_effect_confirmed(
+            2,
+            AuthOutcome::DelegatedToWindowServer,
+            1
+        ));
+        assert!(!signed_pointer_effect_confirmed(
+            2,
+            AuthOutcome::Unavailable("missing"),
+            0
+        ));
+        assert!(signed_pointer_effect_confirmed(
+            2,
+            AuthOutcome::Unavailable("missing"),
+            2
+        ));
     }
 }

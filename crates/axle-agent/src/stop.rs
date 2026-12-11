@@ -20,7 +20,10 @@ use std::time::{Duration, Instant};
 
 use core_foundation::base::TCFType;
 use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
-use core_graphics::event::{CGEvent, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, CallbackResult, EventField};
+use core_graphics::event::{
+    CGEvent, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
+    CallbackResult, EventField,
+};
 
 use axle_core::integrity::{ExpectedEventRegistry, InputEpochsSnapshot};
 use axle_proto::Button;
@@ -124,7 +127,11 @@ pub(crate) struct PauseController {
 
 impl PauseController {
     pub const fn new() -> Self {
-        Self { flag: AtomicBool::new(false), mu: Mutex::new(false), cv: Condvar::new() }
+        Self {
+            flag: AtomicBool::new(false),
+            mu: Mutex::new(false),
+            cv: Condvar::new(),
+        }
     }
 
     pub fn is_paused(&self) -> bool {
@@ -350,7 +357,14 @@ pub fn resume() {
 /// when idle (`ACTIVE == false`); clearing/resuming is always allowed. Returns the new paused state.
 pub fn toggle_pause() -> bool {
     let now_paused = PAUSE.toggle_if(|| ACTIVE.load(Ordering::SeqCst));
-    logf!("{}", if now_paused { "pause requested (toggle)" } else { "resume requested (toggle)" });
+    logf!(
+        "{}",
+        if now_paused {
+            "pause requested (toggle)"
+        } else {
+            "resume requested (toggle)"
+        }
+    );
     crate::overlay::set_paused(now_paused);
     crate::menubar::set_paused(now_paused);
     now_paused
@@ -389,7 +403,10 @@ pub fn request(why: &str) -> bool {
 }
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 pub fn script_armed() -> bool {
@@ -531,7 +548,11 @@ fn tap_enable(on: bool) {
 /// just reset by that dead agent's synthetic hold/release rather than a physical user; seed as
 /// idle so crash recovery never self-poisons the next batch (the live tap still catches any real
 /// user input immediately).
-pub(crate) fn seed_last_user_ms(seed_now: u64, os_hid_idle_secs: Option<f64>, had_held_marker: bool) -> u64 {
+pub(crate) fn seed_last_user_ms(
+    seed_now: u64,
+    os_hid_idle_secs: Option<f64>,
+    had_held_marker: bool,
+) -> u64 {
     let init_idle_ms = if had_held_marker {
         60_000u64.min(seed_now.saturating_sub(1))
     } else {
@@ -578,7 +599,10 @@ pub fn ensure_tap() {
             CGEventType::ScrollWheel,
         ];
         let make_cb = move || {
-            move |_proxy: core_graphics::event::CGEventTapProxy, ty: CGEventType, ev: &CGEvent| -> CallbackResult {
+            move |_proxy: core_graphics::event::CGEventTapProxy,
+                  ty: CGEventType,
+                  ev: &CGEvent|
+                  -> CallbackResult {
                 match ty {
                     CGEventType::TapDisabledByTimeout => {
                         bump_monitor_fault("CGEventTap disabled by timeout");
@@ -592,7 +616,8 @@ pub fn ensure_tap() {
                     }
                     _ => {
                         let now = mono_ms_now();
-                        let src_pid = ev.get_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID);
+                        let src_pid =
+                            ev.get_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID);
                         let user_data = ev.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA);
                         let matched_expected = expected_events()
                             .try_lock()
@@ -611,19 +636,28 @@ pub fn ensure_tap() {
                                     | CGEventType::LeftMouseDragged
                                     | CGEventType::RightMouseDragged
                                     | CGEventType::OtherMouseDragged => {
-                                        let dx = ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X);
-                                        let dy = ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y);
+                                        let dx =
+                                            ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_X);
+                                        let dy =
+                                            ev.get_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y);
                                         // Phase 3: zero 8pt threshold — any non-zero physical motion increments epoch.
                                         if dx != 0 || dy != 0 {
                                             EPOCH_PHYSICAL_MOTION.fetch_add(1, Ordering::SeqCst);
                                         }
                                     }
                                     CGEventType::ScrollWheel => {
-                                        let scroll_phase = ev.get_integer_value_field(FIELD_SCROLL_PHASE);
-                                        let momentum_phase = ev.get_integer_value_field(FIELD_MOMENTUM_PHASE);
-                                        let d1 = ev.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1);
-                                        let d2 = ev.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2);
-                                        if scroll_phase != 0 || momentum_phase != 0 || d1 != 0 || d2 != 0 {
+                                        let scroll_phase =
+                                            ev.get_integer_value_field(FIELD_SCROLL_PHASE);
+                                        let momentum_phase =
+                                            ev.get_integer_value_field(FIELD_MOMENTUM_PHASE);
+                                        let d1 = ev.get_integer_value_field(
+                                            EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1,
+                                        );
+                                        let d2 = ev.get_integer_value_field(
+                                            EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2,
+                                        );
+                                        if scroll_phase != 0 || momentum_phase != 0 || d1 != 0 || d2 != 0
+                                        {
                                             EPOCH_EXTERNAL_INPUT.fetch_add(1, Ordering::SeqCst);
                                         }
                                     }
@@ -639,7 +673,10 @@ pub fn ensure_tap() {
                         if matches!(ty, CGEventType::KeyDown) && origin != TapEventOrigin::Axle {
                             let active = ACTIVE.load(Ordering::SeqCst);
                             let script = script_armed();
-                            if (active || script) && ev.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) == ESC_KEYCODE {
+                            if (active || script)
+                                && ev.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE)
+                                    == ESC_KEYCODE
+                            {
                                 if active {
                                     STOP.store(true, Ordering::SeqCst);
                                 }
@@ -682,7 +719,10 @@ pub fn ensure_tap() {
             Ok(tap) => {
                 let port = tap.mach_port().as_concrete_TypeRef() as *mut c_void;
                 TAP_PORT.store(port, Ordering::SeqCst);
-                let src = tap.mach_port().create_runloop_source(0).expect("run loop source for the Esc tap");
+                let src = tap
+                    .mach_port()
+                    .create_runloop_source(0)
+                    .expect("run loop source for the Esc tap");
                 CFRunLoop::get_current().add_source(&src, unsafe { kCFRunLoopCommonModes });
                 unsafe { CGEventTapEnable(port, true) };
                 IDLE_TAP_ACTIVE.store(true, Ordering::Release);
@@ -696,7 +736,11 @@ pub fn ensure_tap() {
         }
     });
     let ok = rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false);
-    *TAP_STATE.lock().unwrap() = if ok { TapState::Ready } else { TapState::Unavailable };
+    *TAP_STATE.lock().unwrap() = if ok {
+        TapState::Ready
+    } else {
+        TapState::Unavailable
+    };
     if ok {
         logf!("Esc kill switch and real-user idle tracker ready (session event tap)");
     } else {
@@ -748,7 +792,9 @@ fn parse_marker(s: &str) -> (u64, Option<(Button, f64, f64)>) {
                 _ => None,
             };
         } else if let Some(v) = part.strip_prefix("at=") {
-            at = v.split_once(',').and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?)));
+            at = v
+                .split_once(',')
+                .and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?)));
         }
     }
     let held = match (button, at) {
@@ -761,7 +807,9 @@ fn parse_marker(s: &str) -> (u64, Option<(Button, f64, f64)>) {
 /// At agent start: release exactly what a previous agent recorded holding (it died mid-hold).
 pub fn release_recorded() {
     let p = marker();
-    let Ok(s) = std::fs::read_to_string(&p) else { return };
+    let Ok(s) = std::fs::read_to_string(&p) else {
+        return;
+    };
     let (flags, button) = parse_marker(&s);
     crate::input::release_held(flags, button);
     let _ = std::fs::remove_file(&p);
@@ -774,8 +822,14 @@ mod tests {
 
     #[test]
     fn the_marker_round_trips() {
-        assert_eq!(parse_marker("flags=0x100000 button=left at=300,1068\n"), (0x100000, Some((Button::Left, 300.0, 1068.0))));
-        assert_eq!(parse_marker("flags=0x20000 button=right at=5,6"), (0x20000, Some((Button::Right, 5.0, 6.0))));
+        assert_eq!(
+            parse_marker("flags=0x100000 button=left at=300,1068\n"),
+            (0x100000, Some((Button::Left, 300.0, 1068.0)))
+        );
+        assert_eq!(
+            parse_marker("flags=0x20000 button=right at=5,6"),
+            (0x20000, Some((Button::Right, 5.0, 6.0)))
+        );
         assert_eq!(parse_marker("flags=0x80000\n"), (0x80000, None));
         assert_eq!(parse_marker("garbage"), (0, None));
     }
@@ -783,41 +837,67 @@ mod tests {
     #[test]
     fn classify_tap_event_distinguishes_axle_hardware_and_other_synthetic() {
         // Explicit AXLE_EVENT_USER_DATA tag wins even if src_pid is 0 or foreign.
-        assert_eq!(classify_tap_event(0, AXLE_EVENT_USER_DATA, 1234), TapEventOrigin::Axle);
-        assert_eq!(classify_tap_event(9999, AXLE_EVENT_USER_DATA, 1234), TapEventOrigin::Axle);
+        assert_eq!(
+            classify_tap_event(0, AXLE_EVENT_USER_DATA, 1234),
+            TapEventOrigin::Axle
+        );
+        assert_eq!(
+            classify_tap_event(9999, AXLE_EVENT_USER_DATA, 1234),
+            TapEventOrigin::Axle
+        );
         // Own PID is Axle even if user_data was stripped or 0.
         assert_eq!(classify_tap_event(1234, 0, 1234), TapEventOrigin::Axle);
         // Hardware HID events have src_pid == 0 and no Axle watermark.
         assert_eq!(classify_tap_event(0, 0, 1234), TapEventOrigin::HardwareUser);
         // Synthetic events from another process (e.g. gate-helper esc) are neither Axle nor hardware.
-        assert_eq!(classify_tap_event(5555, 0, 1234), TapEventOrigin::OtherProcessSynthetic);
+        assert_eq!(
+            classify_tap_event(5555, 0, 1234),
+            TapEventOrigin::OtherProcessSynthetic
+        );
     }
 
     #[test]
     fn effective_idle_ignores_axle_self_poisoning_but_catches_real_user() {
         // User has been idle for 30s; Axle posted 0.05s ago which reset the OS counter to 0.05s.
         let idle = compute_effective_idle_secs(true, Some(30.0), Some(0.05), Some(0.05));
-        assert!((idle - 30.0).abs() < 1e-6, "Axle's own post must not poison idle: got {idle}");
+        assert!(
+            (idle - 30.0).abs() < 1e-6,
+            "Axle's own post must not poison idle: got {idle}"
+        );
 
         // Delivery jitter: OS counter shows 0.0s, synthetic post was recorded 0.1s ago (within grace).
         let jitter = compute_effective_idle_secs(true, Some(15.0), Some(0.0), Some(0.10));
-        assert!((jitter - 15.0).abs() < 1e-6, "grace window should absorb post jitter: got {jitter}");
+        assert!(
+            (jitter - 15.0).abs() < 1e-6,
+            "grace window should absorb post jitter: got {jitter}"
+        );
 
         // Real physical user typed 0.02s ago: tap immediately drops tap_idle to 0.02s even right after a synthetic post.
         let real_user = compute_effective_idle_secs(true, Some(0.02), Some(0.02), Some(0.05));
-        assert!((real_user - 0.02).abs() < 1e-6, "real user input must trigger immediately: got {real_user}");
+        assert!(
+            (real_user - 0.02).abs() < 1e-6,
+            "real user input must trigger immediately: got {real_user}"
+        );
 
         // Exotic physical HID event outside tap mask occurred 0.1s ago while last synthetic post was 5s ago.
         let exotic = compute_effective_idle_secs(true, Some(40.0), Some(0.1), Some(5.0));
-        assert!((exotic - 0.1).abs() < 1e-6, "fresh non-synthetic OS event must still lower idle: got {exotic}");
+        assert!(
+            (exotic - 0.1).abs() < 1e-6,
+            "fresh non-synthetic OS event must still lower idle: got {exotic}"
+        );
 
         // When no synthetic post happened at all, take min(tap_idle, os_idle).
         let no_syn = compute_effective_idle_secs(true, Some(40.0), Some(1.2), None);
         assert!((no_syn - 1.2).abs() < 1e-6);
 
         // When tap is inactive (headless / no tap), fall back to OS idle safely.
-        assert!((compute_effective_idle_secs(false, Some(50.0), Some(0.4), Some(0.4)) - 0.4).abs() < 1e-6);
-        assert_eq!(compute_effective_idle_secs(false, None, Some(f64::NAN), None), 0.0);
+        assert!(
+            (compute_effective_idle_secs(false, Some(50.0), Some(0.4), Some(0.4)) - 0.4).abs() < 1e-6
+        );
+        assert_eq!(
+            compute_effective_idle_secs(false, None, Some(f64::NAN), None),
+            0.0
+        );
         assert_eq!(compute_effective_idle_secs(true, Some(-1.0), None, None), 0.0);
     }
 
@@ -864,7 +944,10 @@ mod tests {
             let _ = tx.send(res);
         });
         // Confirm worker is actually blocked while paused.
-        assert!(rx.recv_timeout(Duration::from_millis(40)).is_err(), "worker must remain blocked while paused");
+        assert!(
+            rx.recv_timeout(Duration::from_millis(40)).is_err(),
+            "worker must remain blocked while paused"
+        );
         assert!(!gate.toggle_if(|| active_flag.load(Ordering::SeqCst)));
         assert!(!gate.is_paused());
         assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap());
@@ -880,12 +963,18 @@ mod tests {
             let res = g2.wait_while_paused(|| s2.load(Ordering::SeqCst));
             let _ = tx2.send(res);
         });
-        assert!(rx2.recv_timeout(Duration::from_millis(40)).is_err(), "worker must block while paused");
+        assert!(
+            rx2.recv_timeout(Duration::from_millis(40)).is_err(),
+            "worker must block while paused"
+        );
         let t0 = Instant::now();
         stopped_flag.store(true, Ordering::SeqCst);
         gate.wake_on_stop();
         assert!(!rx2.recv_timeout(Duration::from_secs(1)).unwrap());
-        assert!(t0.elapsed() < Duration::from_millis(250), "Esc/stop wakeup must be immediate");
+        assert!(
+            t0.elapsed() < Duration::from_millis(250),
+            "Esc/stop wakeup must be immediate"
+        );
         assert!(!gate.is_paused(), "stop must clear paused state");
         h2.join().unwrap();
 
@@ -930,7 +1019,10 @@ mod tests {
             t_drop.join().unwrap();
             t_click.join().unwrap();
             assert!(!active.load(Ordering::SeqCst));
-            assert!(!gate.is_paused(), "concurrent Batch::drop + Pause click must NEVER leave PAUSE=true while idle");
+            assert!(
+                !gate.is_paused(),
+                "concurrent Batch::drop + Pause click must NEVER leave PAUSE=true while idle"
+            );
         }
     }
 }

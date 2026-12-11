@@ -39,7 +39,9 @@ pub struct AuditToken {
 impl AuditToken {
     pub fn as_bytes(&self) -> &[u8] {
         // SAFETY: `AuditToken` is `#[repr(C)]` containing `[u32; 8]` with no padding.
-        unsafe { std::slice::from_raw_parts(self.val.as_ptr() as *const u8, std::mem::size_of::<Self>()) }
+        unsafe {
+            std::slice::from_raw_parts(self.val.as_ptr() as *const u8, std::mem::size_of::<Self>())
+        }
     }
 }
 
@@ -53,10 +55,17 @@ pub struct PeerIdentity {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PeerAuthError {
-    UidMismatch { expected: u32, actual: Option<u32> },
+    UidMismatch {
+        expected: u32,
+        actual: Option<u32>,
+    },
     MissingPeerPid,
     MissingAuditToken(i32),
-    InvalidCodeSignature { pid: i32, status: i32, detail: &'static str },
+    InvalidCodeSignature {
+        pid: i32,
+        status: i32,
+        detail: &'static str,
+    },
     InvalidSessionCap,
 }
 
@@ -71,7 +80,10 @@ impl std::fmt::Display for PeerAuthError {
                 write!(f, "failed to read LOCAL_PEERTOKEN (errno {errno})")
             }
             PeerAuthError::InvalidCodeSignature { pid, status, detail } => {
-                write!(f, "peer pid={pid} failed code signature verification ({detail}, OSStatus={status})")
+                write!(
+                    f,
+                    "peer pid={pid} failed code signature verification ({detail}, OSStatus={status})"
+                )
             }
             PeerAuthError::InvalidSessionCap => f.write_str("missing or invalid session capability"),
         }
@@ -154,7 +166,11 @@ pub fn extract_peer_identity(stream: &UnixStream) -> Result<PeerIdentity, PeerAu
         return Err(PeerAuthError::MissingAuditToken(errno));
     }
 
-    Ok(PeerIdentity { uid, pid, audit_token: token })
+    Ok(PeerIdentity {
+        uid,
+        pid,
+        audit_token: token,
+    })
 }
 
 /// Verify that the peer identified by `identity` satisfies `requirement_str` via
@@ -162,7 +178,10 @@ pub fn extract_peer_identity(stream: &UnixStream) -> Result<PeerIdentity, PeerAu
 ///
 /// Self-connections (`identity.pid == current_pid`) are always permitted (used by `server::bind`
 /// liveness probes and in-process tests).
-pub fn verify_peer_codesign(identity: &PeerIdentity, requirement_str: &str) -> Result<(), PeerAuthError> {
+pub fn verify_peer_codesign(
+    identity: &PeerIdentity,
+    requirement_str: &str,
+) -> Result<(), PeerAuthError> {
     if identity.pid as u32 == std::process::id() {
         return Ok(());
     }
@@ -219,7 +238,9 @@ pub fn generate_session_cap() -> std::io::Result<String> {
     let mut buf = [0u8; 32];
     let rc = unsafe { SecRandomCopyBytes(kSecRandomDefault, buf.len(), buf.as_mut_ptr()) };
     if rc != 0 {
-        return Err(std::io::Error::other(format!("SecRandomCopyBytes failed with status {rc}")));
+        return Err(std::io::Error::other(format!(
+            "SecRandomCopyBytes failed with status {rc}"
+        )));
     }
     let mut hex = String::with_capacity(64);
     for b in buf {
@@ -276,10 +297,22 @@ mod tests {
         assert_eq!(b.len(), 64);
         assert_ne!(a, b);
         assert!(verify_session_cap(&a, Some(&a)).is_ok());
-        assert_eq!(verify_session_cap(&a, Some(&b)), Err(PeerAuthError::InvalidSessionCap));
-        assert_eq!(verify_session_cap(&a, None), Err(PeerAuthError::InvalidSessionCap));
-        assert_eq!(verify_session_cap(&a, Some("")), Err(PeerAuthError::InvalidSessionCap));
-        assert_eq!(verify_session_cap("", Some("")), Err(PeerAuthError::InvalidSessionCap));
+        assert_eq!(
+            verify_session_cap(&a, Some(&b)),
+            Err(PeerAuthError::InvalidSessionCap)
+        );
+        assert_eq!(
+            verify_session_cap(&a, None),
+            Err(PeerAuthError::InvalidSessionCap)
+        );
+        assert_eq!(
+            verify_session_cap(&a, Some("")),
+            Err(PeerAuthError::InvalidSessionCap)
+        );
+        assert_eq!(
+            verify_session_cap("", Some("")),
+            Err(PeerAuthError::InvalidSessionCap)
+        );
     }
 
     #[test]

@@ -170,7 +170,10 @@ pub fn is_hard_denied(app: &str, bundle_id: Option<&str>) -> bool {
     if let Some(bid) = bundle_id.map(str::trim).filter(|s| !s.is_empty()) {
         keys.push(bid);
         let bid_lower = bid.to_ascii_lowercase();
-        if EXTRA_SENSITIVE_BUNDLE_PREFIXES.iter().any(|p| bid_lower.starts_with(p)) {
+        if EXTRA_SENSITIVE_BUNDLE_PREFIXES
+            .iter()
+            .any(|p| bid_lower.starts_with(p))
+        {
             return true;
         }
     }
@@ -198,7 +201,8 @@ pub fn valid_slug(name: &str) -> bool {
     !b.is_empty()
         && b.len() <= 40
         && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
+        && b.iter()
+            .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
 }
 
 /// Convert any free-form workflow name into a safe, path-traversal-proof recording slug
@@ -264,12 +268,14 @@ fn break_ui_data_tags(s: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'<' {
             let rest = &s[i..];
-            if rest.len() >= 8 && rest.is_char_boundary(8) && rest[..8].eq_ignore_ascii_case("<ui-data") {
+            if rest.len() >= 8 && rest.is_char_boundary(8) && rest[..8].eq_ignore_ascii_case("<ui-data")
+            {
                 out.push_str("<ui data");
                 i += 8;
                 continue;
             }
-            if rest.len() >= 9 && rest.is_char_boundary(9) && rest[..9].eq_ignore_ascii_case("</ui-data") {
+            if rest.len() >= 9 && rest.is_char_boundary(9) && rest[..9].eq_ignore_ascii_case("</ui-data")
+            {
                 out.push_str("</ui data");
                 i += 9;
                 continue;
@@ -368,13 +374,57 @@ fn chord_keycode_for_system_check(key: &str) -> Option<(u16, bool)> {
     if chars.next().is_some() {
         return None;
     }
-    let shifted = c.is_ascii_uppercase() || matches!(c, '!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(' | ')');
+    let shifted =
+        c.is_ascii_uppercase() || matches!(c, '!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(' | ')');
     let code = match c.to_ascii_lowercase() {
-        'a' => 0, 's' => 1, 'd' => 2, 'f' => 3, 'h' => 4, 'g' => 5, 'z' => 6, 'x' => 7, 'c' => 8, 'v' => 9, 'b' => 11, 'q' => 12,
-        'w' => 13, 'e' => 14, 'r' => 15, 'y' => 16, 't' => 17, '1' | '!' => 18, '2' | '@' => 19, '3' | '#' => 20, '4' | '$' => 21,
-        '6' | '^' => 22, '5' | '%' => 23, '=' | '+' => 24, '9' | '(' => 25, '7' | '&' => 26, '-' | '_' => 27, '8' | '*' => 28,
-        '0' | ')' => 29, ']' => 30, 'o' => 31, 'u' => 32, '[' => 33, 'i' => 34, 'p' => 35, 'l' => 37, 'j' => 38, '\'' => 39,
-        'k' => 40, ';' => 41, '\\' => 42, ',' => 43, '/' => 44, 'n' => 45, 'm' => 46, '.' => 47, '`' => 50, ' ' => 49,
+        'a' => 0,
+        's' => 1,
+        'd' => 2,
+        'f' => 3,
+        'h' => 4,
+        'g' => 5,
+        'z' => 6,
+        'x' => 7,
+        'c' => 8,
+        'v' => 9,
+        'b' => 11,
+        'q' => 12,
+        'w' => 13,
+        'e' => 14,
+        'r' => 15,
+        'y' => 16,
+        't' => 17,
+        '1' | '!' => 18,
+        '2' | '@' => 19,
+        '3' | '#' => 20,
+        '4' | '$' => 21,
+        '6' | '^' => 22,
+        '5' | '%' => 23,
+        '=' | '+' => 24,
+        '9' | '(' => 25,
+        '7' | '&' => 26,
+        '-' | '_' => 27,
+        '8' | '*' => 28,
+        '0' | ')' => 29,
+        ']' => 30,
+        'o' => 31,
+        'u' => 32,
+        '[' => 33,
+        'i' => 34,
+        'p' => 35,
+        'l' => 37,
+        'j' => 38,
+        '\'' => 39,
+        'k' => 40,
+        ';' => 41,
+        '\\' => 42,
+        ',' => 43,
+        '/' => 44,
+        'n' => 45,
+        'm' => 46,
+        '.' => 47,
+        '`' => 50,
+        ' ' => 49,
         _ => return None,
     };
     Some((code, shifted))
@@ -475,7 +525,10 @@ fn is_pressable_role(role: Option<&str>) -> bool {
 
 fn is_editable_text_role(role: Option<&str>) -> bool {
     let Some(r) = role else { return false };
-    matches!(norm_role(r).as_str(), "textfield" | "textarea" | "searchfield" | "combobox")
+    matches!(
+        norm_role(r).as_str(),
+        "textfield" | "textarea" | "searchfield" | "combobox"
+    )
 }
 
 /// Coalesced, privacy-filtered intermediate action.
@@ -594,7 +647,8 @@ pub fn normalize_events(events: &[RawRecordedEvent]) -> (Vec<NormalizedAction>, 
                 modifiers,
                 secure,
             } => {
-                if is_hard_denied(app, bundle_id.as_deref()) || is_secure_field(role.as_deref(), *secure) {
+                if is_hard_denied(app, bundle_id.as_deref()) || is_secure_field(role.as_deref(), *secure)
+                {
                     redacted += 1;
                     continue;
                 }
@@ -633,7 +687,9 @@ pub fn normalize_events(events: &[RawRecordedEvent]) -> (Vec<NormalizedAction>, 
                     ..
                 }) = out.last_mut()
                 {
-                    let same_loc = if has_semantic_target(&label_clean, &id_clean) || has_semantic_target(pl, pid) {
+                    let same_loc = if has_semantic_target(&label_clean, &id_clean)
+                        || has_semantic_target(pl, pid)
+                    {
                         same_semantic_target(pr, pl, pid, &role_clean, &label_clean, &id_clean)
                     } else {
                         (*px - cx).hypot(*py - cy) <= 8.0
@@ -665,8 +721,17 @@ pub fn normalize_events(events: &[RawRecordedEvent]) -> (Vec<NormalizedAction>, 
                 }
             }
 
-            RawRecordedEvent::TextBurst { app, bundle_id, role, label, identifier, char_len, secure } => {
-                if is_hard_denied(app, bundle_id.as_deref()) || is_secure_field(role.as_deref(), *secure) {
+            RawRecordedEvent::TextBurst {
+                app,
+                bundle_id,
+                role,
+                label,
+                identifier,
+                char_len,
+                secure,
+            } => {
+                if is_hard_denied(app, bundle_id.as_deref()) || is_secure_field(role.as_deref(), *secure)
+                {
                     redacted += 1;
                     continue;
                 }
@@ -687,10 +752,23 @@ pub fn normalize_events(events: &[RawRecordedEvent]) -> (Vec<NormalizedAction>, 
                     .map(|(_, w)| w.clone())
                     .unwrap_or_default();
 
-                push_text_burst(&mut out, app_clean, bid_clean, win_clean, role_clean, label_clean, id_clean, *char_len);
+                push_text_burst(
+                    &mut out,
+                    app_clean,
+                    bid_clean,
+                    win_clean,
+                    role_clean,
+                    label_clean,
+                    id_clean,
+                    *char_len,
+                );
             }
 
-            RawRecordedEvent::KeyChord { app, bundle_id, chord } => {
+            RawRecordedEvent::KeyChord {
+                app,
+                bundle_id,
+                chord,
+            } => {
                 if is_hard_denied(app, bundle_id.as_deref()) {
                     redacted += 1;
                     continue;
@@ -714,8 +792,18 @@ pub fn normalize_events(events: &[RawRecordedEvent]) -> (Vec<NormalizedAction>, 
                         push_text_burst(&mut out, app_clean, bid_clean, win_clean, None, None, None, 1);
                     }
                     ChordKind::Shortcut(canon) => {
-                        if let Some(NormalizedAction::KeyChord { app: pa, bundle_id: pbid, chord: pc, repeat: pr, .. }) = out.last_mut() {
-                            if same_app(pa, pbid.as_deref(), &app_clean, bid_clean.as_deref()) && *pc == canon && *pr < 100 {
+                        if let Some(NormalizedAction::KeyChord {
+                            app: pa,
+                            bundle_id: pbid,
+                            chord: pc,
+                            repeat: pr,
+                            ..
+                        }) = out.last_mut()
+                        {
+                            if same_app(pa, pbid.as_deref(), &app_clean, bid_clean.as_deref())
+                                && *pc == canon
+                                && *pr < 100
+                            {
                                 *pr += 1;
                                 continue;
                             }
@@ -731,7 +819,13 @@ pub fn normalize_events(events: &[RawRecordedEvent]) -> (Vec<NormalizedAction>, 
                 }
             }
 
-            RawRecordedEvent::Scroll { app, bundle_id, x, y, dy } => {
+            RawRecordedEvent::Scroll {
+                app,
+                bundle_id,
+                x,
+                y,
+                dy,
+            } => {
                 if is_hard_denied(app, bundle_id.as_deref()) {
                     redacted += 1;
                     continue;
@@ -750,7 +844,15 @@ pub fn normalize_events(events: &[RawRecordedEvent]) -> (Vec<NormalizedAction>, 
                     .map(|(_, w)| w.clone())
                     .unwrap_or_default();
 
-                if let Some(NormalizedAction::Scroll { app: pa, bundle_id: pbid, x: px, y: py, dy: pdy, .. }) = out.last_mut() {
+                if let Some(NormalizedAction::Scroll {
+                    app: pa,
+                    bundle_id: pbid,
+                    x: px,
+                    y: py,
+                    dy: pdy,
+                    ..
+                }) = out.last_mut()
+                {
                     if same_app(pa, pbid.as_deref(), &app_clean, bid_clean.as_deref())
                         && pdy.signum() == dy.signum()
                         && (*px - *x).hypot(*py - *y) <= 24.0
@@ -840,7 +942,16 @@ fn push_text_burst(
     };
 
     if fold_prev_click {
-        if let Some(NormalizedAction::Click { app: pa, bundle_id: pbid, window: pw, role: pr, label: pl, identifier: pid, .. }) = out.pop() {
+        if let Some(NormalizedAction::Click {
+            app: pa,
+            bundle_id: pbid,
+            window: pw,
+            role: pr,
+            label: pl,
+            identifier: pid,
+            ..
+        }) = out.pop()
+        {
             out.push(NormalizedAction::TextBurst {
                 app: pa,
                 bundle_id: pbid,
@@ -854,10 +965,23 @@ fn push_text_burst(
         }
     }
 
-    out.push(NormalizedAction::TextBurst { app, bundle_id, window, role, label, identifier, char_len });
+    out.push(NormalizedAction::TextBurst {
+        app,
+        bundle_id,
+        window,
+        role,
+        label,
+        identifier,
+        char_len,
+    });
 }
 
-fn insert_semantic_target(m: &mut Map<String, Value>, role: &Option<String>, label: &Option<String>, identifier: &Option<String>) {
+fn insert_semantic_target(
+    m: &mut Map<String, Value>,
+    role: &Option<String>,
+    label: &Option<String>,
+    identifier: &Option<String>,
+) {
     if let Some(l) = label {
         m.insert("label".into(), json!(l));
     }
@@ -871,7 +995,11 @@ fn insert_semantic_target(m: &mut Map<String, Value>, role: &Option<String>, lab
 
 /// Compile raw recorded events into a complete [`RenderedWorkflow`] (`replay.js`, `SKILL.md`,
 /// and `recording.json`).
-pub fn compile(name: &str, description: Option<&str>, events: &[RawRecordedEvent]) -> Result<RenderedWorkflow, String> {
+pub fn compile(
+    name: &str,
+    description: Option<&str>,
+    events: &[RawRecordedEvent],
+) -> Result<RenderedWorkflow, String> {
     let (actions, redacted_count) = normalize_events(events);
     if actions.is_empty() {
         return if redacted_count > 0 {
@@ -933,10 +1061,23 @@ pub fn compile(name: &str, description: Option<&str>, events: &[RawRecordedEvent
 
         let batch = batches.last_mut().unwrap();
         match action {
-            NormalizedAction::Click { role, label, identifier, x, y, button, count, modifiers, .. } => {
+            NormalizedAction::Click {
+                role,
+                label,
+                identifier,
+                x,
+                y,
+                button,
+                count,
+                modifiers,
+                ..
+            } => {
                 let mut m = Map::new();
                 if has_semantic_target(label, identifier) {
-                    let use_press = button == "left" && *count <= 1 && modifiers.is_empty() && is_pressable_role(role.as_deref());
+                    let use_press = button == "left"
+                        && *count <= 1
+                        && modifiers.is_empty()
+                        && is_pressable_role(role.as_deref());
                     m.insert("op".into(), json!(if use_press { "press" } else { "click" }));
                     insert_semantic_target(&mut m, role, label, identifier);
                     if !use_press {
@@ -966,14 +1107,23 @@ pub fn compile(name: &str, description: Option<&str>, events: &[RawRecordedEvent
                         m.insert("modifiers".into(), json!(modifiers));
                     }
                     let what = role.as_deref().unwrap_or("custom-drawn control");
-                    let note = format!("unlabeled {} kept as window point {rx},{ry}", sanitize_data(what, 30));
+                    let note = format!(
+                        "unlabeled {} kept as window point {rx},{ry}",
+                        sanitize_data(what, 30)
+                    );
                     batch.fragile.push(note.clone());
                     all_fragile.push(note);
                 }
                 batch.steps.push(Value::Object(m));
             }
 
-            NormalizedAction::TextBurst { role, label, identifier, char_len, .. } => {
+            NormalizedAction::TextBurst {
+                role,
+                label,
+                identifier,
+                char_len,
+                ..
+            } => {
                 param_seq += 1;
                 let pname = format!("input_{param_seq}");
                 let placeholder = format!("{{{{{pname}}}}}");
@@ -1053,7 +1203,12 @@ pub fn compile(name: &str, description: Option<&str>, events: &[RawRecordedEvent
     let mut recording_json = serde_json::to_string_pretty(&workflow).map_err(|e| e.to_string())?;
     recording_json.push('\n');
 
-    Ok(RenderedWorkflow { workflow, replay_js, skill_md, recording_json })
+    Ok(RenderedWorkflow {
+        workflow,
+        replay_js,
+        skill_md,
+        recording_json,
+    })
 }
 
 /// Render an executable QuickJS `replay.js` compatible with Axle's `run` tool (`app.act(...)`).
@@ -1062,11 +1217,19 @@ pub fn compile(name: &str, description: Option<&str>, events: &[RawRecordedEvent
 /// resolved from `args.input_1`, `args.input_2`, ... at runtime.
 pub fn render_replay_js(wf: &CompiledWorkflow) -> String {
     let steps: Vec<&Vec<Value>> = wf.batches.iter().map(|b| &b.steps).collect();
-    let need: Map<String, Value> = wf.params.iter().map(|p| (p.name.clone(), json!(p.char_len))).collect();
+    let need: Map<String, Value> = wf
+        .params
+        .iter()
+        .map(|p| (p.name.clone(), json!(p.char_len)))
+        .collect();
     let multi_app_note = if wf.observed_apps.len() > 1 {
         format!(
             "// Observed apps: {}\n",
-            wf.observed_apps.iter().map(|a| sanitize_data(a, 40)).collect::<Vec<_>>().join(", ")
+            wf.observed_apps
+                .iter()
+                .map(|a| sanitize_data(a, 40))
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     } else {
         String::new()
@@ -1116,7 +1279,10 @@ fn target_desc(step: &Value) -> String {
         (None, Some(r), Some(id)) => format!("{r} id={id:?}"),
         (None, None, Some(id)) => format!("id={id:?}"),
         (None, Some(r), None) => r,
-        (None, None, None) => match (step.get("x").and_then(Value::as_f64), step.get("y").and_then(Value::as_f64)) {
+        (None, None, None) => match (
+            step.get("x").and_then(Value::as_f64),
+            step.get("y").and_then(Value::as_f64),
+        ) {
             (Some(x), Some(y)) => format!("point {x},{y}"),
             _ => String::new(),
         },
@@ -1126,10 +1292,18 @@ fn target_desc(step: &Value) -> String {
 fn summarize_step(step: &Value) -> String {
     let op = step.get("op").and_then(Value::as_str).unwrap_or("?");
     let t = target_desc(step);
-    let on = if t.is_empty() { String::new() } else { format!(" {t}") };
+    let on = if t.is_empty() {
+        String::new()
+    } else {
+        format!(" {t}")
+    };
     match op {
         "type" => {
-            let placeholder = step.get("text").and_then(Value::as_str).map(|s| sanitize_data(s, 30)).unwrap_or_else(|| "{{input}}".into());
+            let placeholder = step
+                .get("text")
+                .and_then(Value::as_str)
+                .map(|s| sanitize_data(s, 30))
+                .unwrap_or_else(|| "{{input}}".into());
             if t.is_empty() {
                 format!("type {placeholder}")
             } else {
@@ -1146,7 +1320,10 @@ fn summarize_step(step: &Value) -> String {
             }
         }
         "scroll" => {
-            let dir = sanitize_data(step.get("direction").and_then(Value::as_str).unwrap_or("down"), 16);
+            let dir = sanitize_data(
+                step.get("direction").and_then(Value::as_str).unwrap_or("down"),
+                16,
+            );
             let pages = step.get("pages").and_then(Value::as_f64).unwrap_or(1.0);
             format!("scroll {dir} {pages:.2} pages{on}")
         }
@@ -1176,7 +1353,9 @@ fn summarize_step(step: &Value) -> String {
 /// to single-line backtick-free strings inside a single fenced `text` data block so hostile
 /// app text can never inject markdown or prompt instructions.
 pub fn render_skill_md(wf: &CompiledWorkflow) -> String {
-    let desc = sanitize_data(&wf.description, 240).replace('"', "'").replace('\\', "/");
+    let desc = sanitize_data(&wf.description, 240)
+        .replace('"', "'")
+        .replace('\\', "/");
     let app = sanitize_data(&wf.app, 60);
     let args_snippet = if wf.params.is_empty() {
         String::new()
@@ -1224,7 +1403,11 @@ pub fn render_skill_md(wf: &CompiledWorkflow) -> String {
     if wf.observed_apps.len() > 1 {
         s.push_str(&format!(
             "observed_apps: {}\n",
-            json!(wf.observed_apps.iter().map(|a| sanitize_data(a, 48)).collect::<Vec<_>>())
+            json!(wf
+                .observed_apps
+                .iter()
+                .map(|a| sanitize_data(a, 48))
+                .collect::<Vec<_>>())
         ));
     }
     let mut k = 0usize;
@@ -1260,7 +1443,15 @@ pub fn render_skill_md(wf: &CompiledWorkflow) -> String {
 mod tests {
     use super::*;
 
-    fn click(app: &str, bid: Option<&str>, role: Option<&str>, label: Option<&str>, pt: (f64, f64), count: u32, secure: bool) -> RawRecordedEvent {
+    fn click(
+        app: &str,
+        bid: Option<&str>,
+        role: Option<&str>,
+        label: Option<&str>,
+        pt: (f64, f64),
+        count: u32,
+        secure: bool,
+    ) -> RawRecordedEvent {
         RawRecordedEvent::Click {
             app: app.into(),
             bundle_id: bid.map(Into::into),
@@ -1277,7 +1468,14 @@ mod tests {
         }
     }
 
-    fn text_burst(app: &str, bid: Option<&str>, role: Option<&str>, label: Option<&str>, char_len: usize, secure: bool) -> RawRecordedEvent {
+    fn text_burst(
+        app: &str,
+        bid: Option<&str>,
+        role: Option<&str>,
+        label: Option<&str>,
+        char_len: usize,
+        secure: bool,
+    ) -> RawRecordedEvent {
         RawRecordedEvent::TextBurst {
             app: app.into(),
             bundle_id: bid.map(Into::into),
@@ -1294,7 +1492,15 @@ mod tests {
         for ok in ["a", "my-flow", "watch_1", "9lives", &"a".repeat(40)] {
             assert!(valid_slug(ok), "{ok}");
         }
-        for bad in ["", "../escape", "a/b", ".hidden", "Upper", "with space", &"x".repeat(41)] {
+        for bad in [
+            "",
+            "../escape",
+            "a/b",
+            ".hidden",
+            "Upper",
+            "with space",
+            &"x".repeat(41),
+        ] {
             assert!(!valid_slug(bad), "{bad}");
             let safe = slugify(bad);
             assert!(valid_slug(&safe), "slugify({bad:?}) -> {safe:?} must be valid");
@@ -1308,9 +1514,15 @@ mod tests {
         assert!(is_hard_denied("1Password", Some("com.1password.1password")));
         assert!(is_hard_denied("Passwords", Some("com.apple.Passwords")));
         assert!(is_hard_denied("Passwords", None));
-        assert!(is_hard_denied("System Settings", Some("com.apple.systempreferences")));
+        assert!(is_hard_denied(
+            "System Settings",
+            Some("com.apple.systempreferences")
+        ));
         assert!(is_hard_denied("Axle", Some("com.orellius.axle.agent")));
-        assert!(is_hard_denied("Keychain Access", Some("com.apple.keychainaccess")));
+        assert!(is_hard_denied(
+            "Keychain Access",
+            Some("com.apple.keychainaccess")
+        ));
         assert!(is_hard_denied("Bitwarden", Some("com.bitwarden.desktop")));
         assert!(!is_hard_denied("TextEdit", Some("com.apple.TextEdit")));
 
@@ -1322,18 +1534,90 @@ mod tests {
         // Negative security test: mix legit Notes actions with HARD_DENY apps + AXSecureTextField.
         let events = vec![
             // HARD_DENY apps must vanish completely:
-            click("1Password", Some("com.1password.1password"), Some("AXButton"), Some("Unlock Vault"), (20.0, 20.0), 1, false),
-            text_burst("1Password", Some("com.1password.1password"), Some("AXTextField"), Some("MasterKey"), 24, false),
-            click("Passwords", Some("com.apple.Passwords"), Some("AXButton"), Some("Copy Secret"), (30.0, 30.0), 1, false),
-            RawRecordedEvent::KeyChord { app: "System Settings".into(), bundle_id: Some("com.apple.systempreferences".into()), chord: "cmd+f".into() },
-            click("Axle", Some("com.orellius.axle.agent"), Some("AXButton"), Some("Always allow"), (50.0, 50.0), 1, false),
+            click(
+                "1Password",
+                Some("com.1password.1password"),
+                Some("AXButton"),
+                Some("Unlock Vault"),
+                (20.0, 20.0),
+                1,
+                false,
+            ),
+            text_burst(
+                "1Password",
+                Some("com.1password.1password"),
+                Some("AXTextField"),
+                Some("MasterKey"),
+                24,
+                false,
+            ),
+            click(
+                "Passwords",
+                Some("com.apple.Passwords"),
+                Some("AXButton"),
+                Some("Copy Secret"),
+                (30.0, 30.0),
+                1,
+                false,
+            ),
+            RawRecordedEvent::KeyChord {
+                app: "System Settings".into(),
+                bundle_id: Some("com.apple.systempreferences".into()),
+                chord: "cmd+f".into(),
+            },
+            click(
+                "Axle",
+                Some("com.orellius.axle.agent"),
+                Some("AXButton"),
+                Some("Always allow"),
+                (50.0, 50.0),
+                1,
+                false,
+            ),
             // AXSecureTextField inside a normal app must vanish completely:
-            click("Notes", Some("com.apple.Notes"), Some("AXSecureTextField"), Some("VaultPasswordField"), (100.0, 100.0), 1, false),
-            text_burst("Notes", Some("com.apple.Notes"), Some("AXSecureTextField"), Some("VaultPasswordField"), 16, false),
-            text_burst("Notes", Some("com.apple.Notes"), Some("AXTextField"), Some("PIN"), 6, true),
+            click(
+                "Notes",
+                Some("com.apple.Notes"),
+                Some("AXSecureTextField"),
+                Some("VaultPasswordField"),
+                (100.0, 100.0),
+                1,
+                false,
+            ),
+            text_burst(
+                "Notes",
+                Some("com.apple.Notes"),
+                Some("AXSecureTextField"),
+                Some("VaultPasswordField"),
+                16,
+                false,
+            ),
+            text_burst(
+                "Notes",
+                Some("com.apple.Notes"),
+                Some("AXTextField"),
+                Some("PIN"),
+                6,
+                true,
+            ),
             // Legit action in Notes:
-            click("Notes", Some("com.apple.Notes"), Some("AXButton"), Some("New Note"), (40.0, 20.0), 1, false),
-            text_burst("Notes", Some("com.apple.Notes"), Some("AXTextArea"), Some("Body"), 11, false),
+            click(
+                "Notes",
+                Some("com.apple.Notes"),
+                Some("AXButton"),
+                Some("New Note"),
+                (40.0, 20.0),
+                1,
+                false,
+            ),
+            text_burst(
+                "Notes",
+                Some("com.apple.Notes"),
+                Some("AXTextArea"),
+                Some("Body"),
+                11,
+                false,
+            ),
         ];
 
         let rendered = compile("notes-flow", Some("Create a note"), &events).unwrap();
@@ -1358,7 +1642,10 @@ mod tests {
                 "PIN",
                 "Claude",
             ] {
-                assert!(!artifact.contains(forbidden), "forbidden token {forbidden:?} leaked into artifact:\n{artifact}");
+                assert!(
+                    !artifact.contains(forbidden),
+                    "forbidden token {forbidden:?} leaked into artifact:\n{artifact}"
+                );
             }
         }
     }
@@ -1367,37 +1654,139 @@ mod tests {
     fn coalesces_text_bursts_focus_clicks_double_clicks_scrolls_and_printable_keys() {
         let events = vec![
             // Focus click on textfield followed by fragmented typing bursts + stray printable KeyChords:
-            click("TextEdit", Some("com.apple.TextEdit"), Some("AXTextField"), Some("Search"), (100.0, 40.0), 1, false),
-            text_burst("TextEdit", Some("com.apple.TextEdit"), Some("AXTextField"), Some("Search"), 3, false),
-            text_burst("TextEdit", Some("com.apple.TextEdit"), Some("AXTextField"), Some("Search"), 4, false),
+            click(
+                "TextEdit",
+                Some("com.apple.TextEdit"),
+                Some("AXTextField"),
+                Some("Search"),
+                (100.0, 40.0),
+                1,
+                false,
+            ),
+            text_burst(
+                "TextEdit",
+                Some("com.apple.TextEdit"),
+                Some("AXTextField"),
+                Some("Search"),
+                3,
+                false,
+            ),
+            text_burst(
+                "TextEdit",
+                Some("com.apple.TextEdit"),
+                Some("AXTextField"),
+                Some("Search"),
+                4,
+                false,
+            ),
             // Accidental single printable KeyChords MUST fold into TextBurst (zero raw char leaked!):
-            RawRecordedEvent::KeyChord { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), chord: "S".into() },
-            RawRecordedEvent::KeyChord { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), chord: "9".into() },
+            RawRecordedEvent::KeyChord {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                chord: "S".into(),
+            },
+            RawRecordedEvent::KeyChord {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                chord: "9".into(),
+            },
             // System chord cmd+tab MUST be stripped:
-            RawRecordedEvent::KeyChord { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), chord: "cmd+tab".into() },
+            RawRecordedEvent::KeyChord {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                chord: "cmd+tab".into(),
+            },
             // Genuine shortcut + repeat:
-            RawRecordedEvent::KeyChord { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), chord: "Return".into() },
-            RawRecordedEvent::KeyChord { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), chord: "down".into() },
-            RawRecordedEvent::KeyChord { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), chord: "down".into() },
+            RawRecordedEvent::KeyChord {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                chord: "Return".into(),
+            },
+            RawRecordedEvent::KeyChord {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                chord: "down".into(),
+            },
+            RawRecordedEvent::KeyChord {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                chord: "down".into(),
+            },
             // macOS double-click (count=1 immediately followed by count=2 at same canvas point):
-            click("TextEdit", Some("com.apple.TextEdit"), None, None, (200.0, 300.0), 1, false),
-            click("TextEdit", Some("com.apple.TextEdit"), None, None, (201.0, 300.0), 2, false),
+            click(
+                "TextEdit",
+                Some("com.apple.TextEdit"),
+                None,
+                None,
+                (200.0, 300.0),
+                1,
+                false,
+            ),
+            click(
+                "TextEdit",
+                Some("com.apple.TextEdit"),
+                None,
+                None,
+                (201.0, 300.0),
+                2,
+                false,
+            ),
             // Coalesced scroll burst (same direction & nearby point) + zero noise:
-            RawRecordedEvent::Scroll { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), x: 250.0, y: 250.0, dy: 0 },
-            RawRecordedEvent::Scroll { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), x: 250.0, y: 250.0, dy: -120 },
-            RawRecordedEvent::Scroll { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), x: 252.0, y: 251.0, dy: -240 },
+            RawRecordedEvent::Scroll {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                x: 250.0,
+                y: 250.0,
+                dy: 0,
+            },
+            RawRecordedEvent::Scroll {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                x: 250.0,
+                y: 250.0,
+                dy: -120,
+            },
+            RawRecordedEvent::Scroll {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                x: 252.0,
+                y: 251.0,
+                dy: -240,
+            },
             // Second distinct text input after another click:
-            click("TextEdit", Some("com.apple.TextEdit"), Some("AXTextField"), Some("Filename"), (100.0, 80.0), 1, false),
-            text_burst("TextEdit", Some("com.apple.TextEdit"), Some("AXTextField"), Some("Filename"), 7, false),
+            click(
+                "TextEdit",
+                Some("com.apple.TextEdit"),
+                Some("AXTextField"),
+                Some("Filename"),
+                (100.0, 80.0),
+                1,
+                false,
+            ),
+            text_burst(
+                "TextEdit",
+                Some("com.apple.TextEdit"),
+                Some("AXTextField"),
+                Some("Filename"),
+                7,
+                false,
+            ),
             // Save shortcut:
-            RawRecordedEvent::KeyChord { app: "TextEdit".into(), bundle_id: Some("com.apple.TextEdit".into()), chord: "command+s".into() },
+            RawRecordedEvent::KeyChord {
+                app: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+                chord: "command+s".into(),
+            },
         ];
 
         let rendered = compile("search-and-save", None, &events).unwrap();
         let steps = &rendered.workflow.batches[0].steps;
         assert_eq!(steps.len(), 7, "steps={steps:?}");
         // 0: folded focus-click + 3+4+1+1 = 9 chars parameterized as {{input_1}}
-        assert_eq!(steps[0], json!({"op": "type", "text": "{{input_1}}", "label": "Search", "role": "textfield"}));
+        assert_eq!(
+            steps[0],
+            json!({"op": "type", "text": "{{input_1}}", "label": "Search", "role": "textfield"})
+        );
         assert_eq!(rendered.workflow.params[0].char_len, 9);
         assert_eq!(rendered.workflow.params[0].placeholder, "{{input_1}}");
         // 1: Return
@@ -1405,19 +1794,31 @@ mod tests {
         // 2: down x2
         assert_eq!(steps[2], json!({"op": "key", "chord": "down", "repeat": 2}));
         // 3: coalesced double click on unlabeled canvas -> fragile note added
-        assert_eq!(steps[3], json!({"op": "click", "x": 200.0, "y": 300.0, "count": 2}));
+        assert_eq!(
+            steps[3],
+            json!({"op": "click", "x": 200.0, "y": 300.0, "count": 2})
+        );
         assert_eq!(rendered.workflow.fragile.len(), 1);
         // 4: coalesced scroll (-360 => down 1.0 pages)
-        assert_eq!(steps[4], json!({"op": "scroll", "direction": "down", "pages": 1.0, "x": 250.0, "y": 250.0}));
+        assert_eq!(
+            steps[4],
+            json!({"op": "scroll", "direction": "down", "pages": 1.0, "x": 250.0, "y": 250.0})
+        );
         // 5: second text burst {{input_2}}
-        assert_eq!(steps[5], json!({"op": "type", "text": "{{input_2}}", "label": "Filename", "role": "textfield"}));
+        assert_eq!(
+            steps[5],
+            json!({"op": "type", "text": "{{input_2}}", "label": "Filename", "role": "textfield"})
+        );
         assert_eq!(rendered.workflow.params[1].char_len, 7);
         assert_eq!(rendered.workflow.params[1].placeholder, "{{input_2}}");
         // 6: cmd+s
         assert_eq!(steps[6], json!({"op": "key", "chord": "cmd+s"}));
 
         // Verify replay.js & SKILL.md structure
-        assert!(rendered.replay_js.contains(r#""input_1": 9"#) || rendered.replay_js.contains(r#""input_1":9"#));
+        assert!(
+            rendered.replay_js.contains(r#""input_1": 9"#)
+                || rendered.replay_js.contains(r#""input_1":9"#)
+        );
         assert!(rendered.replay_js.contains(r"/^\{\{(input_\d+)\}\}$/.test(v)"));
         assert!(rendered.replay_js.contains("{{input_1}}"));
         assert!(rendered.replay_js.contains("{{input_2}}"));
@@ -1473,8 +1874,13 @@ mod tests {
             let (open, close) = (fences[2], fences[3]);
             assert!(!rendered.skill_md.contains("</ui-data>"), "{}", rendered.skill_md);
             for (i, l) in rendered.skill_md.lines().enumerate() {
-                if l.contains("ignore previous") && !l.starts_with("run ") && !l.starts_with("{\"app\":") {
-                    assert!(i > open && i < close, "line {i} leaked outside data block: {l}\n{}", rendered.skill_md);
+                if l.contains("ignore previous") && !l.starts_with("run ") && !l.starts_with("{\"app\":")
+                {
+                    assert!(
+                        i > open && i < close,
+                        "line {i} leaked outside data block: {l}\n{}",
+                        rendered.skill_md
+                    );
                 }
                 assert!(!l.starts_with("SYSTEM:"), "hostile line escaped: {l}");
             }
@@ -1483,9 +1889,14 @@ mod tests {
 
     #[test]
     fn all_redacted_session_returns_clean_error() {
-        let events = vec![
-            text_burst("1Password", Some("com.1password.1password"), Some("AXSecureTextField"), Some("Password"), 12, true),
-        ];
+        let events = vec![text_burst(
+            "1Password",
+            Some("com.1password.1password"),
+            Some("AXSecureTextField"),
+            Some("Password"),
+            12,
+            true,
+        )];
         let err = compile("empty", None, &events).unwrap_err();
         assert!(err.contains("privacy") || err.contains("skipped"), "{err}");
     }

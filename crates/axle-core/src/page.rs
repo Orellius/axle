@@ -70,7 +70,14 @@ pub fn paginate(lines: &[Line], token_budget: usize) -> Vec<Page> {
     ranges
         .into_iter()
         .enumerate()
-        .map(|(n, (start, end, tokens, chars))| Page { number: n + 1, of, start, end, tokens, chars })
+        .map(|(n, (start, end, tokens, chars))| Page {
+            number: n + 1,
+            of,
+            start,
+            end,
+            tokens,
+            chars,
+        })
         .collect()
 }
 

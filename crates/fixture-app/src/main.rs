@@ -77,7 +77,10 @@ const W: f64 = 640.0;
 const H: f64 = 480.0;
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
-    CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } }
+    CGRect {
+        origin: CGPoint { x, y },
+        size: CGSize { width: w, height: h },
+    }
 }
 
 /// A frame given from the top-left of the content view (AppKit content views count from the bottom).
@@ -156,7 +159,9 @@ unsafe extern "C-unwind" fn on_menu_item(_this: *mut AnyObject, _sel: Sel, sende
 }
 unsafe extern "C-unwind" fn on_later(this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
     let null = std::ptr::null_mut::<AnyObject>();
-    let _: () = unsafe { msg_send![this, performSelector: sel!(toggleLater:), withObject: null, afterDelay: 0.7f64] };
+    let _: () = unsafe {
+        msg_send![this, performSelector: sel!(toggleLater:), withObject: null, afterDelay: 0.7f64]
+    };
 }
 unsafe extern "C-unwind" fn on_toggle_later(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
     let l = LATER.lock().unwrap().0;
@@ -175,7 +180,11 @@ unsafe extern "C-unwind" fn on_restore_front(_this: *mut AnyObject, _sel: Sel, _
 /// Runs on the first run-loop turn (after `finishLaunching`) to keep the intended primary window
 /// ahead of secondary windows (`Axle Fixture 2`, `Axle Drawn`) even when launched in the
 /// background while another app stays active.
-unsafe extern "C-unwind" fn on_ensure_main_window(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
+unsafe extern "C-unwind" fn on_ensure_main_window(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _sender: *mut AnyObject,
+) {
     if EDITOR_MAIN.load(Ordering::SeqCst) {
         unsafe { editor::make_main() };
         return;
@@ -206,7 +215,8 @@ unsafe extern "C-unwind" fn on_quit(_this: *mut AnyObject, _sel: Sel, _timer: *m
 
 fn target_class() -> &'static AnyClass {
     type Imp = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
-    let mut b = ClassBuilder::new(c"AxleFixtureTarget", class(c"NSObject")).expect("class already defined");
+    let mut b =
+        ClassBuilder::new(c"AxleFixtureTarget", class(c"NSObject")).expect("class already defined");
     unsafe {
         b.add_method(sel!(press:), on_press as Imp);
         b.add_method(sel!(reset:), on_reset as Imp);
@@ -217,10 +227,19 @@ fn target_class() -> &'static AnyClass {
         b.add_method(sel!(ensureMainWindow:), on_ensure_main_window as Imp);
         b.add_method(sel!(toggleLater:), on_toggle_later as Imp);
         b.add_method(sel!(spin:), drawn::on_spin as Imp);
-        b.add_method(sel!(numberOfRowsInTableView:), rows as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> isize);
+        b.add_method(
+            sel!(numberOfRowsInTableView:),
+            rows as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> isize,
+        );
         b.add_method(
             sel!(tableView:objectValueForTableColumn:row:),
-            cell as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject, isize) -> *mut AnyObject,
+            cell as unsafe extern "C-unwind" fn(
+                *mut AnyObject,
+                Sel,
+                *mut AnyObject,
+                *mut AnyObject,
+                isize,
+            ) -> *mut AnyObject,
         );
     }
     b.register()
@@ -229,7 +248,13 @@ fn target_class() -> &'static AnyClass {
 unsafe extern "C-unwind" fn rows(_this: *mut AnyObject, _sel: Sel, _table: *mut AnyObject) -> isize {
     ROWS.load(std::sync::atomic::Ordering::Relaxed)
 }
-unsafe extern "C-unwind" fn cell(_this: *mut AnyObject, _sel: Sel, _t: *mut AnyObject, _c: *mut AnyObject, row: isize) -> *mut AnyObject {
+unsafe extern "C-unwind" fn cell(
+    _this: *mut AnyObject,
+    _sel: Sel,
+    _t: *mut AnyObject,
+    _c: *mut AnyObject,
+    row: isize,
+) -> *mut AnyObject {
     match PEOPLE.get(row as usize) {
         Some(p) => ns(p),
         None => ns(&format!("person {}", row + 1)),
@@ -241,7 +266,12 @@ unsafe extern "C-unwind" fn cell(_this: *mut AnyObject, _sel: Sel, _t: *mut AnyO
 fn mods(event: *mut AnyObject) -> String {
     let f: usize = unsafe { msg_send![event, modifierFlags] };
     let mut v = Vec::new();
-    for (bit, name) in [(1usize << 18, "ctrl"), (1 << 19, "opt"), (1 << 17, "shift"), (1 << 20, "cmd")] {
+    for (bit, name) in [
+        (1usize << 18, "ctrl"),
+        (1 << 19, "opt"),
+        (1 << 17, "shift"),
+        (1 << 20, "cmd"),
+    ] {
         if f & bit != 0 {
             v.push(name);
         }
@@ -277,10 +307,22 @@ unsafe extern "C-unwind" fn c_up(this: *mut AnyObject, _sel: Sel, event: *mut An
     let m = mods(event);
     let drag = DRAG.lock().unwrap().take();
     match drag {
-        Some((start, pts)) if !pts.is_empty() && ((start.x - p.x).abs() > 2.0 || (start.y - p.y).abs() > 2.0) => {
-            log_canvas(&format!("drag {:.0},{:.0} -> {:.0},{:.0} points={} mods={m}", start.x, start.y, p.x, p.y, pts.len()))
+        Some((start, pts))
+            if !pts.is_empty() && ((start.x - p.x).abs() > 2.0 || (start.y - p.y).abs() > 2.0) =>
+        {
+            log_canvas(&format!(
+                "drag {:.0},{:.0} -> {:.0},{:.0} points={} mods={m}",
+                start.x,
+                start.y,
+                p.x,
+                p.y,
+                pts.len()
+            ))
         }
-        _ => log_canvas(&format!("click {:.0},{:.0} left count={count} mods={m}", p.x, p.y)),
+        _ => log_canvas(&format!(
+            "click {:.0},{:.0} left count={count} mods={m}",
+            p.x, p.y
+        )),
     }
 }
 unsafe extern "C-unwind" fn c_right_down(this: *mut AnyObject, sel: Sel, event: *mut AnyObject) {
@@ -308,7 +350,11 @@ unsafe extern "C-unwind" fn c_key(_this: *mut AnyObject, _sel: Sel, event: *mut 
 unsafe extern "C-unwind" fn c_paste(_this: *mut AnyObject, _sel: Sel, _sender: *mut AnyObject) {
     let pb: *mut AnyObject = unsafe { msg_send![class(c"NSPasteboard"), generalPasteboard] };
     let s: *mut AnyObject = unsafe { msg_send![pb, stringForType: ns("public.utf8-plain-text")] };
-    let n: usize = if s.is_null() { 0 } else { unsafe { msg_send![s, length] } };
+    let n: usize = if s.is_null() {
+        0
+    } else {
+        unsafe { msg_send![s, length] }
+    };
     log_canvas(&format!("paste {n} chars"));
 }
 unsafe extern "C-unwind" fn c_set_focused(this: *mut AnyObject, _sel: Sel, focused: Bool) {
@@ -348,7 +394,8 @@ unsafe extern "C-unwind" fn c_draw(this: *mut AnyObject, _sel: Sel, _dirty: CGRe
 
 fn canvas_class() -> &'static AnyClass {
     type Ev = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
-    let mut b = ClassBuilder::new(c"AxleFixtureCanvas", class(c"NSView")).expect("class already defined");
+    let mut b =
+        ClassBuilder::new(c"AxleFixtureCanvas", class(c"NSView")).expect("class already defined");
     unsafe {
         b.add_method(sel!(mouseDown:), c_down as Ev);
         b.add_method(sel!(mouseDragged:), c_dragged as Ev);
@@ -357,15 +404,42 @@ fn canvas_class() -> &'static AnyClass {
         b.add_method(sel!(scrollWheel:), c_wheel as Ev);
         b.add_method(sel!(paste:), c_paste as Ev);
         b.add_method(sel!(keyDown:), c_key as Ev);
-        b.add_method(sel!(acceptsFirstResponder), c_flipped as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
-        b.add_method(sel!(setAccessibilityFocused:), c_set_focused as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, Bool));
-        b.add_method(sel!(isAccessibilityFocused), c_is_focused as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
-        b.add_method(sel!(acceptsFirstMouse:), c_yes as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool);
-        b.add_method(sel!(isFlipped), c_flipped as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
-        b.add_method(sel!(isAccessibilityElement), c_is_element as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
-        b.add_method(sel!(accessibilityRole), c_role as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject);
-        b.add_method(sel!(accessibilityLabel), c_label as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject);
-        b.add_method(sel!(drawRect:), c_draw as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, CGRect));
+        b.add_method(
+            sel!(acceptsFirstResponder),
+            c_flipped as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+        );
+        b.add_method(
+            sel!(setAccessibilityFocused:),
+            c_set_focused as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, Bool),
+        );
+        b.add_method(
+            sel!(isAccessibilityFocused),
+            c_is_focused as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+        );
+        b.add_method(
+            sel!(acceptsFirstMouse:),
+            c_yes as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool,
+        );
+        b.add_method(
+            sel!(isFlipped),
+            c_flipped as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+        );
+        b.add_method(
+            sel!(isAccessibilityElement),
+            c_is_element as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+        );
+        b.add_method(
+            sel!(accessibilityRole),
+            c_role as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject,
+        );
+        b.add_method(
+            sel!(accessibilityLabel),
+            c_label as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject,
+        );
+        b.add_method(
+            sel!(drawRect:),
+            c_draw as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, CGRect),
+        );
     }
     b.register()
 }
@@ -379,9 +453,15 @@ unsafe fn add(view: *mut AnyObject, ctl: *mut AnyObject, ident: &str, frame: CGR
     let _: () = msg_send![view, addSubview: ctl];
 }
 
-unsafe fn menu_item(title: &str, action: Option<Sel>, key: &str, target: *mut AnyObject) -> *mut AnyObject {
+unsafe fn menu_item(
+    title: &str,
+    action: Option<Sel>,
+    key: &str,
+    target: *mut AnyObject,
+) -> *mut AnyObject {
     let item: *mut AnyObject = msg_send![class(c"NSMenuItem"), alloc];
-    let item: *mut AnyObject = msg_send![item, initWithTitle: ns(title), action: action, keyEquivalent: ns(key)];
+    let item: *mut AnyObject =
+        msg_send![item, initWithTitle: ns(title), action: action, keyEquivalent: ns(key)];
     if !target.is_null() {
         let _: () = msg_send![item, setTarget: target];
     }
@@ -401,7 +481,8 @@ unsafe fn window(title: &str, frame: CGRect) -> *mut AnyObject {
     // titled | closable | miniaturizable; not resizable, so the tree is stable.
     let style: usize = 1 | 2 | 4;
     let win: *mut AnyObject = msg_send![class(c"NSWindow"), alloc];
-    let win: *mut AnyObject = msg_send![win, initWithContentRect: frame, styleMask: style, backing: 2usize, defer: false];
+    let win: *mut AnyObject =
+        msg_send![win, initWithContentRect: frame, styleMask: style, backing: 2usize, defer: false];
     let _: () = msg_send![win, setTitle: ns(title)];
     let _: () = msg_send![win, setReleasedWhenClosed: false];
     win
@@ -415,7 +496,12 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok())
         .unwrap_or(600.0);
-    if let Some(n) = args.iter().position(|a| a == "--rows").and_then(|i| args.get(i + 1)).and_then(|s| s.parse::<isize>().ok()) {
+    if let Some(n) = args
+        .iter()
+        .position(|a| a == "--rows")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse::<isize>().ok())
+    {
         ROWS.store(n.max(0), std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -432,10 +518,16 @@ fn main() {
         let null = std::ptr::null_mut::<AnyObject>();
 
         // Menu bar.
-        let app_menu = menu("Fixture", &[menu_item("Quit Fixture", Some(sel!(terminate:)), "q", null)]);
+        let app_menu = menu(
+            "Fixture",
+            &[menu_item("Quit Fixture", Some(sel!(terminate:)), "q", null)],
+        );
         let fixture_menu = menu(
             "Fixture",
-            &[menu_item("Increment", Some(sel!(press:)), "i", target), menu_item("Reset", Some(sel!(reset:)), "r", target)],
+            &[
+                menu_item("Increment", Some(sel!(press:)), "i", target),
+                menu_item("Reset", Some(sel!(reset:)), "r", target),
+            ],
         );
         // Edit: standard first-responder actions, as every real app has (paste goes through it).
         let edit_menu = menu(
@@ -448,9 +540,16 @@ fn main() {
             ],
         );
         let hostile = args.iter().any(|a| a == "--hostile");
-        let hostile_menu = menu("Hostile", &[menu_item(HOSTILE, Some(sel!(menuItem:)), "", target)]);
+        let hostile_menu = menu(
+            "Hostile",
+            &[menu_item(HOSTILE, Some(sel!(menuItem:)), "", target)],
+        );
         let bar = menu("", &[]);
-        let mut tops = vec![("Fixture", app_menu), ("Edit", edit_menu), ("Actions", fixture_menu)];
+        let mut tops = vec![
+            ("Fixture", app_menu),
+            ("Edit", edit_menu),
+            ("Actions", fixture_menu),
+        ];
         if hostile {
             tops.push(("Hostile", hostile_menu));
         }
@@ -474,7 +573,10 @@ fn main() {
                 .and_then(|(x, y)| Some((x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?)))
         };
         let at = point("--at").unwrap_or((200.0, 200.0));
-        let win = window(if hostile { HOSTILE } else { "Axle Fixture" }, rect(at.0, at.1, W, H));
+        let win = window(
+            if hostile { HOSTILE } else { "Axle Fixture" },
+            rect(at.0, at.1, W, H),
+        );
         if args.iter().any(|a| a == "--float") {
             let _: () = msg_send![win, setLevel: 3isize];
         }
@@ -491,8 +593,10 @@ fn main() {
         add(view, check, "remember", top(160.0, 56.0, 120.0, 20.0));
 
         let popup: *mut AnyObject = msg_send![class(c"NSPopUpButton"), alloc];
-        let popup: *mut AnyObject = msg_send![popup, initWithFrame: top(300.0, 52.0, 140.0, 26.0), pullsDown: false];
-        let _: () = msg_send![popup, addItemsWithTitles: nsarray(&[ns("Small"), ns("Medium"), ns("Large")])];
+        let popup: *mut AnyObject =
+            msg_send![popup, initWithFrame: top(300.0, 52.0, 140.0, 26.0), pullsDown: false];
+        let _: () =
+            msg_send![popup, addItemsWithTitles: nsarray(&[ns("Small"), ns("Medium"), ns("Large")])];
         add(view, popup, "size", top(300.0, 52.0, 140.0, 26.0));
 
         let field: *mut AnyObject = msg_send![class(c"NSTextField"), textFieldWithString: ns("")];
@@ -500,8 +604,13 @@ fn main() {
         add(view, field, "name", top(20.0, 100.0, 240.0, 24.0));
 
         // `--secret S` pre-fills the password field: the M4 gate checks S never shows in a tree.
-        let secret_text = args.iter().position(|a| a == "--secret").and_then(|i| args.get(i + 1)).map_or("", String::as_str);
-        let secret: *mut AnyObject = msg_send![class(c"NSSecureTextField"), textFieldWithString: ns(secret_text)];
+        let secret_text = args
+            .iter()
+            .position(|a| a == "--secret")
+            .and_then(|i| args.get(i + 1))
+            .map_or("", String::as_str);
+        let secret: *mut AnyObject =
+            msg_send![class(c"NSSecureTextField"), textFieldWithString: ns(secret_text)];
         let _: () = msg_send![secret, setPlaceholderString: ns("Password")];
         add(view, secret, "secret", top(280.0, 100.0, 160.0, 24.0));
 
@@ -511,7 +620,8 @@ fn main() {
         add(view, notes_scroll, "notes-scroll", top(20.0, 140.0, 280.0, 80.0));
 
         let table_scroll: *mut AnyObject = msg_send![class(c"NSScrollView"), alloc];
-        let table_scroll: *mut AnyObject = msg_send![table_scroll, initWithFrame: top(320.0, 140.0, 300.0, 110.0)];
+        let table_scroll: *mut AnyObject =
+            msg_send![table_scroll, initWithFrame: top(320.0, 140.0, 300.0, 110.0)];
         let table: *mut AnyObject = msg_send![class(c"NSTableView"), alloc];
         let table: *mut AnyObject = msg_send![table, initWithFrame: rect(0.0, 0.0, 300.0, 110.0)];
         let col: *mut AnyObject = msg_send![class(c"NSTableColumn"), alloc];
@@ -522,15 +632,27 @@ fn main() {
         let _: () = msg_send![table, setDataSource: target];
         let _: () = msg_send![table, setIdentifier: ns("people")];
         let _: () = msg_send![table_scroll, setDocumentView: table];
-        add(view, table_scroll, "people-scroll", top(320.0, 140.0, 300.0, 110.0));
+        add(
+            view,
+            table_scroll,
+            "people-scroll",
+            top(320.0, 140.0, 300.0, 110.0),
+        );
 
         let canvas: *mut AnyObject = msg_send![canvas_class(), alloc];
         let canvas: *mut AnyObject = msg_send![canvas, initWithFrame: top(20.0, 270.0, 600.0, 150.0)];
-        let ctx = menu("Canvas", &[menu_item("Canvas Action A", Some(sel!(menuItem:)), "", target), menu_item("Canvas Action B", Some(sel!(menuItem:)), "", target)]);
+        let ctx = menu(
+            "Canvas",
+            &[
+                menu_item("Canvas Action A", Some(sel!(menuItem:)), "", target),
+                menu_item("Canvas Action B", Some(sel!(menuItem:)), "", target),
+            ],
+        );
         let _: () = msg_send![canvas, setMenu: ctx];
         add(view, canvas, "canvas", top(20.0, 270.0, 600.0, 150.0));
 
-        let canvas_log: *mut AnyObject = msg_send![class(c"NSTextField"), labelWithString: ns("#0 ready")];
+        let canvas_log: *mut AnyObject =
+            msg_send![class(c"NSTextField"), labelWithString: ns("#0 ready")];
         add(view, canvas_log, "canvas-log", top(20.0, 430.0, 600.0, 20.0));
         CANVAS_LOG.lock().unwrap().0 = canvas_log;
 
@@ -567,7 +689,10 @@ fn main() {
         if overlap {
             // Window 2's top-left at window-1 point 250,260: its button covers the canvas.
             let f: CGRect = msg_send![win, frame];
-            let tl = CGPoint { x: f.origin.x + 250.0, y: f.origin.y + f.size.height - 260.0 };
+            let tl = CGPoint {
+                x: f.origin.x + 250.0,
+                y: f.origin.y + f.size.height - 260.0,
+            };
             let _: () = msg_send![win2, setFrameTopLeftPoint: tl];
             // Floating, like a tool panel: it stays above window 1 when the app activates.
             let _: () = msg_send![win2, setLevel: 3isize];
@@ -575,7 +700,12 @@ fn main() {
         }
 
         if args.iter().any(|a| a == "--drawn") {
-            let drawn_win = drawn::open(target, hostile, point("--drawn-at").unwrap_or((860.0, 380.0)), main_num);
+            let drawn_win = drawn::open(
+                target,
+                hostile,
+                point("--drawn-at").unwrap_or((860.0, 380.0)),
+                main_num,
+            );
             DRAWN_WIN.lock().unwrap().0 = drawn_win;
             let _: () = msg_send![win, makeMainWindow];
             let _: () = msg_send![win, makeKeyAndOrderFront: null];

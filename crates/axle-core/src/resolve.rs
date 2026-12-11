@@ -11,7 +11,14 @@ use crate::node::{ancestry, Flat, Node, Rect};
 pub const FRAME_TOLERANCE: f64 = 2.0;
 
 /// Containers whose content moves when scrolled.
-const SCROLLERS: &[&str] = &["AXScrollArea", "AXTable", "AXOutline", "AXList", "AXBrowser", "AXWebArea"];
+const SCROLLERS: &[&str] = &[
+    "AXScrollArea",
+    "AXTable",
+    "AXOutline",
+    "AXList",
+    "AXBrowser",
+    "AXWebArea",
+];
 /// Longest context string kept in a fingerprint.
 const MAX_CONTEXT_CHARS: usize = 120;
 
@@ -22,7 +29,9 @@ const RECORD_ROLES: &[&str] = &["AXRow", "AXCell"];
 /// Stable text only: labels, and the text of non-editable static text. Editable values and
 /// control states (a counter, a checkbox value) change while the element stays the same.
 fn collect_text(n: &Node, out: &mut String) {
-    let static_text = (n.role == "AXStaticText" && !n.settable).then_some(n.value.as_deref()).flatten();
+    let static_text = (n.role == "AXStaticText" && !n.settable)
+        .then_some(n.value.as_deref())
+        .flatten();
     for t in [n.label(), static_text].into_iter().flatten() {
         if out.chars().count() >= MAX_CONTEXT_CHARS {
             return;
@@ -50,7 +59,10 @@ fn context(flat: &[Flat<'_>], index: usize) -> Option<String> {
         collect_text(c, &mut s);
     }
     if s.is_empty() {
-        if let Some(p) = flat[index].parent.filter(|&p| RECORD_ROLES.contains(&flat[p].node.role.as_str())) {
+        if let Some(p) = flat[index]
+            .parent
+            .filter(|&p| RECORD_ROLES.contains(&flat[p].node.role.as_str()))
+        {
             for sib in flat[p].node.children.iter().filter(|c| !std::ptr::eq(*c, n)) {
                 collect_text(sib, &mut s);
             }
@@ -100,7 +112,9 @@ impl Fingerprint {
             && (self.label.is_some() || self.context.is_some())
             && self.ancestry.iter().any(|r| SCROLLERS.contains(&r.as_str()))
             && match (&self.frame, &other.frame) {
-                (Some(a), Some(b)) => (a.w - b.w).abs() <= FRAME_TOLERANCE && (a.h - b.h).abs() <= FRAME_TOLERANCE,
+                (Some(a), Some(b)) => {
+                    (a.w - b.w).abs() <= FRAME_TOLERANCE && (a.h - b.h).abs() <= FRAME_TOLERANCE
+                }
                 (None, None) => true,
                 _ => false,
             }
@@ -142,7 +156,10 @@ impl Resolved {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResolveError {
     /// Nothing in the fresh tree matches what the caller saw.
-    Stale { index: usize, found: Option<Box<Fingerprint>> },
+    Stale {
+        index: usize,
+        found: Option<Box<Fingerprint>>,
+    },
     /// Several elements match; acting on any of them would be a guess.
     Ambiguous { index: usize, candidates: Vec<usize> },
 }
@@ -151,11 +168,19 @@ impl std::fmt::Display for ResolveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ResolveError::Stale { index, found } => match found {
-                Some(fp) => write!(f, "index {index} is stale: it is now a {} {:?}; refresh the tree", fp.role, fp.label),
+                Some(fp) => write!(
+                    f,
+                    "index {index} is stale: it is now a {} {:?}; refresh the tree",
+                    fp.role, fp.label
+                ),
                 None => write!(f, "index {index} is stale: no such element now; refresh the tree"),
             },
             ResolveError::Ambiguous { index, candidates } => {
-                write!(f, "index {index} is ambiguous: {} elements match ({candidates:?}); refresh the tree", candidates.len())
+                write!(
+                    f,
+                    "index {index} is ambiguous: {} elements match ({candidates:?}); refresh the tree",
+                    candidates.len()
+                )
             }
         }
     }
@@ -184,7 +209,9 @@ fn node_matches(flat: &[Flat<'_>], index: usize, seen: &Fingerprint, scrolled: b
         return false;
     }
     let frame_ok = match (&seen.frame, &n.frame) {
-        (Some(a), Some(b)) if scrolled => (a.w - b.w).abs() <= FRAME_TOLERANCE && (a.h - b.h).abs() <= FRAME_TOLERANCE,
+        (Some(a), Some(b)) if scrolled => {
+            (a.w - b.w).abs() <= FRAME_TOLERANCE && (a.h - b.h).abs() <= FRAME_TOLERANCE
+        }
         (Some(a), Some(b)) => a.near(b, FRAME_TOLERANCE),
         (None, None) => true,
         _ => false,
@@ -204,20 +231,27 @@ fn node_matches(flat: &[Flat<'_>], index: usize, seen: &Fingerprint, scrolled: b
 /// Acts only on a unique match: if several elements match, even when one of them sits at
 /// `index`, the index alone cannot say which one the caller meant.
 pub fn resolve(fresh: &[Flat<'_>], index: usize, seen: &Fingerprint) -> Result<Resolved, ResolveError> {
-    let candidates: Vec<usize> = (0..fresh.len()).filter(|&i| node_matches(fresh, i, seen, false)).collect();
+    let candidates: Vec<usize> = (0..fresh.len())
+        .filter(|&i| node_matches(fresh, i, seen, false))
+        .collect();
     // Nothing in place: the element may have scrolled (same size, inside a scroller).
     let candidates = if candidates.is_empty()
         && (seen.label.is_some() || seen.context.is_some())
         && seen.ancestry.iter().any(|r| SCROLLERS.contains(&r.as_str()))
     {
-        (0..fresh.len()).filter(|&i| node_matches(fresh, i, seen, true)).collect()
+        (0..fresh.len())
+            .filter(|&i| node_matches(fresh, i, seen, true))
+            .collect()
     } else {
         candidates
     };
     match candidates.as_slice() {
         [i] if *i == index => Ok(Resolved::Same { index }),
         [to] => Ok(Resolved::Moved { from: index, to: *to }),
-        [] => Err(ResolveError::Stale { index, found: Fingerprint::of(fresh, index).map(Box::new) }),
+        [] => Err(ResolveError::Stale {
+            index,
+            found: Fingerprint::of(fresh, index).map(Box::new),
+        }),
         _ => Err(ResolveError::Ambiguous { index, candidates }),
     }
 }

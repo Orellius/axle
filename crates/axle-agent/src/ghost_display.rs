@@ -27,7 +27,8 @@ use std::time::Duration;
 use axle_core::ocr_cache::{self, DisplayBounds, SavedWindowPlacement};
 use axle_core::Rect;
 use axle_proto::{
-    GhostAttachedWindow, GhostDisplayAttachResult, GhostDisplayCreateParams, GhostDisplayDestroyResult, GhostDisplayDetachResult, GhostDisplayInfo, GhostDisplayStatusResult, GhostRestoredWindow,
+    GhostAttachedWindow, GhostDisplayAttachResult, GhostDisplayCreateParams, GhostDisplayDestroyResult,
+    GhostDisplayDetachResult, GhostDisplayInfo, GhostDisplayStatusResult, GhostRestoredWindow,
 };
 use block2::RcBlock;
 use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
@@ -53,7 +54,11 @@ const CG_CONFIGURE_FOR_SESSION: u32 = 1;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
-    fn CGGetActiveDisplayList(max_displays: u32, active_displays: *mut u32, display_count: *mut u32) -> i32;
+    fn CGGetActiveDisplayList(
+        max_displays: u32,
+        active_displays: *mut u32,
+        display_count: *mut u32,
+    ) -> i32;
     fn CGDisplayBounds(display: u32) -> CGRect;
     fn CGMainDisplayID() -> u32;
     fn CGDisplayCopyDisplayMode(display: u32) -> *const c_void;
@@ -115,20 +120,33 @@ struct RuntimeClasses {
 
 fn lookup_class(name: &std::ffi::CStr) -> Option<&'static AnyClass> {
     let ptr = unsafe { objc_getClass(name.as_ptr()) };
-    if ptr.is_null() { None } else { Some(unsafe { &*ptr }) }
+    if ptr.is_null() {
+        None
+    } else {
+        Some(unsafe { &*ptr })
+    }
 }
 
 /// Probe runtime availability of `CGVirtualDisplay` without instantiating any display.
 fn probe_runtime_classes() -> Result<RuntimeClasses, GhostError> {
-    let display = lookup_class(c"CGVirtualDisplay")
-        .ok_or_else(|| GhostError::Unsupported("CGVirtualDisplay class not found in CoreGraphics".into()))?;
-    let descriptor = lookup_class(c"CGVirtualDisplayDescriptor")
-        .ok_or_else(|| GhostError::Unsupported("CGVirtualDisplayDescriptor class not found in CoreGraphics".into()))?;
-    let settings = lookup_class(c"CGVirtualDisplaySettings")
-        .ok_or_else(|| GhostError::Unsupported("CGVirtualDisplaySettings class not found in CoreGraphics".into()))?;
-    let mode = lookup_class(c"CGVirtualDisplayMode")
-        .ok_or_else(|| GhostError::Unsupported("CGVirtualDisplayMode class not found in CoreGraphics".into()))?;
-    Ok(RuntimeClasses { display, descriptor, settings, mode })
+    let display = lookup_class(c"CGVirtualDisplay").ok_or_else(|| {
+        GhostError::Unsupported("CGVirtualDisplay class not found in CoreGraphics".into())
+    })?;
+    let descriptor = lookup_class(c"CGVirtualDisplayDescriptor").ok_or_else(|| {
+        GhostError::Unsupported("CGVirtualDisplayDescriptor class not found in CoreGraphics".into())
+    })?;
+    let settings = lookup_class(c"CGVirtualDisplaySettings").ok_or_else(|| {
+        GhostError::Unsupported("CGVirtualDisplaySettings class not found in CoreGraphics".into())
+    })?;
+    let mode = lookup_class(c"CGVirtualDisplayMode").ok_or_else(|| {
+        GhostError::Unsupported("CGVirtualDisplayMode class not found in CoreGraphics".into())
+    })?;
+    Ok(RuntimeClasses {
+        display,
+        descriptor,
+        settings,
+        mode,
+    })
 }
 
 /// Check whether `CGVirtualDisplay` classes exist on this host macOS runtime (does not create
@@ -142,7 +160,9 @@ unsafe fn check_sel(obj: *mut AnyObject, s: Sel, label: &str) -> Result<(), Ghos
     if ok {
         Ok(())
     } else {
-        Err(GhostError::Unsupported(format!("missing selector {label} on runtime object")))
+        Err(GhostError::Unsupported(format!(
+            "missing selector {label} on runtime object"
+        )))
     }
 }
 
@@ -150,8 +170,11 @@ unsafe fn check_sel(obj: *mut AnyObject, s: Sel, label: &str) -> Result<(), Ghos
 /// so private CoreGraphics setters/initializers that vary between `unsigned int` (`I`) and
 /// `NSUInteger` (`Q`) across macOS versions dispatch with the exact runtime ABI.
 fn method_arg_is_u32(cls: &AnyClass, s: Sel, arg_idx: usize) -> bool {
-    let Some(m) = cls.instance_method(s) else { return false };
-    m.argument_type(arg_idx).is_some_and(|t| t.to_bytes().first() == Some(&b'I'))
+    let Some(m) = cls.instance_method(s) else {
+        return false;
+    };
+    m.argument_type(arg_idx)
+        .is_some_and(|t| t.to_bytes().first() == Some(&b'I'))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,8 +199,11 @@ fn classify_hidpi_encoding(enc: &[u8]) -> HiDpiArgKind {
 }
 
 fn hidpi_arg_kind(cls: &AnyClass, s: Sel) -> HiDpiArgKind {
-    let Some(m) = cls.instance_method(s) else { return HiDpiArgKind::Unknown };
-    m.argument_type(2).map_or(HiDpiArgKind::Unknown, |t| classify_hidpi_encoding(t.to_bytes()))
+    let Some(m) = cls.instance_method(s) else {
+        return HiDpiArgKind::Unknown;
+    };
+    m.argument_type(2)
+        .map_or(HiDpiArgKind::Unknown, |t| classify_hidpi_encoding(t.to_bytes()))
 }
 
 // ---------- Backend abstraction (enables 100% headless unit testing) ----------
@@ -212,7 +238,11 @@ impl CreateSpec {
     }
 
     pub fn scale(&self) -> f64 {
-        if self.hi_dpi { 2.0 } else { 1.0 }
+        if self.hi_dpi {
+            2.0
+        } else {
+            1.0
+        }
     }
 }
 
@@ -232,7 +262,13 @@ pub trait GhostBackend: Send {
     fn destroy_display(&self, handle: Self::Handle);
     /// Move and optionally resize `(pid, window_id)` to `frame`. Returns `Ok(true)` if moved,
     /// `Ok(false)` if the window no longer exists.
-    fn set_window_frame(&self, pid: i32, window_id: u32, frame: Rect, resize: bool) -> Result<bool, GhostError>;
+    fn set_window_frame(
+        &self,
+        pid: i32,
+        window_id: u32,
+        frame: Rect,
+        resize: bool,
+    ) -> Result<bool, GhostError>;
     /// Notify downstream caches (e.g. incremental OCR) that `window_id` moved or changed displays.
     fn on_window_moved(&self, window_id: u32);
     /// Brief settle pause between restoring windows and tearing down a virtual display.
@@ -277,13 +313,20 @@ impl Drop for LiveVirtualDisplay {
 struct RealGhostBackend;
 
 impl RealGhostBackend {
-    fn create_display_inner(&self, spec: &CreateSpec, origin: (i32, i32)) -> Result<LiveVirtualDisplay, GhostError> {
+    fn create_display_inner(
+        &self,
+        spec: &CreateSpec,
+        origin: (i32, i32),
+    ) -> Result<LiveVirtualDisplay, GhostError> {
         let classes = probe_runtime_classes()?;
         let serial = NEXT_SERIAL.fetch_add(1, Ordering::Relaxed);
         let scale_u32 = if spec.hi_dpi { 2u32 } else { 1u32 };
         let max_px_w = spec.width_pt.saturating_mul(scale_u32);
         let max_px_h = spec.height_pt.saturating_mul(scale_u32);
-        let size_mm = CGSize { width: spec.width_pt as f64 * 0.264583, height: spec.height_pt as f64 * 0.264583 };
+        let size_mm = CGSize {
+            width: spec.width_pt as f64 * 0.264583,
+            height: spec.height_pt as f64 * 0.264583,
+        };
         let q_label = CString::new(format!("com.orellius.axle.ghost.{serial}")).unwrap();
 
         unsafe {
@@ -296,7 +339,9 @@ impl RealGhostBackend {
             let desc: *mut AnyObject = msg_send![desc, init];
             if desc.is_null() {
                 dispatch_release(queue);
-                return Err(GhostError::Failed("CGVirtualDisplayDescriptor init returned null".into()));
+                return Err(GhostError::Failed(
+                    "CGVirtualDisplayDescriptor init returned null".into(),
+                ));
             }
 
             let verify = check_sel(desc, sel!(setName:), "setName:")
@@ -347,13 +392,17 @@ impl RealGhostBackend {
                 let _: () = msg_send![disp, release];
                 let _: () = msg_send![desc, release];
                 dispatch_release(queue);
-                return Err(GhostError::Unsupported("CGVirtualDisplay lacks initWithDescriptor:".into()));
+                return Err(GhostError::Unsupported(
+                    "CGVirtualDisplay lacks initWithDescriptor:".into(),
+                ));
             }
             let disp: *mut AnyObject = msg_send![disp, initWithDescriptor: desc];
             let _: () = msg_send![desc, release];
             if disp.is_null() {
                 dispatch_release(queue);
-                return Err(GhostError::Failed("CGVirtualDisplay initWithDescriptor: returned nil".into()));
+                return Err(GhostError::Failed(
+                    "CGVirtualDisplay initWithDescriptor: returned nil".into(),
+                ));
             }
 
             let check_disp = check_sel(disp, sel!(displayID), "displayID")
@@ -368,21 +417,35 @@ impl RealGhostBackend {
             if mode.is_null() {
                 let _: () = msg_send![disp, release];
                 dispatch_release(queue);
-                return Err(GhostError::Failed("CGVirtualDisplayMode alloc returned nil".into()));
+                return Err(GhostError::Failed(
+                    "CGVirtualDisplayMode alloc returned nil".into(),
+                ));
             }
-            if let Err(e) = check_sel(mode, sel!(initWithWidth:height:refreshRate:), "initWithWidth:height:refreshRate:") {
+            if let Err(e) = check_sel(
+                mode,
+                sel!(initWithWidth:height:refreshRate:),
+                "initWithWidth:height:refreshRate:",
+            ) {
                 let _: () = msg_send![mode, release];
                 let _: () = msg_send![disp, release];
                 dispatch_release(queue);
                 return Err(e);
             }
-            let mode: *mut AnyObject = if method_arg_is_u32(classes.mode, sel!(initWithWidth:height:refreshRate:), 2) {
+            let mode: *mut AnyObject = if method_arg_is_u32(
+                classes.mode,
+                sel!(initWithWidth:height:refreshRate:),
+                2,
+            ) {
                 msg_send![mode, initWithWidth: spec.width_pt, height: spec.height_pt, refreshRate: spec.refresh_hz]
             } else {
                 msg_send![mode, initWithWidth: spec.width_pt as usize, height: spec.height_pt as usize, refreshRate: spec.refresh_hz]
             };
             let settings: *mut AnyObject = msg_send![classes.settings, alloc];
-            let settings: *mut AnyObject = if settings.is_null() { null_mut() } else { msg_send![settings, init] };
+            let settings: *mut AnyObject = if settings.is_null() {
+                null_mut()
+            } else {
+                msg_send![settings, init]
+            };
             if mode.is_null() || settings.is_null() {
                 if !mode.is_null() {
                     let _: () = msg_send![mode, release];
@@ -392,7 +455,9 @@ impl RealGhostBackend {
                 }
                 let _: () = msg_send![disp, release];
                 dispatch_release(queue);
-                return Err(GhostError::Failed("CGVirtualDisplayMode/Settings init returned nil".into()));
+                return Err(GhostError::Failed(
+                    "CGVirtualDisplayMode/Settings init returned nil".into(),
+                ));
             }
 
             if let Err(e) = check_sel(settings, sel!(setModes:), "setModes:") {
@@ -420,7 +485,8 @@ impl RealGhostBackend {
                         let _: () = msg_send![settings, setHiDPI: if spec.hi_dpi { 1i32 } else { 0i32 }];
                     }
                     HiDpiArgKind::Usize => {
-                        let _: () = msg_send![settings, setHiDPI: if spec.hi_dpi { 1usize } else { 0usize }];
+                        let _: () =
+                            msg_send![settings, setHiDPI: if spec.hi_dpi { 1usize } else { 0usize }];
                     }
                     HiDpiArgKind::Unknown => {}
                 }
@@ -431,7 +497,9 @@ impl RealGhostBackend {
             if !applied {
                 let _: () = msg_send![disp, release];
                 dispatch_release(queue);
-                return Err(GhostError::Failed("CGVirtualDisplay applySettings: returned NO".into()));
+                return Err(GhostError::Failed(
+                    "CGVirtualDisplay applySettings: returned NO".into(),
+                ));
             }
 
             let display_id: u32 = msg_send![disp, displayID];
@@ -451,7 +519,12 @@ impl RealGhostBackend {
             let bounds = if b.size.width > 0.0 && b.size.height > 0.0 {
                 Rect::new(b.origin.x, b.origin.y, b.size.width, b.size.height)
             } else {
-                Rect::new(origin.0 as f64, origin.1 as f64, spec.width_pt as f64, spec.height_pt as f64)
+                Rect::new(
+                    origin.0 as f64,
+                    origin.1 as f64,
+                    spec.width_pt as f64,
+                    spec.height_pt as f64,
+                )
             };
 
             logf!(
@@ -464,7 +537,12 @@ impl RealGhostBackend {
                 bounds.h,
                 spec.hi_dpi
             );
-            Ok(LiveVirtualDisplay { display_id, bounds, objc_display: disp, queue })
+            Ok(LiveVirtualDisplay {
+                display_id,
+                bounds,
+                objc_display: disp,
+                queue,
+            })
         }
     }
 }
@@ -559,7 +637,11 @@ impl GhostBackend for RealGhostBackend {
         query_cg_displays()
     }
 
-    fn create_display(&self, spec: &CreateSpec, origin: (i32, i32)) -> Result<LiveVirtualDisplay, GhostError> {
+    fn create_display(
+        &self,
+        spec: &CreateSpec,
+        origin: (i32, i32),
+    ) -> Result<LiveVirtualDisplay, GhostError> {
         objc2::rc::autoreleasepool(|_| self.create_display_inner(spec, origin))
     }
 
@@ -569,9 +651,18 @@ impl GhostBackend for RealGhostBackend {
         logf!("ghost_display: destroyed display_id={did}");
     }
 
-    fn set_window_frame(&self, pid: i32, window_id: u32, frame: Rect, resize: bool) -> Result<bool, GhostError> {
+    fn set_window_frame(
+        &self,
+        pid: i32,
+        window_id: u32,
+        frame: Rect,
+        resize: bool,
+    ) -> Result<bool, GhostError> {
         let app = ax::app_element(pid);
-        let Some(win) = ax::children_of(app.0, "AXWindows").into_iter().find(|w| ax::window_id(w) == window_id) else {
+        let Some(win) = ax::children_of(app.0, "AXWindows")
+            .into_iter()
+            .find(|w| ax::window_id(w) == window_id)
+        else {
             return Ok(false);
         };
         if !ax::alive(win.0) {
@@ -585,7 +676,9 @@ impl GhostBackend for RealGhostBackend {
             let _ = set_ax_point(win.0, frame.x, frame.y);
         }
         if err_pos != 0 {
-            return Err(GhostError::Failed(format!("AXPosition set failed for window {window_id} (AXError {err_pos})")));
+            return Err(GhostError::Failed(format!(
+                "AXPosition set failed for window {window_id} (AXError {err_pos})"
+            )));
         }
         Ok(true)
     }
@@ -637,7 +730,11 @@ pub struct GhostDisplayManager<B: GhostBackend> {
 
 impl<B: GhostBackend> GhostDisplayManager<B> {
     pub fn new(backend: B) -> Self {
-        GhostDisplayManager { backend, displays: HashMap::new(), attached: HashMap::new() }
+        GhostDisplayManager {
+            backend,
+            displays: HashMap::new(),
+            attached: HashMap::new(),
+        }
     }
 
     fn physical_displays(&self) -> Vec<DisplayBounds> {
@@ -675,7 +772,11 @@ impl<B: GhostBackend> GhostDisplayManager<B> {
         }
         let spec = CreateSpec::from_params(params);
         let all_displays = self.backend.active_displays();
-        let origin = ocr_cache::compute_ghost_display_origin(&all_displays, spec.width_pt as f64, spec.height_pt as f64);
+        let origin = ocr_cache::compute_ghost_display_origin(
+            &all_displays,
+            spec.width_pt as f64,
+            spec.height_pt as f64,
+        );
         let handle = self.backend.create_display(&spec, origin)?;
         let did = handle.display_id();
         self.displays.insert(did, DisplayRecord { spec, handle });
@@ -703,9 +804,17 @@ impl<B: GhostBackend> GhostDisplayManager<B> {
                 id
             }
             None => match self.displays.len() {
-                0 => return Err(GhostError::NotFound("no active ghost display; call ghost_display.create first".into())),
+                0 => {
+                    return Err(GhostError::NotFound(
+                        "no active ghost display; call ghost_display.create first".into(),
+                    ))
+                }
                 1 => *self.displays.keys().next().unwrap(),
-                n => return Err(GhostError::Invalid(format!("{n} ghost displays active; specify display_id"))),
+                n => {
+                    return Err(GhostError::Invalid(format!(
+                        "{n} ghost displays active; specify display_id"
+                    )))
+                }
             },
         };
 
@@ -720,11 +829,17 @@ impl<B: GhostBackend> GhostDisplayManager<B> {
             }
         };
 
-        let target_frame = ocr_cache::compute_attached_window_frame(orig_frame, ghost_bounds, TOP_MARGIN_PT);
-        let needs_resize = (target_frame.w - current_frame.w).abs() > 1.0 || (target_frame.h - current_frame.h).abs() > 1.0;
-        let moved = self.backend.set_window_frame(pid, window_id, target_frame, needs_resize)?;
+        let target_frame =
+            ocr_cache::compute_attached_window_frame(orig_frame, ghost_bounds, TOP_MARGIN_PT);
+        let needs_resize = (target_frame.w - current_frame.w).abs() > 1.0
+            || (target_frame.h - current_frame.h).abs() > 1.0;
+        let moved = self
+            .backend
+            .set_window_frame(pid, window_id, target_frame, needs_resize)?;
         if !moved {
-            return Err(GhostError::NotFound(format!("window {window_id} disappeared before attach")));
+            return Err(GhostError::NotFound(format!(
+                "window {window_id} disappeared before attach"
+            )));
         }
         self.backend.on_window_moved(window_id);
 
@@ -748,19 +863,24 @@ impl<B: GhostBackend> GhostDisplayManager<B> {
     /// Restore a single attached window back to its original display/frame (safely clamped if
     /// the original monitor was unplugged).
     pub fn detach_window(&mut self, window_id: u32) -> Result<GhostRestoredWindow, GhostError> {
-        let rec = self
-            .attached
-            .remove(&window_id)
-            .ok_or_else(|| GhostError::NotFound(format!("window {window_id} is not attached to any ghost display")))?;
+        let rec = self.attached.remove(&window_id).ok_or_else(|| {
+            GhostError::NotFound(format!("window {window_id} is not attached to any ghost display"))
+        })?;
         let physical = self.physical_displays();
         let restored_frame = ocr_cache::compute_restored_window_frame(&rec.saved, &physical);
-        let needs_resize = (restored_frame.w - rec.saved.ghost_frame.w).abs() > 1.0 || (restored_frame.h - rec.saved.ghost_frame.h).abs() > 1.0;
+        let needs_resize = (restored_frame.w - rec.saved.ghost_frame.w).abs() > 1.0
+            || (restored_frame.h - rec.saved.ghost_frame.h).abs() > 1.0;
         let moved = self
             .backend
             .set_window_frame(rec.saved.pid, rec.saved.window_id, restored_frame, needs_resize)
             .unwrap_or(false);
         self.backend.on_window_moved(window_id);
-        Ok(GhostRestoredWindow { window_id, pid: rec.saved.pid, restored_frame, moved })
+        Ok(GhostRestoredWindow {
+            window_id,
+            pid: rec.saved.pid,
+            restored_frame,
+            moved,
+        })
     }
 
     /// Restore all currently attached windows.
@@ -779,7 +899,11 @@ impl<B: GhostBackend> GhostDisplayManager<B> {
     /// Deterministically return the first attached window (lowest `CGWindowID`), if any.
     #[allow(dead_code)]
     pub fn first_attached_window(&self) -> Option<GhostAttachedWindow> {
-        self.attached.keys().min().and_then(|id| self.attached.get(id)).map(AttachedRecord::to_proto)
+        self.attached
+            .keys()
+            .min()
+            .and_then(|id| self.attached.get(id))
+            .map(AttachedRecord::to_proto)
     }
 
     /// Deterministically return the `CGWindowID` of the first attached window, if any.
@@ -807,7 +931,11 @@ impl<B: GhostBackend> GhostDisplayManager<B> {
 
     /// Destroy one Ghost Display (or all if `display_id` is `None` and `all == true`), ALWAYS
     /// restoring every attached window BEFORE tearing down the virtual display.
-    pub fn destroy(&mut self, display_id: Option<u32>, all: bool) -> Result<GhostDisplayDestroyResult, GhostError> {
+    pub fn destroy(
+        &mut self,
+        display_id: Option<u32>,
+        all: bool,
+    ) -> Result<GhostDisplayDestroyResult, GhostError> {
         let target_ids: Vec<u32> = if all {
             let mut ids: Vec<u32> = self.displays.keys().copied().collect();
             ids.sort_unstable();
@@ -823,7 +951,11 @@ impl<B: GhostBackend> GhostDisplayManager<B> {
                 None => match self.displays.len() {
                     0 => vec![],
                     1 => vec![*self.displays.keys().next().unwrap()],
-                    n => return Err(GhostError::Invalid(format!("{n} ghost displays active; pass display_id or all=true"))),
+                    n => {
+                        return Err(GhostError::Invalid(format!(
+                            "{n} ghost displays active; pass display_id or all=true"
+                        )))
+                    }
                 },
             }
         };
@@ -857,7 +989,10 @@ impl<B: GhostBackend> GhostDisplayManager<B> {
                 destroyed_displays.push(did);
             }
         }
-        Ok(GhostDisplayDestroyResult { destroyed_displays, restored_windows })
+        Ok(GhostDisplayDestroyResult {
+            destroyed_displays,
+            restored_windows,
+        })
     }
 
     /// Restore all attached windows and destroy every active Ghost Display.
@@ -875,7 +1010,10 @@ impl<B: GhostBackend> GhostDisplayManager<B> {
         let displays = dids.into_iter().filter_map(|id| self.display_info(id)).collect();
         let mut wids: Vec<u32> = self.attached.keys().copied().collect();
         wids.sort_unstable();
-        let attached = wids.into_iter().filter_map(|id| self.attached.get(&id).map(AttachedRecord::to_proto)).collect();
+        let attached = wids
+            .into_iter()
+            .filter_map(|id| self.attached.get(&id).map(AttachedRecord::to_proto))
+            .collect();
         let ocr_st = crate::incremental_ocr::stats();
         let stream_st = crate::stream_watch::stats();
         GhostDisplayStatusResult {
@@ -917,7 +1055,10 @@ pub fn attach_window(
     current_frame: Rect,
     display_id: Option<u32>,
 ) -> Result<GhostDisplayAttachResult, GhostError> {
-    manager().lock().unwrap().attach_window(pid, window_id, app_name, current_frame, display_id)
+    manager()
+        .lock()
+        .unwrap()
+        .attach_window(pid, window_id, app_name, current_frame, display_id)
 }
 
 pub fn detach_window(window_id: u32) -> Result<GhostDisplayDetachResult, GhostError> {
@@ -936,7 +1077,10 @@ pub fn detach_all() -> GhostDisplayDetachResult {
 pub fn pull_all_to_main() -> GhostDisplayDetachResult {
     let res = detach_all();
     if !res.restored.is_empty() {
-        logf!("ghost_display: pulled {} window(s) back to main displays", res.restored.len());
+        logf!(
+            "ghost_display: pulled {} window(s) back to main displays",
+            res.restored.len()
+        );
     }
     res
 }
@@ -950,14 +1094,18 @@ pub fn attach_app_front_window(pid: i32) -> Result<GhostDisplayAttachResult, Gho
         return Err(GhostError::Invalid(format!("invalid pid {pid}")));
     }
     if pid == std::process::id() as i32 {
-        return Err(GhostError::Invalid("refused: cannot move Axle's own window onto a Ghost Display".into()));
+        return Err(GhostError::Invalid(
+            "refused: cannot move Axle's own window onto a Ghost Display".into(),
+        ));
     }
     let grants = ax::grants();
     if !grants.accessibility {
         return Err(GhostError::Failed("Axle.app has no Accessibility grant".into()));
     }
     if !grants.screen_recording {
-        return Err(GhostError::Failed("Axle.app has no Screen Recording grant".into()));
+        return Err(GhostError::Failed(
+            "Axle.app has no Screen Recording grant".into(),
+        ));
     }
     let target = pid.to_string();
     let (info, _ae, win) = ax::pick(&target, &axle_proto::WindowSel::default())
@@ -973,9 +1121,15 @@ pub fn attach_app_front_window(pid: i32) -> Result<GhostDisplayAttachResult, Gho
     let wid = ax::window_id(&win);
     let frame = ax::screen_frame(win.0).unwrap_or_default();
     if wid == 0 || frame.is_empty() {
-        return Err(GhostError::NotFound(format!("{} has no movable window frame", info.name)));
+        return Err(GhostError::NotFound(format!(
+            "{} has no movable window frame",
+            info.name
+        )));
     }
-    manager().lock().unwrap().attach_or_create_window(info.pid, wid, info.name, frame)
+    manager()
+        .lock()
+        .unwrap()
+        .attach_or_create_window(info.pid, wid, info.name, frame)
 }
 
 /// Deterministically return the first attached Ghost Display window (without initializing
@@ -1077,8 +1231,18 @@ mod tests {
     impl MockBackend {
         fn new(supported: bool) -> Self {
             let physical = vec![
-                DisplayBounds { display_id: 1, frame: Rect::new(0.0, 0.0, 1728.0, 1117.0), scale: 2.0, is_main: true },
-                DisplayBounds { display_id: 2, frame: Rect::new(1728.0, 0.0, 2560.0, 1440.0), scale: 2.0, is_main: false },
+                DisplayBounds {
+                    display_id: 1,
+                    frame: Rect::new(0.0, 0.0, 1728.0, 1117.0),
+                    scale: 2.0,
+                    is_main: true,
+                },
+                DisplayBounds {
+                    display_id: 2,
+                    frame: Rect::new(1728.0, 0.0, 2560.0, 1440.0),
+                    scale: 2.0,
+                    is_main: false,
+                },
             ];
             MockBackend {
                 supported,
@@ -1095,7 +1259,11 @@ mod tests {
         type Handle = MockHandle;
 
         fn is_supported(&self) -> Result<(), String> {
-            if self.supported { Ok(()) } else { Err("CGVirtualDisplay unavailable in mock".into()) }
+            if self.supported {
+                Ok(())
+            } else {
+                Err("CGVirtualDisplay unavailable in mock".into())
+            }
         }
 
         fn active_displays(&self) -> Vec<DisplayBounds> {
@@ -1104,13 +1272,30 @@ mod tests {
             out
         }
 
-        fn create_display(&self, spec: &CreateSpec, origin: (i32, i32)) -> Result<MockHandle, GhostError> {
+        fn create_display(
+            &self,
+            spec: &CreateSpec,
+            origin: (i32, i32),
+        ) -> Result<MockHandle, GhostError> {
             if !self.supported {
                 return Err(GhostError::Unsupported("CGVirtualDisplay unavailable".into()));
             }
             let id = self.next_did.fetch_add(1, Ordering::SeqCst);
-            let bounds = Rect::new(origin.0 as f64, origin.1 as f64, spec.width_pt as f64, spec.height_pt as f64);
-            self.virtuals.lock().unwrap().insert(id, DisplayBounds { display_id: id, frame: bounds, scale: spec.scale(), is_main: false });
+            let bounds = Rect::new(
+                origin.0 as f64,
+                origin.1 as f64,
+                spec.width_pt as f64,
+                spec.height_pt as f64,
+            );
+            self.virtuals.lock().unwrap().insert(
+                id,
+                DisplayBounds {
+                    display_id: id,
+                    frame: bounds,
+                    scale: spec.scale(),
+                    is_main: false,
+                },
+            );
             self.ops.lock().unwrap().push(Op::CreateDisplay(id, origin));
             Ok(MockHandle { id, bounds })
         }
@@ -1120,13 +1305,22 @@ mod tests {
             self.ops.lock().unwrap().push(Op::DestroyDisplay(handle.id));
         }
 
-        fn set_window_frame(&self, pid: i32, window_id: u32, frame: Rect, _resize: bool) -> Result<bool, GhostError> {
+        fn set_window_frame(
+            &self,
+            pid: i32,
+            window_id: u32,
+            frame: Rect,
+            _resize: bool,
+        ) -> Result<bool, GhostError> {
             let mut lw = self.live_windows.lock().unwrap();
             if !lw.contains_key(&window_id) {
                 return Ok(false);
             }
             lw.insert(window_id, frame);
-            self.ops.lock().unwrap().push(Op::MoveWindow(pid, window_id, frame));
+            self.ops
+                .lock()
+                .unwrap()
+                .push(Op::MoveWindow(pid, window_id, frame));
             Ok(true)
         }
 
@@ -1157,13 +1351,23 @@ mod tests {
         assert!(disp.hi_dpi);
 
         // Attach Studio window onto ghost display.
-        let att = mgr.attach_window(777, 501, "RobloxStudio".into(), orig_frame, None).unwrap();
+        let att = mgr
+            .attach_window(777, 501, "RobloxStudio".into(), orig_frame, None)
+            .unwrap();
         assert_eq!(att.attached.original_display_id, 2);
         assert_eq!(att.attached.original_frame, orig_frame);
         assert!(att.attached.attached_frame.x >= 4288.0);
 
         // Re-attaching the same window MUST preserve the original pre-ghost placement!
-        let att2 = mgr.attach_window(777, 501, "RobloxStudio".into(), att.attached.attached_frame, Some(100)).unwrap();
+        let att2 = mgr
+            .attach_window(
+                777,
+                501,
+                "RobloxStudio".into(),
+                att.attached.attached_frame,
+                Some(100),
+            )
+            .unwrap();
         assert_eq!(att2.attached.original_display_id, 2);
         assert_eq!(att2.attached.original_frame, orig_frame);
 
@@ -1176,8 +1380,16 @@ mod tests {
 
         let ops = backend.ops.lock().unwrap();
         let n = ops.len();
-        assert_eq!(ops[n - 2], Op::MoveWindow(777, 501, orig_frame), "window must be restored first");
-        assert_eq!(ops[n - 1], Op::DestroyDisplay(100), "display must be destroyed after restore");
+        assert_eq!(
+            ops[n - 2],
+            Op::MoveWindow(777, 501, orig_frame),
+            "window must be restored first"
+        );
+        assert_eq!(
+            ops[n - 1],
+            Op::DestroyDisplay(100),
+            "display must be destroyed after restore"
+        );
     }
 
     #[test]
@@ -1192,8 +1404,15 @@ mod tests {
             assert_ne!(backend.live_windows.lock().unwrap()[&888], orig);
             // mgr drops here without explicit destroy!
         }
-        assert_eq!(backend.live_windows.lock().unwrap()[&888], orig, "Drop must restore original frame");
-        assert!(backend.virtuals.lock().unwrap().is_empty(), "Drop must destroy all virtual displays");
+        assert_eq!(
+            backend.live_windows.lock().unwrap()[&888],
+            orig,
+            "Drop must restore original frame"
+        );
+        assert!(
+            backend.virtuals.lock().unwrap().is_empty(),
+            "Drop must destroy all virtual displays"
+        );
     }
 
     #[test]
@@ -1280,6 +1499,9 @@ mod tests {
         assert!(matches!(attach_app_front_window(0), Err(GhostError::Invalid(_))));
         assert!(matches!(attach_app_front_window(-5), Err(GhostError::Invalid(_))));
         let self_pid = std::process::id() as i32;
-        assert!(matches!(attach_app_front_window(self_pid), Err(GhostError::Invalid(_))));
+        assert!(matches!(
+            attach_app_front_window(self_pid),
+            Err(GhostError::Invalid(_))
+        ));
     }
 }

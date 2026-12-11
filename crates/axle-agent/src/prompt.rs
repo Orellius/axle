@@ -47,21 +47,38 @@ pub fn showing() -> bool {
 }
 
 fn key_of(info: &AppInfo) -> String {
-    info.bundle_id.clone().unwrap_or_else(|| info.name.clone()).to_lowercase()
+    info.bundle_id
+        .clone()
+        .unwrap_or_else(|| info.name.clone())
+        .to_lowercase()
 }
 
 fn since_refusal(info: &AppInfo) -> Option<Duration> {
-    REFUSED.lock().unwrap().as_ref().and_then(|m| m.get(&key_of(info))).map(|t| t.elapsed())
+    REFUSED
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|m| m.get(&key_of(info)))
+        .map(|t| t.elapsed())
 }
 
 fn record_refusal(info: &AppInfo) {
-    REFUSED.lock().unwrap().get_or_insert_with(HashMap::new).insert(key_of(info), Instant::now());
+    REFUSED
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(key_of(info), Instant::now());
 }
 
 /// Run, refuse, or prompt for a batch that needs `need` in an app whose mode is `mode`.
 pub fn gate(info: &AppInfo, mode: Mode, need: Mode, caller_timeout_ms: Option<u64>) -> Gate {
     let (file, _) = policy::file();
-    let st = PromptState { showing: showing(), since_refusal: since_refusal(info), caller_timeout_ms, file_timeout_s: file.and_then(|f| f.prompt_timeout_s) };
+    let st = PromptState {
+        showing: showing(),
+        since_refusal: since_refusal(info),
+        caller_timeout_ms,
+        file_timeout_s: file.and_then(|f| f.prompt_timeout_s),
+    };
     core::gate(mode, need, &st)
 }
 
@@ -73,10 +90,13 @@ pub fn ask(info: &AppInfo, mode: Mode, need: Mode, why: &str, timeout_ms: u64) -
     }
     let (tx, rx) = channel();
     *ANSWER.lock().unwrap() = Some(tx);
-    let (head, detail, warning) = core::prompt_text(&info.name, info.bundle_id.as_deref(), mode, need, why);
+    let (head, detail, warning) =
+        core::prompt_text(&info.name, info.bundle_id.as_deref(), mode, need, why);
     let secs = timeout_ms.div_ceil(1000);
     logf!("prompt: {head} [{detail}] waiting up to {timeout_ms} ms");
-    on_main(Box::new(move || unsafe { show_panel(&head, &detail, warning.as_deref(), secs) }));
+    on_main(Box::new(move || unsafe {
+        show_panel(&head, &detail, warning.as_deref(), secs)
+    }));
     let answer = match rx.recv_timeout(Duration::from_millis(timeout_ms)) {
         Ok(TAG_SESSION) => Answer::Session,
         Ok(TAG_ALWAYS) => Answer::Always,
@@ -97,8 +117,15 @@ pub fn ask(info: &AppInfo, mode: Mode, need: Mode, why: &str, timeout_ms: u64) -
         Answer::Session => policy::grant_session(info, granted),
         Answer::Always => {
             match policy::write_always(info, granted) {
-                Ok(p) => logf!("prompt: wrote {} = {} to {}", key_of(info), granted.as_str(), p.display()),
-                Err(e) => logf!("prompt: could not write the policy file ({e}); granted for this session only"),
+                Ok(p) => logf!(
+                    "prompt: wrote {} = {} to {}",
+                    key_of(info),
+                    granted.as_str(),
+                    p.display()
+                ),
+                Err(e) => {
+                    logf!("prompt: could not write the policy file ({e}); granted for this session only")
+                }
             }
             policy::grant_session(info, granted);
         }
@@ -125,7 +152,12 @@ fn target() -> *mut AnyObject {
     *TARGET.get_or_init(|| {
         let cls: &'static AnyClass = match ClassBuilder::new(c"AxlePromptTarget", class(c"NSObject")) {
             Some(mut b) => {
-                unsafe { b.add_method(sel!(answer:), on_answer as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject)) };
+                unsafe {
+                    b.add_method(
+                        sel!(answer:),
+                        on_answer as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
+                    )
+                };
                 b.register()
             }
             None => class(c"AxlePromptTarget"),
@@ -135,9 +167,20 @@ fn target() -> *mut AnyObject {
     }) as *mut AnyObject
 }
 
-unsafe fn label(parent: *mut AnyObject, text: &str, frame: R, size: f64, bold: bool, color: *mut AnyObject) {
+unsafe fn label(
+    parent: *mut AnyObject,
+    text: &str,
+    frame: R,
+    size: f64,
+    bold: bool,
+    color: *mut AnyObject,
+) {
     let l: *mut AnyObject = msg_send![class(c"NSTextField"), labelWithString: ns(text)];
-    let font: *mut AnyObject = if bold { msg_send![class(c"NSFont"), boldSystemFontOfSize: size] } else { msg_send![class(c"NSFont"), systemFontOfSize: size] };
+    let font: *mut AnyObject = if bold {
+        msg_send![class(c"NSFont"), boldSystemFontOfSize: size]
+    } else {
+        msg_send![class(c"NSFont"), systemFontOfSize: size]
+    };
     let _: () = msg_send![l, setFont: font];
     let _: () = msg_send![l, setTextColor: color];
     let _: () = msg_send![l, setLineBreakMode: 4isize]; // truncate tail
@@ -155,7 +198,10 @@ unsafe fn button(parent: *mut AnyObject, title: &str, tag: isize, frame: R) {
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> R {
-    R { o: P { x, y }, s: S { w, h } }
+    R {
+        o: P { x, y },
+        s: S { w, h },
+    }
 }
 
 unsafe fn show_panel(head: &str, detail: &str, warning: Option<&str>, secs: u64) {
@@ -178,14 +224,38 @@ unsafe fn show_panel(head: &str, detail: &str, warning: Option<&str>, secs: u64)
     let grey: *mut AnyObject = msg_send![class(c"NSColor"), secondaryLabelColor];
     let red: *mut AnyObject = msg_send![class(c"NSColor"), systemRedColor];
     label(content, head, rect(20.0, 136.0, w - 40.0, 22.0), 14.0, true, text);
-    label(content, detail, rect(20.0, 112.0, w - 40.0, 18.0), 12.0, false, grey);
+    label(
+        content,
+        detail,
+        rect(20.0, 112.0, w - 40.0, 18.0),
+        12.0,
+        false,
+        grey,
+    );
     if let Some(warn) = warning {
         label(content, warn, rect(20.0, 90.0, w - 40.0, 18.0), 12.0, false, red);
     }
-    label(content, &format!("Answer with the mouse. No answer in {secs} s counts as Deny."), rect(20.0, 64.0, w - 40.0, 16.0), 11.0, false, grey);
+    label(
+        content,
+        &format!("Answer with the mouse. No answer in {secs} s counts as Deny."),
+        rect(20.0, 64.0, w - 40.0, 16.0),
+        11.0,
+        false,
+        grey,
+    );
     button(content, "Deny", TAG_DENY, rect(16.0, 14.0, 96.0, 32.0));
-    button(content, "Allow for this session", TAG_SESSION, rect(w - 16.0 - 112.0 - 8.0 - 176.0, 14.0, 176.0, 32.0));
-    button(content, "Always allow", TAG_ALWAYS, rect(w - 16.0 - 112.0, 14.0, 112.0, 32.0));
+    button(
+        content,
+        "Allow for this session",
+        TAG_SESSION,
+        rect(w - 16.0 - 112.0 - 8.0 - 176.0, 14.0, 176.0, 32.0),
+    );
+    button(
+        content,
+        "Always allow",
+        TAG_ALWAYS,
+        rect(w - 16.0 - 112.0, 14.0, 112.0, 32.0),
+    );
     let _: () = msg_send![panel, center];
     let _: () = msg_send![panel, orderFrontRegardless];
     PANEL.store(panel, Ordering::SeqCst);

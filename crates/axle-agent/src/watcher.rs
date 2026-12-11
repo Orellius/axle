@@ -170,7 +170,10 @@ impl WatcherGuard {
             timeout_ms,
             cancelled: Arc::clone(&cancelled),
         };
-        registry().lock().unwrap_or_else(|e| e.into_inner()).insert(id, entry);
+        registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, entry);
         crate::menubar::refresh_status();
         WatcherGuard { id, cancelled }
     }
@@ -182,7 +185,10 @@ impl WatcherGuard {
 
 impl Drop for WatcherGuard {
     fn drop(&mut self) {
-        registry().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+        registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
         crate::menubar::refresh_status();
     }
 }
@@ -234,7 +240,12 @@ pub trait WatchBackend {
     fn current_generation(&self, window_id: u32) -> u64;
     fn wait_for_first_frame_gen(&self, window_id: u32, timeout: Duration) -> Option<u64>;
     fn poll_dirty(&self, window_id: u32, since_gen: u64) -> Option<DirtyPoll>;
-    fn read_ocr_lines(&self, window_id: u32, origin: (f64, f64), size_pt: (f64, f64)) -> Result<Vec<String>, String>;
+    fn read_ocr_lines(
+        &self,
+        window_id: u32,
+        origin: (f64, f64),
+        size_pt: (f64, f64),
+    ) -> Result<Vec<String>, String>;
     fn ax_events(&self) -> u64;
     fn pump_ax(&self, d: Duration);
     fn is_stopped(&self) -> bool;
@@ -280,7 +291,12 @@ impl WatchBackend for LiveWatchBackend<'_> {
         stream_watch::poll_dirty(window_id, since_gen)
     }
 
-    fn read_ocr_lines(&self, window_id: u32, origin: (f64, f64), size_pt: (f64, f64)) -> Result<Vec<String>, String> {
+    fn read_ocr_lines(
+        &self,
+        window_id: u32,
+        origin: (f64, f64),
+        size_pt: (f64, f64),
+    ) -> Result<Vec<String>, String> {
         let opts = IncrementalOcrOptions {
             fast: false,
             words: false,
@@ -321,7 +337,11 @@ impl WatchBackend for LiveWatchBackend<'_> {
 fn watch_method_label(kind: &WatchKind, stream_active: bool) -> &'static str {
     match kind {
         WatchKind::TextAppear { .. } | WatchKind::TextDisappear { .. } => {
-            if stream_active { "watch_incremental_ocr" } else { "watch_ocr_fallback" }
+            if stream_active {
+                "watch_incremental_ocr"
+            } else {
+                "watch_ocr_fallback"
+            }
         }
         WatchKind::PixelsIdle { .. } | WatchKind::PixelsChanged { .. } => "watch_stream_dirty",
         WatchKind::AxChanged => "watch_ax_observer",
@@ -377,10 +397,14 @@ pub fn run_watch_with_backend<B: WatchBackend>(
     let elapsed_now = || start.elapsed().as_millis() as u64;
 
     if backend.is_stopped() {
-        return Err(WatchError::Stopped { elapsed_ms: elapsed_now() });
+        return Err(WatchError::Stopped {
+            elapsed_ms: elapsed_now(),
+        });
     }
     if guard.is_cancelled() {
-        return Err(WatchError::Cancelled { elapsed_ms: elapsed_now() });
+        return Err(WatchError::Cancelled {
+            elapsed_ms: elapsed_now(),
+        });
     }
     if !backend.window_alive() {
         return Err(WatchError::WindowGone);
@@ -407,7 +431,9 @@ pub fn run_watch_with_backend<B: WatchBackend>(
                 ));
             }
             if window_id == 0 {
-                return Err(WatchError::Capture("window has no CGWindowID for stream watch".into()));
+                return Err(WatchError::Capture(
+                    "window has no CGWindowID for stream watch".into(),
+                ));
             }
             backend.ensure_stream(window_id).map_err(WatchError::Capture)?;
             stream_active = true;
@@ -417,18 +443,25 @@ pub fn run_watch_with_backend<B: WatchBackend>(
             if cur > 0 {
                 seen_gen = cur;
             } else {
-                let wait_end = Instant::now() + BASELINE_FRAME_WAIT.min(Duration::from_millis(timeout_cap_ms));
+                let wait_end =
+                    Instant::now() + BASELINE_FRAME_WAIT.min(Duration::from_millis(timeout_cap_ms));
                 while Instant::now() < wait_end {
                     if backend.is_stopped() {
-                        return Err(WatchError::Stopped { elapsed_ms: elapsed_now() });
+                        return Err(WatchError::Stopped {
+                            elapsed_ms: elapsed_now(),
+                        });
                     }
                     if guard.is_cancelled() {
-                        return Err(WatchError::Cancelled { elapsed_ms: elapsed_now() });
+                        return Err(WatchError::Cancelled {
+                            elapsed_ms: elapsed_now(),
+                        });
                     }
                     if !backend.window_alive() {
                         return Err(WatchError::WindowGone);
                     }
-                    let slice = wait_end.saturating_duration_since(Instant::now()).min(STREAM_POLL_SLICE);
+                    let slice = wait_end
+                        .saturating_duration_since(Instant::now())
+                        .min(STREAM_POLL_SLICE);
                     if let Some(g) = backend.wait_for_first_frame_gen(window_id, slice) {
                         seen_gen = g;
                         break;
@@ -455,10 +488,14 @@ pub fn run_watch_with_backend<B: WatchBackend>(
 
     loop {
         if backend.is_stopped() {
-            return Err(WatchError::Stopped { elapsed_ms: elapsed_now() });
+            return Err(WatchError::Stopped {
+                elapsed_ms: elapsed_now(),
+            });
         }
         if guard.is_cancelled() {
-            return Err(WatchError::Cancelled { elapsed_ms: elapsed_now() });
+            return Err(WatchError::Cancelled {
+                elapsed_ms: elapsed_now(),
+            });
         }
         if !backend.window_alive() {
             return Err(WatchError::WindowGone);
@@ -491,7 +528,9 @@ pub fn run_watch_with_backend<B: WatchBackend>(
                             }
                         }
                         Err(e) if !kind.uses_ocr() => {
-                            return Err(WatchError::Capture(format!("stream stopped during pixel watch: {e}")));
+                            return Err(WatchError::Capture(format!(
+                                "stream stopped during pixel watch: {e}"
+                            )));
                         }
                         Err(_) => {
                             stream_active = false;
@@ -502,14 +541,19 @@ pub fn run_watch_with_backend<B: WatchBackend>(
                 match backend.ensure_stream(window_id) {
                     Ok(()) => {}
                     Err(e) if !kind.uses_ocr() => {
-                        return Err(WatchError::Capture(format!("stream lost during pixel watch: {e}")));
+                        return Err(WatchError::Capture(format!(
+                            "stream lost during pixel watch: {e}"
+                        )));
                     }
                     Err(_) => {
                         stream_active = false;
                     }
                 }
             }
-        } else if kind.uses_ocr() && !stream_active && last_direct_ocr.elapsed() >= DIRECT_OCR_FALLBACK_INTERVAL {
+        } else if kind.uses_ocr()
+            && !stream_active
+            && last_direct_ocr.elapsed() >= DIRECT_OCR_FALLBACK_INTERVAL
+        {
             need_ocr = true;
         }
 
@@ -517,7 +561,11 @@ pub fn run_watch_with_backend<B: WatchBackend>(
         if kind.uses_ocr() && need_ocr {
             // Snapshot generation BEFORE Vision OCR runs so any dirty frame arriving mid-OCR
             // is strictly > `seen_gen` on the next iteration and never swallowed.
-            let gen_before_ocr = if stream_active { backend.current_generation(window_id) } else { 0 };
+            let gen_before_ocr = if stream_active {
+                backend.current_generation(window_id)
+            } else {
+                0
+            };
             match backend.read_ocr_lines(window_id, (ox, oy), (window_bounds.w, window_bounds.h)) {
                 Ok(lines) => {
                     ocr_lines_buf = Some(lines);
@@ -529,10 +577,14 @@ pub fn run_watch_with_backend<B: WatchBackend>(
                 }
                 Err(e) => {
                     if backend.is_stopped() {
-                        return Err(WatchError::Stopped { elapsed_ms: elapsed_now() });
+                        return Err(WatchError::Stopped {
+                            elapsed_ms: elapsed_now(),
+                        });
                     }
                     if guard.is_cancelled() {
-                        return Err(WatchError::Cancelled { elapsed_ms: elapsed_now() });
+                        return Err(WatchError::Cancelled {
+                            elapsed_ms: elapsed_now(),
+                        });
                     }
                     return Err(WatchError::Capture(e));
                 }
@@ -557,7 +609,11 @@ pub fn run_watch_with_backend<B: WatchBackend>(
 
         match state.evaluate(&sample) {
             WatchDecision::Matched { elapsed_ms, reason } => {
-                return Ok(WatchSuccess { elapsed_ms, reason, method });
+                return Ok(WatchSuccess {
+                    elapsed_ms,
+                    reason,
+                    method,
+                });
             }
             WatchDecision::TimedOut { elapsed_ms, reason } => {
                 return Err(WatchError::TimedOut { elapsed_ms, reason });
@@ -676,7 +732,12 @@ mod tests {
                 active: true,
             })
         }
-        fn read_ocr_lines(&self, _window_id: u32, _origin: (f64, f64), _size_pt: (f64, f64)) -> Result<Vec<String>, String> {
+        fn read_ocr_lines(
+            &self,
+            _window_id: u32,
+            _origin: (f64, f64),
+            _size_pt: (f64, f64),
+        ) -> Result<Vec<String>, String> {
             let call_idx = self.ocr_calls.fetch_add(1, Ordering::SeqCst);
             let snapshot = self.lines.lock().unwrap().clone();
             if call_idx == 0 {
@@ -714,16 +775,25 @@ mod tests {
         let feeder = std::thread::spawn(move || {
             // Stay clean for 90ms (should trigger 0 extra OCR calls after initial t=0 scan!).
             std::thread::sleep(Duration::from_millis(90));
-            assert_eq!(mock2.ocr_calls.load(Ordering::SeqCst), 1, "clean frames must not re-run OCR");
+            assert_eq!(
+                mock2.ocr_calls.load(Ordering::SeqCst),
+                1,
+                "clean frames must not re-run OCR"
+            );
             // Dirty rect arrives with target text!
-            mock2.push_dirty(vec![Rect::new(20.0, 20.0, 140.0, 24.0)], Some(vec!["Build Succeeded"]));
+            mock2.push_dirty(
+                vec![Rect::new(20.0, 20.0, 140.0, 24.0)],
+                Some(vec!["Build Succeeded"]),
+            );
         });
 
         let ok = run_watch_with_backend(
             &mock,
             "Xcode",
             42,
-            &WatchKind::TextAppear { text: "build succeeded".into() },
+            &WatchKind::TextAppear {
+                text: "build succeeded".into(),
+            },
             Some(2000),
         )
         .unwrap();
@@ -731,7 +801,11 @@ mod tests {
 
         assert_eq!(ok.method, "watch_incremental_ocr");
         assert!(ok.reason.contains("appeared"), "{}", ok.reason);
-        assert_eq!(mock.ocr_calls.load(Ordering::SeqCst), 2, "only initial + 1 dirty OCR call expected");
+        assert_eq!(
+            mock.ocr_calls.load(Ordering::SeqCst),
+            2,
+            "only initial + 1 dirty OCR call expected"
+        );
         assert_eq!(active_count(), 0, "guard must deregister watcher on exit");
     }
 
@@ -742,13 +816,18 @@ mod tests {
         let mock2 = Arc::clone(&mock);
         let feeder = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(60));
-            mock2.push_dirty(vec![Rect::new(10.0, 10.0, 200.0, 30.0)], Some(vec!["Export Ready"]));
+            mock2.push_dirty(
+                vec![Rect::new(10.0, 10.0, 200.0, 30.0)],
+                Some(vec!["Export Ready"]),
+            );
         });
         let ok = run_watch_with_backend(
             &mock,
             "FinalCut",
             43,
-            &WatchKind::TextDisappear { text: "Exporting...".into() },
+            &WatchKind::TextDisappear {
+                text: "Exporting...".into(),
+            },
             Some(2000),
         )
         .unwrap();
@@ -812,7 +891,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(45));
             m2.ax_events.fetch_add(1, Ordering::SeqCst);
         });
-        let res = run_watch_with_backend(&mock, "TextEdit", 46, &WatchKind::AxChanged, Some(2000)).unwrap();
+        let res =
+            run_watch_with_backend(&mock, "TextEdit", 46, &WatchKind::AxChanged, Some(2000)).unwrap();
         t.join().unwrap();
         assert_eq!(res.method, "watch_ax_observer");
         assert!(res.reason.contains("AX changed"), "{}", res.reason);
@@ -829,7 +909,9 @@ mod tests {
                 &mock_bg,
                 "Xcode",
                 99,
-                &WatchKind::TextAppear { text: "NeverAppears".into() },
+                &WatchKind::TextAppear {
+                    text: "NeverAppears".into(),
+                },
                 Some(30_000),
             )
         });
@@ -847,14 +929,25 @@ mod tests {
         assert_eq!(active_count(), 1);
         assert_eq!(list[0].app_name, "Xcode");
         assert_eq!(list[0].window_id, 99);
-        assert!(list[0].format_menu_line().contains("Xcode"), "{}", list[0].format_menu_line());
+        assert!(
+            list[0].format_menu_line().contains("Xcode"),
+            "{}",
+            list[0].format_menu_line()
+        );
 
         // Cancel via Topbar hook -> must wake well under 500ms (nowhere near 30s timeout!).
         let t_cancel = Instant::now();
         assert_eq!(cancel_all(), 1);
         let err = runner.join().unwrap().unwrap_err();
-        assert!(matches!(err, WatchError::Cancelled { .. }), "expected Cancelled, got {err:?}");
-        assert!(t_cancel.elapsed() < Duration::from_millis(400), "cancel_all wake took {:?}", t_cancel.elapsed());
+        assert!(
+            matches!(err, WatchError::Cancelled { .. }),
+            "expected Cancelled, got {err:?}"
+        );
+        assert!(
+            t_cancel.elapsed() < Duration::from_millis(400),
+            "cancel_all wake took {:?}",
+            t_cancel.elapsed()
+        );
         assert_eq!(active_count(), 0, "registry must be empty after cancellation");
     }
 
@@ -869,7 +962,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(40));
             m2.stopped.store(true, Ordering::SeqCst);
         });
-        let err = run_watch_with_backend(&mock, "App", 50, &WatchKind::PixelsIdle { quiet_ms: 10_000 }, Some(30_000)).unwrap_err();
+        let err = run_watch_with_backend(
+            &mock,
+            "App",
+            50,
+            &WatchKind::PixelsIdle { quiet_ms: 10_000 },
+            Some(30_000),
+        )
+        .unwrap_err();
         t.join().unwrap();
         assert!(matches!(err, WatchError::Stopped { .. }), "got {err:?}");
 
@@ -880,7 +980,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(40));
             m3.alive.store(false, Ordering::SeqCst);
         });
-        let err2 = run_watch_with_backend(&mock2, "App", 51, &WatchKind::PixelsIdle { quiet_ms: 10_000 }, Some(30_000)).unwrap_err();
+        let err2 = run_watch_with_backend(
+            &mock2,
+            "App",
+            51,
+            &WatchKind::PixelsIdle { quiet_ms: 10_000 },
+            Some(30_000),
+        )
+        .unwrap_err();
         t2.join().unwrap();
         assert_eq!(err2, WatchError::WindowGone);
     }
@@ -900,7 +1007,9 @@ mod tests {
             &mock,
             "Xcode",
             52,
-            &WatchKind::TextAppear { text: "Build Succeeded".into() },
+            &WatchKind::TextAppear {
+                text: "Build Succeeded".into(),
+            },
             Some(1500),
         )
         .unwrap();
@@ -909,7 +1018,10 @@ mod tests {
 
         // Verify WatchError::log_safe_summary never leaks secret watched text.
         let canary = "CANARY-SECRET-WATCH-7741";
-        let err = WatchError::TimedOut { elapsed_ms: 1234, reason: format!("contains {canary}") };
+        let err = WatchError::TimedOut {
+            elapsed_ms: 1234,
+            reason: format!("contains {canary}"),
+        };
         let summary = err.log_safe_summary();
         assert_eq!(summary, "timed_out(1234ms)");
         assert!(!summary.contains(canary));
