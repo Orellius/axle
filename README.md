@@ -101,8 +101,10 @@ Antigravity (or any MCP Client / CLI)
                                                         Menu Bar · Virtual Cursor · Watch Me
                                                         Policy · Kill Switch · Prefs
                                                                │
-                                         Public macOS Frameworks Only (0 private links):
-                                         Accessibility · ScreenCaptureKit · Vision · AppKit
+                                         Public macOS Frameworks Linked (0 private links in `otool -L`):
+                                         Accessibility · ScreenCaptureKit · Vision · AppKit · CoreGraphics · Security
+                                         (Ghost Display uses CoreGraphics' undocumented `CGVirtualDisplay*` ObjC
+                                          classes via `objc_getClass`; experimental SkyLight SPIs are opt-in via `dlopen`)
 ```
 
 Workspace crates in `crates/`:
