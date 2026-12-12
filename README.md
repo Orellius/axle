@@ -33,6 +33,10 @@
 
 When an app renders custom UI with no Accessibility tree (game engines, canvases, Qt panels), Axle climbs an observation ladder: on-demand `SCStream` dirty-rect watching, fast-first Apple Vision OCR, cropped `zoom` regions, and optional off-screen **Ghost Display** (`CGVirtualDisplay`) isolation.
 
+<p align="center">
+  <img src="assets/demo.gif" width="840" alt="Axle live macOS demo: batched AX actions, click and canvas drag with verified diffs">
+</p>
+
 ## Quick Start
 
 ### Fast Install (Apple Silicon, No Rust Required)
