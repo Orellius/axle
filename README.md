@@ -37,11 +37,20 @@ When an app renders custom UI with no Accessibility tree (game engines, canvases
 
 ### Fast Install (Apple Silicon, No Rust Required)
 
-Downloads the latest GitHub Release tarball ([`v0.4.0`](https://github.com/Orellius/axle/releases/latest)), verifies its SHA-256 checksum, creates a local `"Axle Local Signing"` certificate in your login keychain (so Accessibility and Screen Recording grants survive upgrades), installs `~/Applications/Axle.app` + LaunchAgent, and runs `axle doctor`:
+**Via Homebrew:**
+
+```bash
+brew install orellius/tap/axle
+axle-setup
+```
+
+**Or one-line installer:**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Orellius/axle/main/tools/install-release.sh | bash
 ```
+
+Both install the latest GitHub Release ([`v0.4.0`](https://github.com/Orellius/axle/releases/latest)), verify its SHA-256 checksum, create a local `"Axle Local Signing"` certificate in your login keychain (so Accessibility and Screen Recording grants survive upgrades), sign `~/Applications/Axle.app` + LaunchAgent, and run `axle doctor`.
 
 ### Connect an MCP Client
 
