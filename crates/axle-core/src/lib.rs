@@ -18,6 +18,7 @@ pub mod resolve;
 pub mod runner;
 pub mod serialize;
 pub mod verify;
+pub mod visual_diff;
 pub mod watch;
 pub mod workflow;
 

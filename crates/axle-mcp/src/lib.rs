@@ -749,4 +749,71 @@ mod tests {
         );
         assert!(line.contains("640 ms"), "{line}");
     }
+
+    #[test]
+    fn state_visual_diff_compares_files_saves_annotated_png_and_handles_mismatch() {
+        let dir = std::env::temp_dir().join(format!("axle-mcp-vdiff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base_path = dir.join("base.png");
+        let curr_path = dir.join("curr.png");
+        let diff_path = dir.join("diff.png");
+        let small_path = dir.join("small.png");
+
+        let mut base = vec![0u8; 64 * 48 * 4];
+        for px in base.as_chunks_mut::<4>().0 {
+            *px = [20, 20, 24, 255];
+        }
+        let mut curr = base.clone();
+        for y in 8..20 {
+            for x in 10..30 {
+                let idx = (y * 64 + x) * 4;
+                curr[idx..idx + 4].copy_from_slice(&[240, 240, 240, 255]);
+            }
+        }
+        let small = vec![20u8; 32 * 32 * 4];
+
+        std::fs::write(&base_path, axle_core::visual_diff::encode_rgba_png(64, 48, &base).unwrap())
+            .unwrap();
+        std::fs::write(&curr_path, axle_core::visual_diff::encode_rgba_png(64, 48, &curr).unwrap())
+            .unwrap();
+        std::fs::write(
+            &small_path,
+            axle_core::visual_diff::encode_rgba_png(32, 32, &small).unwrap(),
+        )
+        .unwrap();
+
+        let mut s = Server::new();
+        let out = s.call_tool(
+            "state",
+            &json!({
+                "mode": "visual_diff",
+                "baseline": base_path.to_string_lossy(),
+                "current": curr_path.to_string_lossy(),
+                "diff_out": diff_path.to_string_lossy()
+            }),
+        );
+        assert!(!out.is_error, "{}", out.joined_text());
+        let txt = out.joined_text();
+        assert!(txt.contains("64x48 px"), "{txt}");
+        assert!(txt.contains("{\"x\":10,\"y\":8,\"w\":20,\"h\":12}"), "{txt}");
+        assert!(txt.contains("diff_image:"), "{txt}");
+        assert!(diff_path.exists());
+
+        let mismatch = s.call_tool(
+            "state",
+            &json!({
+                "mode": "visual_diff",
+                "baseline": base_path.to_string_lossy(),
+                "current": small_path.to_string_lossy()
+            }),
+        );
+        assert!(mismatch.is_error);
+        assert!(
+            mismatch.joined_text().contains("dimension mismatch"),
+            "{}",
+            mismatch.joined_text()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

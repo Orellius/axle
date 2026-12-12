@@ -3,7 +3,7 @@
 mod doctor;
 mod launchagent;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use axle_core::page::{page_for_index, paginate, DEFAULT_TOKEN_BUDGET};
@@ -12,6 +12,7 @@ use axle_core::prefs::{
     resolve_smart_bg_pointer, save_to_path, UseMode,
 };
 use axle_core::serialize::{lines, render, Options};
+use axle_core::visual_diff::{self, decode_b64, VisualDiffOptions};
 use axle_core::{diff, flatten, Fingerprint};
 use axle_proto::{
     method, paths, ActParams, ActResult, AppsResult, CaptureParams, CaptureResult, Client, ClientError,
@@ -33,6 +34,8 @@ usage: axle <command> [args]
       --json                      the raw snapshot as JSON
       --save FILE                 also save the snapshot JSON (for diff/press --seen)
   diff <app> <snapshot.json>      what changed since a saved snapshot
+  visual-diff <base.png> <curr.png> [--threshold N] [--gap N] [--out F] [--json]
+                                  pixel diff two PNGs (or --app <app> <base.png> for live window)
   press <app> <index> [--seen F]  press the element; the agent re-resolves the index against
                                   the fingerprint from snapshot F (default: a fresh walk) first
   act <app> <steps.json|-> [--window-id N] [--prompt-timeout-ms MS]
@@ -68,6 +71,7 @@ fn main() -> ExitCode {
         Some("doctor") => return ExitCode::from(doctor::doctor() as u8),
         Some("tree") => cmd_tree(&args[1..]),
         Some("diff") => cmd_diff(&args[1..]),
+        Some("visual-diff") => cmd_visual_diff(&args[1..]),
         Some("press") => cmd_press(&args[1..]),
         Some("act") => cmd_act(&args[1..]),
         Some("apps") => cmd_apps(),
@@ -265,6 +269,92 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
         "{}",
         diff::render(&diff::diff(&old.root, &new.root), &old.root, &new.root)
     );
+    Ok(())
+}
+
+fn cmd_visual_diff(args: &[String]) -> Result<(), String> {
+    let fl = Flags::parse(
+        args,
+        &[
+            "--app",
+            "--window-id",
+            "--rect",
+            "--scale",
+            "--max-dim",
+            "--threshold",
+            "--gap",
+            "--out",
+        ],
+    )?;
+    let threshold = match fl.num("--threshold")? {
+        Some(t) if t <= 255 => t as u8,
+        Some(t) => return Err(format!("--threshold {t} out of range 0..=255")),
+        None => visual_diff::DEFAULT_CHANNEL_THRESHOLD,
+    };
+    let cluster_gap_px = match fl.num("--gap")? {
+        Some(g) if g <= u32::MAX as usize => g as u32,
+        Some(g) => return Err(format!("--gap {g} is too large")),
+        None => visual_diff::DEFAULT_CLUSTER_GAP_PX,
+    };
+    let opts = VisualDiffOptions {
+        threshold,
+        cluster_gap_px,
+        ..Default::default()
+    };
+    let out_path = fl.get("--out").map(Path::new);
+
+    let report = if let Some(target) = fl.get("--app") {
+        let baseline = fl
+            .positional
+            .first()
+            .ok_or("visual-diff --app <app> needs <baseline.png>")?;
+        let window = WindowSel {
+            id: fl.num("--window-id")?.map(|n| n as u32),
+            ..Default::default()
+        };
+        let p = CaptureParams {
+            target: target.to_string(),
+            window,
+            rect: fl.get("--rect").map(parse_rect).transpose()?,
+            max_dim: fl.num("--max-dim")?.map(|n| n as u32),
+            scale: fl
+                .get("--scale")
+                .map(|s| {
+                    s.parse::<f64>()
+                        .map_err(|_| format!("--scale wants a number, got {s:?}"))
+                })
+                .transpose()?,
+            format: ImageFormat::Png,
+            quality: None,
+            tile_hashes: false,
+            marks: vec![],
+        };
+        let r: CaptureResult = client()?.call(method::CAPTURE, &p).map_err(err)?;
+        let curr_png = decode_b64(&r.data_b64)?;
+        visual_diff::compare_png_file_and_bytes(Path::new(baseline), &curr_png, &opts, out_path)
+            .map_err(|e| e.to_string())?
+    } else {
+        let (baseline, current) = match fl.positional.as_slice() {
+            [b, c] => (b, c),
+            _ => {
+                return Err(
+                    "visual-diff needs <baseline.png> <current.png> (or --app <app> <baseline.png>)"
+                        .into(),
+                )
+            }
+        };
+        visual_diff::compare_png_files(Path::new(baseline), Path::new(current), &opts, out_path)
+            .map_err(|e| e.to_string())?
+    };
+
+    if fl.has("--json") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+    } else {
+        print!("{}", visual_diff::format_summary(&report));
+    }
     Ok(())
 }
 
@@ -475,33 +565,6 @@ fn cmd_capture(args: &[String]) -> Result<(), String> {
         }
     );
     Ok(())
-}
-
-/// Standard base64 (with padding) to bytes.
-fn decode_b64(s: &str) -> Result<Vec<u8>, String> {
-    let val = |c: u8| -> Option<u32> {
-        Some(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32)
-    };
-    let bytes: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks(4) {
-        let pad = chunk.iter().filter(|&&c| c == b'=').count();
-        let mut n = 0u32;
-        for (i, &c) in chunk.iter().enumerate() {
-            let v = if c == b'=' { 0 } else { val(c).ok_or("bad base64")? };
-            n |= v << (18 - 6 * i);
-        }
-        let b = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
-        out.extend_from_slice(&b[..3usize.saturating_sub(pad).min(chunk.len().saturating_sub(1))]);
-    }
-    Ok(out)
 }
 
 fn cmd_ocr(args: &[String]) -> Result<(), String> {
@@ -1147,5 +1210,34 @@ mod tests {
             assert!(parse_toggle_args(cmd, &s(&["maybe"])).is_err());
             assert!(parse_toggle_args(cmd, &s(&["on", "off"])).is_err());
         }
+    }
+
+    #[test]
+    fn visual_diff_cli_validates_args_and_diffs_png_files() {
+        assert!(cmd_visual_diff(&s(&[])).is_err());
+        assert!(cmd_visual_diff(&s(&["only_one.png"])).is_err());
+        assert!(cmd_visual_diff(&s(&["--threshold", "300", "a.png", "b.png"])).is_err());
+
+        let dir = std::env::temp_dir().join(format!("axle-cli-vdiff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        let b = dir.join("b.png");
+        let out = dir.join("diff.png");
+        let rgba = vec![40u8; 32 * 24 * 4];
+        let png = visual_diff::encode_rgba_png(32, 24, &rgba).unwrap();
+        std::fs::write(&a, &png).unwrap();
+        std::fs::write(&b, &png).unwrap();
+
+        cmd_visual_diff(&s(&[
+            &a.to_string_lossy(),
+            &b.to_string_lossy(),
+            "--out",
+            &out.to_string_lossy(),
+            "--json",
+        ]))
+        .unwrap();
+        assert!(out.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

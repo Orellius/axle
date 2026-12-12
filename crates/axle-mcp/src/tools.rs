@@ -151,17 +151,22 @@ pub fn list() -> Value {
         },
         {
             "name": "state",
-            "description": "Look at an app window. mode: auto (diff against what you saw last if small, else the tree), tree (paged; page/from), diff; ocr (text with boxes: each custom-drawn region at 3× and open pop-ups, or the x,y,w,h rect); image (window screenshot, returns a capture id; marks=true numbers the interactive elements and custom-drawn text on it, with a legend, for act {mark: n}); region (screenshot of x,y,w,h).",
+            "description": "Look at an app window. mode: auto (diff against what you saw last if small, else the tree), tree (paged; page/from), diff; ocr (text with boxes: each custom-drawn region at 3× and open pop-ups, or the x,y,w,h rect); image (window screenshot, returns a capture id; marks=true numbers the interactive elements and custom-drawn text on it, with a legend, for act {mark: n}); region (screenshot of x,y,w,h); visual_diff (compare baseline PNG against current PNG or a live window capture; returns changed_pct, changed_boxes, optional diff_out PNG path).",
             "inputSchema": {"type": "object", "properties": {
                 "app": app_prop(),
                 "window": window_prop(),
-                "mode": {"type": "string", "enum": ["auto", "tree", "diff", "ocr", "image", "region"]},
+                "mode": {"type": "string", "enum": ["auto", "tree", "diff", "ocr", "image", "region", "visual_diff"]},
                 "page": {"type": "integer", "description": "tree page (1-based; pages after 1 reuse the same walk)"},
                 "from": {"type": "integer", "description": "the tree page holding this index"},
                 "x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"},
-                "max_dim": {"type": "integer", "description": "image/region: longest side in px (default 1568)"},
-                "marks": {"type": "boolean", "description": "image/region: draw numbered marks (AX elements, and OCR lines in custom-drawn areas) and list them"}
-            }, "required": ["app"]},
+                "max_dim": {"type": "integer", "description": "image/region/visual_diff: longest side in px (default 1568 for image/region)"},
+                "marks": {"type": "boolean", "description": "image/region: draw numbered marks (AX elements, and OCR lines in custom-drawn areas) and list them"},
+                "baseline": {"type": "string", "description": "visual_diff: path to the baseline PNG"},
+                "current": {"type": "string", "description": "visual_diff: optional second PNG path (omit to capture the live app window)"},
+                "threshold": {"type": "integer", "description": "visual_diff: per-channel noise threshold 0..255 (default 12)"},
+                "gap": {"type": "integer", "description": "visual_diff: merge changed boxes within N px (default 16)"},
+                "diff_out": {"type": "string", "description": "visual_diff: optional PNG path (or \"auto\") to save an annotated diff image"}
+            }},
             "annotations": {"readOnlyHint": true, "title": "Look at a window"},
             "_meta": meta(200_000)
         },

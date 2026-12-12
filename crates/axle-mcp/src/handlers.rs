@@ -3,10 +3,13 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axle_core::query::{self, Spec};
 use axle_core::serialize::describe;
+use axle_core::visual_diff::{self, VisualDiffOptions};
 use axle_core::{flatten, Fingerprint, Rect};
 use axle_proto::{
     codes, method, paths, ActParams, ActResult, AppsResult, CaptureParams, CaptureResult, ImageFormat,
@@ -107,8 +110,11 @@ impl Server {
     }
 
     pub(crate) fn state(&mut self, a: &Value) -> McpResult<Output> {
-        let app = need_app(a)?;
         let mode = str_arg(a, "mode").unwrap_or("auto");
+        if mode == "visual_diff" {
+            return self.visual_diff(a);
+        }
+        let app = need_app(a)?;
         let sel = self.sel(&app, a);
         match mode {
             "image" | "region" => {
@@ -246,9 +252,87 @@ impl Server {
                 Ok(Output::text(text))
             }
             other => Err(McpError::invalid(format!(
-                "unknown mode {other:?} (auto, tree, diff, ocr, image, region)"
+                "unknown mode {other:?} (auto, tree, diff, ocr, image, region, visual_diff)"
             ))),
         }
+    }
+
+    fn visual_diff(&mut self, a: &Value) -> McpResult<Output> {
+        let baseline = str_arg(a, "baseline")
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| McpError::invalid("mode=visual_diff needs `baseline` (PNG path)"))?;
+        let threshold = match u64_arg(a, "threshold") {
+            Some(t) if t <= 255 => t as u8,
+            Some(t) => return Err(McpError::invalid(format!("threshold {t} out of range 0..=255"))),
+            None => visual_diff::DEFAULT_CHANNEL_THRESHOLD,
+        };
+        let cluster_gap_px = match u64_arg(a, "gap") {
+            Some(g) if g <= u32::MAX as u64 => g as u32,
+            Some(g) => return Err(McpError::invalid(format!("gap {g} is too large"))),
+            None => visual_diff::DEFAULT_CLUSTER_GAP_PX,
+        };
+        let opts = VisualDiffOptions {
+            threshold,
+            cluster_gap_px,
+            ..Default::default()
+        };
+        let out_path: Option<PathBuf> = match str_arg(a, "diff_out").map(str::trim) {
+            Some("") | None => None,
+            Some("auto") => {
+                let ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                Some(
+                    std::env::temp_dir()
+                        .join(format!("axle-visual-diff-{}-{ms}.png", std::process::id())),
+                )
+            }
+            Some(p) => Some(PathBuf::from(p)),
+        };
+
+        let report = if let Some(current) = str_arg(a, "current").filter(|s| !s.trim().is_empty()) {
+            visual_diff::compare_png_files(
+                Path::new(baseline),
+                Path::new(current),
+                &opts,
+                out_path.as_deref(),
+            )
+            .map_err(|e| McpError::invalid(e.to_string()))?
+        } else {
+            let app = need_app(a)?;
+            let sel = self.sel(&app, a);
+            let rect = match (f64_arg(a, "x"), f64_arg(a, "y"), f64_arg(a, "w"), f64_arg(a, "h")) {
+                (Some(x), Some(y), Some(w), Some(h)) => Some(Rect::new(x, y, w, h)),
+                _ => None,
+            };
+            let max_dim = u64_arg(a, "max_dim").map(|v| v as u32);
+            let p = CaptureParams {
+                target: app.clone(),
+                window: sel,
+                rect,
+                max_dim,
+                scale: None,
+                format: ImageFormat::Png,
+                quality: None,
+                tile_hashes: false,
+                marks: vec![],
+            };
+            let c: CaptureResult = self.call(method::CAPTURE, &p)?;
+            let pid = self.pid_of(&app, c.window.cg_window_id);
+            self.saw(&app, pid, c.window.cg_window_id);
+            let png_bytes = visual_diff::decode_b64(&c.data_b64)
+                .map_err(|e| McpError::invalid(format!("captured PNG base64 decode failed: {e}")))?;
+            visual_diff::compare_png_file_and_bytes(
+                Path::new(baseline),
+                &png_bytes,
+                &opts,
+                out_path.as_deref(),
+            )
+            .map_err(|e| McpError::invalid(e.to_string()))?
+        };
+
+        Ok(Output::text(visual_diff::format_summary(&report)))
     }
 
     pub(crate) fn find(&mut self, a: &Value) -> McpResult<Output> {
