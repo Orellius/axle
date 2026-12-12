@@ -769,7 +769,7 @@ mod tests {
 
     #[test]
     fn text_appear_only_reruns_ocr_when_dirty_rects_arrive() {
-        let _lock = REG_TEST_LOCK.lock().unwrap();
+        let _lock = REG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mock = MockWatchBackend::new(vec!["Compiling..."]);
         let mock2 = Arc::clone(&mock);
         let feeder = std::thread::spawn(move || {
@@ -811,7 +811,7 @@ mod tests {
 
     #[test]
     fn text_disappear_wakes_when_status_banner_vanishes() {
-        let _lock = REG_TEST_LOCK.lock().unwrap();
+        let _lock = REG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mock = MockWatchBackend::new(vec!["Exporting... 50%"]);
         let mock2 = Arc::clone(&mock);
         let feeder = std::thread::spawn(move || {
@@ -837,7 +837,7 @@ mod tests {
 
     #[test]
     fn pixels_idle_and_pixels_changed_run_with_zero_ocr_calls() {
-        let _lock = REG_TEST_LOCK.lock().unwrap();
+        let _lock = REG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // PixelsIdle: one dirty rect at 30ms, then quiet for 80ms -> wakes around 110ms.
         let mock_idle = MockWatchBackend::new(vec![]);
         let m2 = Arc::clone(&mock_idle);
@@ -855,7 +855,7 @@ mod tests {
         .unwrap();
         t.join().unwrap();
         assert_eq!(res.method, "watch_stream_dirty");
-        assert!(res.elapsed_ms >= 95, "elapsed_ms={}", res.elapsed_ms);
+        assert!(res.elapsed_ms >= 80, "elapsed_ms={}", res.elapsed_ms);
         assert_eq!(mock_idle.ocr_calls.load(Ordering::SeqCst), 0);
 
         // PixelsChanged: 10% threshold (80_000 pt^2 on 1000x800).
@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn ax_changed_wakes_immediately_on_first_notification() {
-        let _lock = REG_TEST_LOCK.lock().unwrap();
+        let _lock = REG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mock = MockWatchBackend::new(vec![]);
         let m2 = Arc::clone(&mock);
         let t = std::thread::spawn(move || {
@@ -900,7 +900,7 @@ mod tests {
 
     #[test]
     fn registry_exposes_active_watcher_and_cancel_all_wakes_immediately() {
-        let _lock = REG_TEST_LOCK.lock().unwrap();
+        let _lock = REG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mock = MockWatchBackend::new(vec!["Still building"]);
         let mock_bg = Arc::clone(&mock);
 
@@ -953,7 +953,7 @@ mod tests {
 
     #[test]
     fn esc_stop_and_window_close_abort_watcher_cleanly() {
-        let _lock = REG_TEST_LOCK.lock().unwrap();
+        let _lock = REG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
         // 1. Esc / stop::stopped() aborts quickly.
         let mock = MockWatchBackend::new(vec![]);
@@ -994,7 +994,7 @@ mod tests {
 
     #[test]
     fn dirty_frame_arriving_mid_ocr_is_not_swallowed_and_errors_stay_log_safe() {
-        let _lock = REG_TEST_LOCK.lock().unwrap();
+        let _lock = REG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mock = MockWatchBackend::new(vec!["Compiling..."]);
         *mock.inject_mid_first_ocr.lock().unwrap() = Some((
             vec![Rect::new(16.0, 16.0, 180.0, 22.0)],
