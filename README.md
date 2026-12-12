@@ -10,15 +10,16 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Orellius/axle/releases/latest"><img src="https://img.shields.io/github/v/release/Orellius/axle?label=release&color=blue" alt="Latest Release"></a>
+  <a href="https://github.com/Orellius/axle/actions/workflows/ci.yml"><img src="https://github.com/Orellius/axle/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-black.svg" alt="Platform: macOS 14+">
-  <img src="https://img.shields.io/badge/language-Rust-orange.svg" alt="Rust">
   <img src="https://img.shields.io/badge/MCP-7%20tools%20(~3.2k%20tokens)-green.svg" alt="MCP: 7 tools">
 </p>
 
 <p align="center">
-  <a href="#why-axle">Why Axle</a> &middot;
   <a href="#quick-start">Quick Start</a> &middot;
+  <a href="#axle-vs-claude--chatgpt-computer-use">Comparison</a> &middot;
   <a href="#the-loop">The Loop</a> &middot;
   <a href="#mcp-tools">MCP Tools</a> &middot;
   <a href="#security--guardrails">Security</a> &middot;
@@ -32,16 +33,73 @@
 
 When an app renders custom UI with no Accessibility tree (game engines, canvases, Qt panels), Axle climbs an observation ladder: on-demand `SCStream` dirty-rect watching, fast-first Apple Vision OCR, cropped `zoom` regions, and optional off-screen **Ghost Display** (`CGVirtualDisplay`) isolation.
 
-## Why Axle
+## Quick Start
 
-| Capability | Screenshot-based computer use | Axle |
-| :--- | :--- | :--- |
-| **Primary representation** | Full-screen PNG every turn | Indexed Accessibility tree + minimal diffs |
-| **MCP schema overhead** | Large toolsets + image tokens | 7 focused tools (~3.2k schema tokens) |
-| **Focus & user input** | Steals focus, fights your mouse | Background-first AX/key delivery + `UserIdleGuard` |
-| **Custom-drawn UI** | Blind coordinate guessing | Incremental Apple Vision OCR + dirty-rect `SCStream` + Ghost Display |
-| **Step confirmation** | Re-screenshot to check if click worked | Deterministic `confirmed` / `unverified` / `suspected_noop` + diff |
-| **Guardrails** | Prompt-level instructions only | Enforced in `Axle.app`: policy modes, hard-deny list, destructive hardlock, hardware `Esc` kill switch |
+### Fast Install (Apple Silicon, No Rust Required)
+
+Downloads the latest GitHub Release tarball ([`v0.4.0`](https://github.com/Orellius/axle/releases/latest)), verifies its SHA-256 checksum, creates a local `"Axle Local Signing"` certificate in your login keychain (so Accessibility and Screen Recording grants survive upgrades), installs `~/Applications/Axle.app` + LaunchAgent, and runs `axle doctor`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Orellius/axle/main/tools/install-release.sh | bash
+```
+
+### Connect an MCP Client
+
+Point any stdio MCP client (Gemini / Antigravity, Claude Desktop, Cursor, custom agents) at `~/Library/Application Support/axle/bin/axle-mcp`:
+
+```json
+{
+  "mcpServers": {
+    "axle": {
+      "command": "/Users/<you>/Library/Application Support/axle/bin/axle-mcp"
+    }
+  }
+}
+```
+
+For **Antigravity**, `install-release.sh` installs the bundled plugin automatically (or copy [`plugin/`](plugin/) to `~/.gemini/config/plugins/axle`).
+
+### Build from Source
+
+Requires macOS 14+ and a Rust toolchain (`rustup` / `cargo`):
+
+```bash
+git clone https://github.com/Orellius/axle.git
+cd axle
+tools/install.sh
+```
+
+<details>
+<summary>Manual step-by-step source install</summary>
+
+```bash
+# 1. Build, sign, and install ~/Applications/Axle.app + binaries into ~/Library/Application Support/axle/bin
+tools/build-app.sh
+
+# 2. Install the LaunchAgent (starts at login; clean quit stays stopped, crashes restart)
+target/release/axle install
+
+# 3. Grant Accessibility and Screen & System Audio Recording in System Settings -> Privacy & Security
+target/release/axle request-grants
+
+# 4. Verify all checks pass
+target/release/axle doctor
+```
+
+</details>
+
+## Axle vs. Claude & ChatGPT Computer Use
+
+| Capability | Axle (Open Source, Rust) | Claude Computer Use / Claude Code Desktop | ChatGPT Computer Use / Operator |
+| :--- | :--- | :--- | :--- |
+| **Primary UI representation** | Native macOS Accessibility tree + minimal diffs (**0 screenshots** on native apps) | Full-screen PNG screenshots every turn | Full-screen PNG screenshots every turn (cloud browser/VM) |
+| **Action batching & latency** | Multi-step batched `act` + QuickJS `run` loops in **1 round-trip** (hundreds of ms) | 1 action -> screenshot -> vision round-trip per step (seconds per click) | 1 action -> screenshot -> vision round-trip per step (seconds per click) |
+| **Token cost per task** | Compact text lines + diffs (~3.2k MCP schema tokens, 0 image tokens on native UI) | High vision token burn per full-screen PNG every turn | High vision token burn per full-screen PNG every turn |
+| **Focus & your mouse** | **Background-first** AX/key delivery + `UserIdleGuard` (**0 focus steals**) | Steals foreground focus and hijacks your cursor | Runs in an isolated cloud VM (cannot drive your local Mac apps) |
+| **Custom-drawn UIs (Qt, canvases, engines)** | Dirty-rect `SCStream` + Apple Vision OCR + off-screen **Ghost Display** (`CGVirtualDisplay`) with live PiP | Raw pixel coordinate guessing on your main display | No access to local macOS native/GPU apps |
+| **Step verification** | Deterministic `confirmed` / `unverified` / `suspected_noop` + tree diff | Must take another screenshot and visually re-check | Must take another screenshot and visually re-check |
+| **Safety enforcement** | Enforced in Rust inside `Axle.app`: `observe`-only default, mouse-only grant prompt, `HARD_DENY` password managers, destructive hardlock, `LOCAL_PEERTOKEN` IPC auth, hardware `Esc` kill switch | Mostly prompt/client-level confirmation | Cloud sandbox policies (not local OS-level daemon control) |
+| **Model & privacy lock-in** | **Model-agnostic MCP** (Gemini, Claude, GPT, local models); 100% local on your Mac, redacted logs, **AGPL-3.0** | Locked to Anthropic API + cloud vision uploads | Locked to OpenAI API + cloud VM |
 
 ## The Loop
 
@@ -74,64 +132,6 @@ settled in 155 ms (1 events) · total 540 ms
 ~ [1] StaticText "count" value "Count: 0" -> "Count: 2"
 ~ [5] TextField "name" value none -> "axle"
 </ui-data>
-```
-
-## Quick Start
-
-### Fast Install (Apple Silicon, No Rust Required)
-
-Downloads the latest signed GitHub Release tarball, verifies its SHA-256 checksum, creates a local `"Axle Local Signing"` certificate in your login keychain (so Accessibility and Screen Recording grants survive upgrades), installs `~/Applications/Axle.app` + LaunchAgent, and runs `axle doctor`:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Orellius/axle/main/tools/install-release.sh | bash
-```
-
-### Build from Source
-
-Requires macOS 14+ and a Rust toolchain (`rustup` / `cargo`):
-
-```bash
-git clone https://github.com/Orellius/axle.git
-cd axle
-tools/install.sh
-```
-
-`tools/install.sh` creates the local `"Axle Local Signing"` certificate if missing, builds and signs `~/Applications/Axle.app`, `axle`, and `axle-mcp`, installs the LaunchAgent (`com.orellius.axle.agent`), installs the Antigravity plugin if present, and runs `axle doctor`.
-
-### Manual Install
-
-```bash
-# 1. Build, sign, and install ~/Applications/Axle.app + binaries into ~/Library/Application Support/axle/bin
-tools/build-app.sh
-
-# 2. Install the LaunchAgent (starts at login; clean quit stays stopped, crashes restart)
-target/release/axle install
-
-# 3. Grant Accessibility and Screen & System Audio Recording in System Settings -> Privacy & Security
-target/release/axle request-grants
-
-# 4. Verify all checks pass
-target/release/axle doctor
-```
-
-### Connect an MCP Client
-
-Point any stdio MCP client at `~/Library/Application Support/axle/bin/axle-mcp`:
-
-```json
-{
-  "mcpServers": {
-    "axle": {
-      "command": "/Users/<you>/Library/Application Support/axle/bin/axle-mcp"
-    }
-  }
-}
-```
-
-For **Antigravity**, install the bundled plugin in [`plugin/`](plugin/):
-
-```bash
-cp -R plugin ~/.gemini/config/plugins/axle
 ```
 
 ## MCP Tools
