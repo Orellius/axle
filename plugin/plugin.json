@@ -1,7 +1,7 @@
 {
   "name": "axle",
   "displayName": "Axle",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Accessibility-first macOS computer-use MCP server in Rust: indexed AX trees with diffs, batched actions, native Apple Vision OCR for custom-drawn UI, tool-enforced safety, Ghost Display isolation, and QuickJS scripted replay.",
   "logo": "assets/logo.svg",
   "author": "Orellius",

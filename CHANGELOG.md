@@ -5,6 +5,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## 0.4.0 (2026-12-12)
+
+### Added
+- **Kernel-Attested IPC Peer Auth & Isolation (`peer_auth.rs`, `policy.rs`)**: Unix domain socket now verifies connecting binaries via `LOCAL_PEERTOKEN` + `SecCodeCopyGuestWithAttributes` plus a per-session 256-bit `session.cap` token, `StrictBackground` allowlist, monotonic epochs, and integrity contract.
+- **Destructive Hardlock (`policy.rs`, `act/`)**: Blocks destructive actions and unsafe background pointer routing inside `Axle.app`.
+- **Async `wait_ms` Jobs & MCP Tasks `2025-11-25` (`axle-mcp/src/jobs.rs`)**: Long-running waits promote cleanly to background jobs with Unix-socket wakeup.
+- **Headless macOS VM Gate Runner (`tools/axle-runner.sh`)**: `tart`-based isolated macOS VM test runner and adversarial fault-injection suite.
+- **Open-Source Release & Fast Prebuilt Installer**: Licensed under GNU AGPL-3.0 (`LICENSE`), added `SECURITY.md`, `server.json` (Official MCP Registry), GitHub Actions macOS CI + automated ARM64 Release workflow, and `tools/install-release.sh` (no Rust toolchain required).
+
+### Changed
+- Replaced the Screen Edge Glow and floating Activity Pill with compact topbar status narration (`menubar.rs`, `overlay.rs`) and refactored workspace monoliths into focused modules.
+- Renamed plugin MCP server key to `ui` (`axle_ui`) and enforced `cargo clippy --workspace --all-targets -- -D warnings` + `rustfmt`.
+
 ## 0.3.0 (2026-12-07)
 
 ### Added

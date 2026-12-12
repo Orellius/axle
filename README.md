@@ -78,13 +78,17 @@ settled in 155 ms (1 events) · total 540 ms
 
 ## Quick Start
 
-### Prerequisites
+### Fast Install (Apple Silicon, No Rust Required)
 
-- **macOS 14+** (built and tested on Apple Silicon)
-- **Rust toolchain** (`rustup` / `cargo`)
-- **Local code-signing certificate** named `"Axle Local Signing"` in your login keychain (created automatically by `tools/install.sh`, or override with `AXLE_SIGN_IDENTITY`). Pinning the designated requirement to bundle ID + local certificate preserves macOS Accessibility and Screen Recording grants across rebuilds.
+Downloads the latest signed GitHub Release tarball, verifies its SHA-256 checksum, creates a local `"Axle Local Signing"` certificate in your login keychain (so Accessibility and Screen Recording grants survive upgrades), installs `~/Applications/Axle.app` + LaunchAgent, and runs `axle doctor`:
 
-### One-Command Install
+```bash
+curl -fsSL https://raw.githubusercontent.com/Orellius/axle/main/tools/install-release.sh | bash
+```
+
+### Build from Source
+
+Requires macOS 14+ and a Rust toolchain (`rustup` / `cargo`):
 
 ```bash
 git clone https://github.com/Orellius/axle.git

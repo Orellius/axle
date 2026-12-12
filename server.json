@@ -3,7 +3,7 @@
   "name": "io.github.Orellius/axle",
   "title": "Axle",
   "description": "Accessibility-first macOS automation MCP server and Rust daemon with indexed AX diffs, Apple Vision OCR, off-screen Ghost Displays, and daemon-enforced safety.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "repository": {
     "url": "https://github.com/Orellius/axle",
     "source": "github"
