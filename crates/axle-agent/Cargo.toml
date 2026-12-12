@@ -3,6 +3,8 @@ name = "axle-agent"
 description = "The Axle.app binary: holds the TCC grants, walks AX trees and acts, serves the unix socket."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [[bin]]

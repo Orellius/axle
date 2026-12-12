@@ -3,6 +3,8 @@ name = "axle-cli"
 description = "axle command line: doctor, tree, diff, press, grants, install/uninstall, logs."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [[bin]]

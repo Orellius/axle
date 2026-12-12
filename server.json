@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Orellius/axle",
+  "title": "Axle",
+  "description": "Accessibility-first macOS automation MCP server and Rust daemon with indexed AX diffs, Apple Vision OCR, off-screen Ghost Displays, and daemon-enforced safety.",
+  "version": "0.3.0",
+  "repository": {
+    "url": "https://github.com/Orellius/axle",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/Orellius/axle"
+}

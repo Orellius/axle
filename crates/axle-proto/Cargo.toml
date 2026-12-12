@@ -3,6 +3,8 @@ name = "axle-proto"
 description = "axle wire protocol: JSON-RPC 2.0 over a unix socket, shared paths, and a blocking client."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

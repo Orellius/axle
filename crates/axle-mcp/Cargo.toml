@@ -1,8 +1,10 @@
 [package]
 name = "axle-mcp"
 version.workspace = true
-edition = "2021"
-publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 description = "axle's MCP server: the observation ladder, act-then-diff, zoom, over the agent socket."
 
 [lib]

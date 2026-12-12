@@ -7,6 +7,10 @@
 !.env.example
 *.key
 *.keystore
+*.pem
+*.p12
+*.cer
+*.mobileprovision
 
 # Rust
 target/

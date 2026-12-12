@@ -3,6 +3,8 @@ name = "axle-core"
 description = "AX tree model, serializer, diff, paging, index resolution and input planning. Pure, no macOS calls."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]
