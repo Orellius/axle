@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "axle": {
+    "ui": {
       "command": "/bin/sh",
       "args": [
         "-c",
