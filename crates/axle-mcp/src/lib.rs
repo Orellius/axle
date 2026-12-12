@@ -772,10 +772,16 @@ mod tests {
         }
         let small = vec![20u8; 32 * 32 * 4];
 
-        std::fs::write(&base_path, axle_core::visual_diff::encode_rgba_png(64, 48, &base).unwrap())
-            .unwrap();
-        std::fs::write(&curr_path, axle_core::visual_diff::encode_rgba_png(64, 48, &curr).unwrap())
-            .unwrap();
+        std::fs::write(
+            &base_path,
+            axle_core::visual_diff::encode_rgba_png(64, 48, &base).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            &curr_path,
+            axle_core::visual_diff::encode_rgba_png(64, 48, &curr).unwrap(),
+        )
+        .unwrap();
         std::fs::write(
             &small_path,
             axle_core::visual_diff::encode_rgba_png(32, 32, &small).unwrap(),
@@ -813,6 +819,82 @@ mod tests {
             "{}",
             mismatch.joined_text()
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn state_visual_diff_rejects_diff_out_outside_temp_dir_and_allows_auto() {
+        let dir = std::env::temp_dir().join(format!("axle-mcp-vdiff-sec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base_path = dir.join("base.png");
+        let rgba = vec![40u8; 16 * 16 * 4];
+        std::fs::write(
+            &base_path,
+            axle_core::visual_diff::encode_rgba_png(16, 16, &rgba).unwrap(),
+        )
+        .unwrap();
+
+        let mut s = Server::new();
+
+        // Absolute path outside temp dir must be rejected.
+        let outside = s.call_tool(
+            "state",
+            &json!({
+                "mode": "visual_diff",
+                "baseline": base_path.to_string_lossy(),
+                "current": base_path.to_string_lossy(),
+                "diff_out": "/etc/axle-escape.png"
+            }),
+        );
+        assert!(outside.is_error, "expected error for path outside temp dir");
+        assert!(
+            outside.joined_text().contains("temp dir"),
+            "{}",
+            outside.joined_text()
+        );
+
+        // Traversal via '..' out of temp dir must be rejected.
+        let traversal = s.call_tool(
+            "state",
+            &json!({
+                "mode": "visual_diff",
+                "baseline": base_path.to_string_lossy(),
+                "current": base_path.to_string_lossy(),
+                "diff_out": dir.join("../../axle-escape.png").to_string_lossy()
+            }),
+        );
+        assert!(traversal.is_error, "expected error for '..' traversal");
+        assert!(
+            traversal.joined_text().contains(".."),
+            "{}",
+            traversal.joined_text()
+        );
+
+        // `diff_out: "auto"` writes inside temp dir cleanly.
+        let auto = s.call_tool(
+            "state",
+            &json!({
+                "mode": "visual_diff",
+                "baseline": base_path.to_string_lossy(),
+                "current": base_path.to_string_lossy(),
+                "diff_out": "auto"
+            }),
+        );
+        assert!(!auto.is_error, "{}", auto.joined_text());
+        let auto_txt = auto.joined_text();
+        let auto_path = auto_txt
+            .lines()
+            .find_map(|l| l.strip_prefix("diff_image: "))
+            .expect("diff_image line in auto output");
+        let canon_temp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        assert!(
+            std::path::Path::new(auto_path).starts_with(&canon_temp),
+            "{auto_path} not inside {}",
+            canon_temp.display()
+        );
+        assert!(std::path::Path::new(auto_path).exists());
+        let _ = std::fs::remove_file(auto_path);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

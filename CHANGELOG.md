@@ -5,6 +5,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Visual Diff (`axle-core::visual_diff`, `axle visual-diff`, MCP `state mode=visual_diff`)**: Pure-Rust PNG pixel comparison with configurable per-channel noise threshold, tight clustered `changed_boxes`, optional annotated diff PNG output (contained to temp dir in MCP), and graceful dimension-mismatch reporting.
+
 ## 0.4.0 (2026-12-12)
 
 ### Added

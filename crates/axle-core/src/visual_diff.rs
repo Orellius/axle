@@ -241,9 +241,7 @@ fn decode_png_rgba(bytes: &[u8]) -> Result<RgbaImage, VisualDiffError> {
     let data = match out.color_type {
         png::ColorType::Rgba => {
             if frame.len() < rgba_len {
-                return Err(VisualDiffError::Decode(
-                    "truncated RGBA frame buffer".into(),
-                ));
+                return Err(VisualDiffError::Decode("truncated RGBA frame buffer".into()));
             }
             frame[..rgba_len].to_vec()
         }
@@ -274,9 +272,7 @@ fn decode_png_rgba(bytes: &[u8]) -> Result<RgbaImage, VisualDiffError> {
         png::ColorType::Grayscale => {
             let expected = (width as usize) * (height as usize);
             if frame.len() < expected {
-                return Err(VisualDiffError::Decode(
-                    "truncated Grayscale frame buffer".into(),
-                ));
+                return Err(VisualDiffError::Decode("truncated Grayscale frame buffer".into()));
             }
             let mut rgba = Vec::with_capacity(rgba_len);
             for &g in &frame[..expected] {
@@ -291,11 +287,7 @@ fn decode_png_rgba(bytes: &[u8]) -> Result<RgbaImage, VisualDiffError> {
         }
     };
 
-    Ok(RgbaImage {
-        width,
-        height,
-        data,
-    })
+    Ok(RgbaImage { width, height, data })
 }
 
 /// Encode an RGBA8 buffer (`width * height * 4` bytes) as a PNG byte vector.
@@ -625,8 +617,7 @@ pub fn compare_png_file_and_bytes(
 
 /// Format a concise, low-token summary of a [`VisualDiffReport`] for MCP and CLI output.
 pub fn format_summary(report: &VisualDiffReport) -> String {
-    let boxes_json =
-        serde_json::to_string(&report.changed_boxes).unwrap_or_else(|_| "[]".to_string());
+    let boxes_json = serde_json::to_string(&report.changed_boxes).unwrap_or_else(|_| "[]".to_string());
     let mut out = format!(
         "# visual_diff: {}x{} px · {:.2}% changed ({}/{} px, threshold {}) · {} region{}\nchanged_boxes: {boxes_json}\n",
         report.width,
@@ -662,11 +653,7 @@ pub fn decode_b64(s: &str) -> Result<Vec<u8>, String> {
         let pad = chunk.iter().filter(|&&c| c == b'=').count();
         let mut n = 0u32;
         for (i, &c) in chunk.iter().enumerate() {
-            let v = if c == b'=' {
-                0
-            } else {
-                val(c).ok_or("bad base64")?
-            };
+            let v = if c == b'=' { 0 } else { val(c).ok_or("bad base64")? };
             n |= v << (18 - 6 * i);
         }
         let b = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
@@ -721,8 +708,7 @@ mod tests {
         let base_png = encode_rgba_png(200, 120, &base_rgba).unwrap();
         let curr_png = encode_rgba_png(200, 120, &curr_rgba).unwrap();
 
-        let out = compare_png_bytes(&base_png, &curr_png, &VisualDiffOptions::default(), true)
-            .unwrap();
+        let out = compare_png_bytes(&base_png, &curr_png, &VisualDiffOptions::default(), true).unwrap();
         assert_eq!(out.report.diff_pixels, 48 * 30);
         assert_eq!(out.report.total_pixels, 200 * 120);
         assert!((out.report.changed_pct - 6.0).abs() < 1e-9);
@@ -752,8 +738,7 @@ mod tests {
         let base_png = encode_rgba_png(100, 60, &base_rgba).unwrap();
         let curr_png = encode_rgba_png(100, 60, &curr_rgba).unwrap();
 
-        let out = compare_png_bytes(&base_png, &curr_png, &VisualDiffOptions::default(), false)
-            .unwrap();
+        let out = compare_png_bytes(&base_png, &curr_png, &VisualDiffOptions::default(), false).unwrap();
         assert_eq!(out.report.diff_pixels, 0);
         assert_eq!(out.report.changed_pct, 0.0);
         assert!(out.report.changed_boxes.is_empty());
@@ -795,8 +780,7 @@ mod tests {
         let base_png = encode_rgba_png(300, 200, &base_rgba).unwrap();
         let curr_png = encode_rgba_png(300, 200, &curr_rgba).unwrap();
 
-        let out = compare_png_bytes(&base_png, &curr_png, &VisualDiffOptions::default(), false)
-            .unwrap();
+        let out = compare_png_bytes(&base_png, &curr_png, &VisualDiffOptions::default(), false).unwrap();
         assert_eq!(
             out.report.changed_boxes,
             vec![PixelBox::new(20, 20, 28, 14), distant]
@@ -824,10 +808,7 @@ mod tests {
 
     #[test]
     fn compare_png_files_writes_annotated_diff_to_disk() {
-        let dir = std::env::temp_dir().join(format!(
-            "axle-vdiff-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("axle-vdiff-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let base_path = dir.join("base.png");
         let curr_path = dir.join("curr.png");
@@ -864,10 +845,7 @@ mod tests {
     #[test]
     fn decode_b64_handles_padding_whitespace_and_invalid_input() {
         assert_eq!(decode_b64("SGVsbG8=").unwrap(), b"Hello");
-        assert_eq!(
-            decode_b64("SGVs\nbG8sIHdvcmxkIQ==").unwrap(),
-            b"Hello, world!"
-        );
+        assert_eq!(decode_b64("SGVs\nbG8sIHdvcmxkIQ==").unwrap(), b"Hello, world!");
         assert_eq!(decode_b64("").unwrap(), b"");
         assert!(decode_b64("!!!").is_err());
     }

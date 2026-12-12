@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -278,17 +278,7 @@ impl Server {
         };
         let out_path: Option<PathBuf> = match str_arg(a, "diff_out").map(str::trim) {
             Some("") | None => None,
-            Some("auto") => {
-                let ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis())
-                    .unwrap_or(0);
-                Some(
-                    std::env::temp_dir()
-                        .join(format!("axle-visual-diff-{}-{ms}.png", std::process::id())),
-                )
-            }
-            Some(p) => Some(PathBuf::from(p)),
+            Some(raw) => Some(resolve_mcp_diff_out(raw)?),
         };
 
         let report = if let Some(current) = str_arg(a, "current").filter(|s| !s.trim().is_empty()) {
@@ -1090,4 +1080,89 @@ impl Server {
         let _ = writeln!(out, "to install it as an agent skill, copy the folder into your MCP client's skills directory, e.g.: cp -R '{}' <skills-dir>/axle-{name}", dir.display());
         Ok(Output::text(out))
     }
+}
+
+/// Resolve and confine an MCP `diff_out` path strictly inside `std::env::temp_dir()`.
+/// Rejects `..` traversal, absolute paths outside temp dir, and pre-existing symlink escapes.
+fn resolve_mcp_diff_out(raw: &str) -> McpResult<PathBuf> {
+    let temp_root = std::fs::canonicalize(std::env::temp_dir())
+        .map_err(|e| McpError::invalid(format!("could not resolve system temp dir: {e}")))?;
+
+    if raw == "auto" {
+        let ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        return Ok(temp_root.join(format!("axle-visual-diff-{}-{ms}.png", std::process::id())));
+    }
+
+    let input = Path::new(raw);
+    if input.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(McpError::invalid(format!(
+            "diff_out must stay inside temp dir ({}); '..' traversal is not allowed",
+            temp_root.display()
+        )));
+    }
+
+    let candidate = if input.is_absolute() {
+        input.to_path_buf()
+    } else {
+        temp_root.join(input)
+    };
+
+    if candidate.file_name().is_none() {
+        return Err(McpError::invalid("diff_out must name a file path"));
+    }
+
+    // Walk up until we find an existing ancestor, canonicalize it, and verify containment.
+    let mut missing_tail = Vec::new();
+    let mut cur = candidate.as_path();
+    let canon_ancestor = loop {
+        if cur.exists() {
+            break std::fs::canonicalize(cur).map_err(|e| {
+                McpError::invalid(format!("diff_out ancestor could not be resolved: {e}"))
+            })?;
+        }
+        let Some(name) = cur.file_name() else {
+            return Err(McpError::invalid(format!(
+                "diff_out must be inside temp dir ({})",
+                temp_root.display()
+            )));
+        };
+        missing_tail.push(name.to_os_string());
+        cur = cur.parent().ok_or_else(|| {
+            McpError::invalid(format!(
+                "diff_out must be inside temp dir ({})",
+                temp_root.display()
+            ))
+        })?;
+    };
+
+    if !canon_ancestor.starts_with(&temp_root) {
+        return Err(McpError::invalid(format!(
+            "diff_out must be inside temp dir ({})",
+            temp_root.display()
+        )));
+    }
+
+    // Reject a pre-existing symlink at the target path (even if dangling) to prevent escapes.
+    if let Ok(meta) = std::fs::symlink_metadata(&candidate) {
+        if meta.file_type().is_symlink() {
+            return Err(McpError::invalid("diff_out cannot write through a symlink"));
+        }
+    }
+
+    let mut resolved = canon_ancestor;
+    for part in missing_tail.into_iter().rev() {
+        resolved.push(part);
+    }
+
+    if resolved == temp_root || !resolved.starts_with(&temp_root) {
+        return Err(McpError::invalid(format!(
+            "diff_out must name a file inside temp dir ({})",
+            temp_root.display()
+        )));
+    }
+
+    Ok(resolved)
 }
