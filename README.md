@@ -15,6 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-black.svg" alt="Platform: macOS 14+">
   <img src="https://img.shields.io/badge/MCP-7%20tools%20(~3.2k%20tokens)-green.svg" alt="MCP: 7 tools">
+  <a href="https://glama.ai/mcp/servers/Orellius/axle"><img src="https://glama.ai/mcp/servers/Orellius/axle/badges/score.svg" alt="Glama MCP Server"></a>
 </p>
 
 <p align="center">
