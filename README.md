@@ -31,6 +31,8 @@
 
 **Axle** is a local macOS daemon (`Axle.app`) and stdio MCP server (`axle-mcp`) that reads windows as compact Accessibility lines, runs batched actions in the background with deterministic verification, and falls back to Apple Vision OCR and off-screen **Ghost Displays** (`CGVirtualDisplay`) for custom-drawn UIs.
 
+Need signed-in browser automation alongside native macOS apps? Pair Axle with **[Tabwire](https://github.com/Orellius/tabwire)** (cross-browser Rust MCP for Chrome, Brave, Firefox, and Zen).
+
 <p align="center">
   <img src="assets/demo.gif" width="840" alt="Axle live macOS demo: batched AX actions, click and canvas drag with verified diffs">
 </p>
