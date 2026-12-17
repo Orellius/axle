@@ -396,10 +396,193 @@ pub fn capture_one_shot(
                     attempt + 1
                 );
             }
-            capture_one_shot_once(id, win_origin, rect, scale, max_dim)
+            capture_one_shot_once(id, win_origin, rect, scale, max_dim, attempt == 0)
         },
         |ms| std::thread::sleep(Duration::from_millis(ms)),
     )
+}
+
+const CHROMIUM_BUNDLE_IDS: &[&str] = &[
+    "com.google.Chrome",
+    "com.google.Chrome.canary",
+    "com.google.Chrome.beta",
+    "com.brave.Browser",
+    "com.brave.Browser.beta",
+    "com.brave.Browser.nightly",
+    "com.microsoft.edgemac",
+    "org.chromium.Chromium",
+    "company.thebrowser.Browser",
+    "com.vivaldi.Vivaldi",
+    "com.operasoftware.Opera",
+    "com.microsoft.VSCode",
+    "com.microsoft.VSCodeInsiders",
+    "com.hnc.Discord",
+    "com.tinyspeck.slackmacgap",
+    "md.obsidian",
+    "com.linear",
+    "notion.id",
+    "com.figma.Desktop",
+    "com.github.GitHubClient",
+    "com.spotify.client",
+    "com.exafunction.windsurf",
+];
+
+pub(crate) fn is_chromium_or_electron_bundle(bundle_id: &str) -> bool {
+    CHROMIUM_BUNDLE_IDS.contains(&bundle_id)
+        || bundle_id.starts_with("com.electron.")
+        || bundle_id.starts_with("com.todesktop.")
+}
+
+fn rect_contains_point(r: Rect, x: f64, y: f64) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+/// True when `id` appears in `on_screen_wins` (front-to-back) and all five probe points (inset
+/// corners and center) are covered by opaque layer-0 windows strictly in front of it.
+pub(crate) fn is_window_occluded(id: u32, on_screen_wins: &[crate::apps::CgWin]) -> bool {
+    let Some(idx) = on_screen_wins.iter().position(|w| w.id == id) else {
+        return false;
+    };
+    let f = on_screen_wins[idx].frame;
+    if f.is_empty() {
+        return false;
+    }
+    let inset_x = (f.w * 0.25).min(4.0);
+    let inset_y = (f.h * 0.25).min(4.0);
+    let probes = [
+        (f.x + inset_x, f.y + inset_y),
+        (f.x + f.w - inset_x, f.y + inset_y),
+        (f.x + inset_x, f.y + f.h - inset_y),
+        (f.x + f.w - inset_x, f.y + f.h - inset_y),
+        (f.x + f.w * 0.5, f.y + f.h * 0.5),
+    ];
+    let above = &on_screen_wins[..idx];
+    probes.iter().all(|&(px, py)| {
+        above.iter().any(|w| {
+            w.id != id
+                && w.layer == 0
+                && w.alpha > 0.95
+                && !w.frame.is_empty()
+                && rect_contains_point(w.frame, px, py)
+        })
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WakeCheck<'a> {
+    pub bundle_id: Option<&'a str>,
+    pub pid: i32,
+    pub own_pid: i32,
+    pub frontmost_pid: Option<i32>,
+    pub on_screen: bool,
+    pub occluded: bool,
+    pub mode: axle_core::policy::Mode,
+    pub policy_allows_bg_wake: bool,
+}
+
+pub(crate) fn should_wake_compositor(c: &WakeCheck<'_>) -> bool {
+    c.policy_allows_bg_wake
+        && c.pid > 0
+        && c.pid != c.own_pid
+        && c.frontmost_pid != Some(c.pid)
+        && c.on_screen
+        && c.occluded
+        && c.mode >= axle_core::policy::Mode::Click
+        && c.bundle_id.is_some_and(is_chromium_or_electron_bundle)
+}
+
+fn maybe_wake_compositor(id: u32, sc_win: *mut AnyObject) {
+    if id == 0 || sc_win.is_null() {
+        return;
+    }
+    let exec_policy = crate::prefs::execution_policy();
+    let exp_skylight = crate::prefs::experimental_skylight_enabled();
+    let policy_allows_bg_wake = axle_core::execution::BackgroundBackend::ExperimentalSkyLight
+        .is_allowed(exec_policy, exp_skylight)
+        && crate::prefs::smart_bg_pointer()
+        && !crate::stop::is_paused()
+        && !crate::stop::script_stopped();
+    if !policy_allows_bg_wake {
+        return;
+    }
+    // SAFETY: `sc_win` is a retained `SCWindow` returned by `sc_window`.
+    let owning_app: *mut AnyObject = unsafe { msg_send![sc_win, owningApplication] };
+    if owning_app.is_null() {
+        return;
+    }
+    // SAFETY: `owning_app` is a non-null `SCRunningApplication`.
+    let pid: i32 = unsafe { msg_send![owning_app, processID] };
+    let own_pid = std::process::id() as i32;
+    if pid <= 0 || pid == own_pid {
+        return;
+    }
+    // SAFETY: `owning_app` is a non-null `SCRunningApplication`; `bundleIdentifier` returns a
+    // nullable, non-owning `NSString*`.
+    let sc_bundle = unsafe { nsstr(msg_send![owning_app, bundleIdentifier]) };
+    if !sc_bundle.as_deref().is_some_and(is_chromium_or_electron_bundle) {
+        return;
+    }
+    // Re-resolve via NSRunningApplication so AppInfo matches policy.json / HARD_DENY_NAMES and
+    // confirms `pid` still belongs to a live application.
+    let running = crate::ax::running_app(pid);
+    if running.is_null() {
+        return;
+    }
+    let info = crate::ax::app_info(running);
+    if info.pid != pid
+        || !info
+            .bundle_id
+            .as_deref()
+            .is_some_and(is_chromium_or_electron_bundle)
+    {
+        return;
+    }
+    let mode = crate::policy::mode_for(&info);
+    if mode < axle_core::policy::Mode::Click {
+        return;
+    }
+    let on_screen_wins = crate::apps::window_list(true);
+    let Some(target_win) = on_screen_wins.iter().find(|w| w.id == id && w.pid == pid) else {
+        return;
+    };
+    let tf = target_win.frame;
+    if !tf.x.is_finite()
+        || !tf.y.is_finite()
+        || !tf.w.is_finite()
+        || !tf.h.is_finite()
+        || tf.w < 2.0
+        || tf.h < 2.0
+    {
+        return;
+    }
+    let occluded = is_window_occluded(id, &on_screen_wins);
+    let raw_frontmost = crate::ax::frontmost_pid();
+    let frontmost_pid = (raw_frontmost > 0).then_some(raw_frontmost);
+    let check = WakeCheck {
+        bundle_id: info.bundle_id.as_deref(),
+        pid,
+        own_pid,
+        frontmost_pid,
+        on_screen: target_win.on_screen,
+        occluded,
+        mode,
+        policy_allows_bg_wake,
+    };
+    if !should_wake_compositor(&check) {
+        return;
+    }
+    let target = crate::bg_input::BgTarget {
+        pid,
+        window_id: id,
+        win_origin: (tf.x, tf.y),
+        win_size: (tf.w, tf.h),
+    };
+    if let Ok(rep) = crate::bg_input::BgPostEngine::system().wake_compositor(target) {
+        crate::logf!(
+            "capture: woke occluded Chromium/Electron compositor pid={pid} wid={id} via {}",
+            rep.transport
+        );
+    }
 }
 
 fn capture_one_shot_once(
@@ -408,6 +591,7 @@ fn capture_one_shot_once(
     rect: Option<Rect>,
     scale: Option<f64>,
     max_dim: Option<u32>,
+    allow_wake: bool,
 ) -> Result<Shot, String> {
     let t = Instant::now();
     let (w, _content, frame) = sc_window(id)?;
@@ -427,11 +611,14 @@ fn capture_one_shot_once(
         let y0 = want.y.max(0.0);
         let x1 = (want.x + want.w).min(full.w);
         let y1 = (want.y + want.h).min(full.h);
-        if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+        if !(x1 - x0 >= 1.0 && y1 - y0 >= 1.0) {
             return Err(format!(
                 "the rect {:?} is outside the window ({}×{} pt)",
                 rect, full.w, full.h
             ));
+        }
+        if allow_wake {
+            maybe_wake_compositor(id, w.0);
         }
         let src = Rect::new(x0, y0, x1 - x0, y1 - y0);
         let mut s = scale.unwrap_or(pps as f64).clamp(0.05, 8.0);
@@ -1365,5 +1552,80 @@ mod tests {
         assert!(res3.is_err());
         assert_eq!(attempts3, 1);
         assert!(sleeps3.is_empty());
+    }
+
+    #[test]
+    fn compositor_wake_gates_chromium_occlusion_and_policy_mode() {
+        use axle_core::policy::Mode;
+        let win = |id, layer, alpha, frame| crate::apps::CgWin {
+            id,
+            pid: id as i32,
+            layer,
+            alpha,
+            on_screen: true,
+            frame,
+            title: String::new(),
+        };
+        let target = win(2, 0, 1.0, Rect::new(100.0, 100.0, 400.0, 300.0));
+        let cover = win(1, 0, 1.0, Rect::new(50.0, 50.0, 600.0, 500.0));
+        let side = win(3, 0, 1.0, Rect::new(520.0, 100.0, 400.0, 300.0));
+        let clear = win(4, 0, 0.2, Rect::new(50.0, 50.0, 600.0, 500.0));
+        let overlay = win(5, 8, 1.0, Rect::new(50.0, 50.0, 600.0, 500.0));
+
+        assert!(is_window_occluded(2, &[cover.clone(), target.clone()]));
+        assert!(!is_window_occluded(2, &[target.clone(), cover.clone()]));
+        assert!(!is_window_occluded(2, &[side, target.clone()]));
+        assert!(!is_window_occluded(2, &[clear, overlay, target.clone()]));
+
+        // Two overlapping windows jointly occlude target.
+        let left = win(6, 0, 1.0, Rect::new(0.0, 0.0, 320.0, 600.0));
+        let right = win(7, 0, 1.0, Rect::new(280.0, 0.0, 400.0, 600.0));
+        assert!(is_window_occluded(2, &[left, right, target]));
+
+        assert!(is_chromium_or_electron_bundle("com.google.Chrome"));
+        assert!(is_chromium_or_electron_bundle("com.electron.demo"));
+        assert!(!is_chromium_or_electron_bundle("com.apple.Safari"));
+
+        assert!(!is_chromium_or_electron_bundle("com.google.antigravity"));
+        let base = WakeCheck {
+            bundle_id: Some("com.brave.Browser"),
+            pid: 200,
+            own_pid: 100,
+            frontmost_pid: Some(300),
+            on_screen: true,
+            occluded: true,
+            mode: Mode::Click,
+            policy_allows_bg_wake: true,
+        };
+        assert!(should_wake_compositor(&base));
+        assert!(should_wake_compositor(&WakeCheck {
+            mode: Mode::Full,
+            ..base
+        }));
+        assert!(!should_wake_compositor(&WakeCheck {
+            policy_allows_bg_wake: false,
+            ..base
+        }));
+        assert!(!should_wake_compositor(&WakeCheck {
+            mode: Mode::Observe,
+            ..base
+        }));
+        assert!(!should_wake_compositor(&WakeCheck {
+            mode: Mode::Deny,
+            ..base
+        }));
+        assert!(!should_wake_compositor(&WakeCheck {
+            frontmost_pid: Some(200),
+            ..base
+        }));
+        assert!(!should_wake_compositor(&WakeCheck { pid: 100, ..base }));
+        assert!(!should_wake_compositor(&WakeCheck {
+            occluded: false,
+            ..base
+        }));
+        assert!(!should_wake_compositor(&WakeCheck {
+            bundle_id: Some("com.apple.TextEdit"),
+            ..base
+        }));
     }
 }

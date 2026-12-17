@@ -437,6 +437,11 @@ pub fn script_begin(app_name: &str, lease_ms: u64) {
     });
 }
 
+/// Whether a script stop has been requested, without renewing any script lease.
+pub fn script_stopped() -> bool {
+    SCRIPT_STOP.load(Ordering::SeqCst)
+}
+
 /// `script poll`: renew the lease; whether a stop came in.
 pub fn script_poll(lease_ms: u64) -> bool {
     if SCRIPT_UNTIL.load(Ordering::SeqCst) != 0 {

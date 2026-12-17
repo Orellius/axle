@@ -533,6 +533,33 @@ fn usable_window(w: &Ax) -> bool {
     window_id(w) != 0 || screen_frame(w.0).is_some_and(|r| !r.is_empty())
 }
 
+/// Lazily read the `AXMinimized` flag for all `AXWindows` of `pid` in a single short-timeout
+/// (0.2s) AX pass, so a hung app cannot stall listing or repeat `AXWindows` IPCs per window.
+pub(crate) fn minimized_windows(pid: i32) -> std::collections::HashMap<u32, bool> {
+    let mut out = std::collections::HashMap::new();
+    if pid <= 0 {
+        return out;
+    }
+    let ae = app_element(pid);
+    // SAFETY: `ae.0` is a valid AXUIElementRef owned by `ae` for this call.
+    unsafe { AXUIElementSetMessagingTimeout(ae.0, 0.2) };
+    for win in children_of(ae.0, "AXWindows") {
+        let wid = window_id(&win);
+        if wid != 0 {
+            if let Some(m) = attr_bool(win.0, "AXMinimized") {
+                out.insert(wid, m);
+            }
+        }
+    }
+    out
+}
+
+/// Pure predicate: container roles whose `AXVisibleRows` avoids traversing thousands of off-screen
+/// rows during an AX tree walk.
+pub(crate) fn uses_visible_rows(role: &str) -> bool {
+    matches!(role, "AXTable" | "AXOutline")
+}
+
 /// The focused window, else the main window, else the best visible window from `AXWindows`.
 pub fn main_window(app: &Ax) -> Option<Ax> {
     if let Some(w) = attr_elem(app.0, "AXFocusedWindow").filter(usable_window) {
@@ -658,8 +685,9 @@ fn is_ax_error(v: CFTypeRef) -> bool {
     unsafe { CFGetTypeID(v) == AXValueGetTypeID() && AXValueGetType(v) == AX_VALUE_ERROR }
 }
 
-/// Read one node in up to three IPCs (attributes, actions, settability), plus its children refs.
-fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node, Vec<Ax>) {
+/// Read one node in up to five IPCs (attributes, optional `AXVisibleRows`/`AXHeader`, actions,
+/// settability), plus its children refs and whether off-screen children were omitted.
+fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node, Vec<Ax>, bool) {
     let mut vals: CFArrayRef = null();
     let err = unsafe {
         AXUIElementCopyMultipleAttributeValues(e, names.0.as_concrete_TypeRef(), 0, &mut vals)
@@ -698,15 +726,47 @@ fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node,
         n.selected = get(10)
             .and_then(|v| v.downcast::<CFBoolean>().map(bool::from))
             .unwrap_or(false);
-        if let Some(c) = get(11) {
+        let raw_children = get(11);
+        let mut omitted = false;
+        if uses_visible_rows(&n.role) {
+            let visible = children_of(e, "AXVisibleRows");
+            if !visible.is_empty() {
+                if let Some(header) = attr_elem(e, "AXHeader") {
+                    kids.push(header);
+                }
+                kids.extend(visible);
+                let total = raw_children
+                    .as_ref()
+                    .and_then(|c| {
+                        // SAFETY: `c` was validated as non-null, non-AXError; check CFArray type ID.
+                        if unsafe { CFGetTypeID(c.as_CFTypeRef()) == CFArray::<CFType>::type_id() } {
+                            let arr = unsafe {
+                                CFArray::<CFType>::wrap_under_get_rule(c.as_CFTypeRef() as CFArrayRef)
+                            };
+                            usize::try_from(arr.len()).ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(0);
+                omitted = total > kids.len();
+            } else if let Some(c) = raw_children {
+                kids = array_elems(&c);
+            }
+        } else if let Some(c) = raw_children {
             kids = array_elems(&c);
         }
+        if n.value.is_some() || MAYBE_SETTABLE.contains(&n.role.as_str()) {
+            n.settable = is_settable(e, "AXValue");
+        }
+        n.actions = actions(e);
+        return (n, kids, omitted);
     }
     if n.value.is_some() || MAYBE_SETTABLE.contains(&n.role.as_str()) {
         n.settable = is_settable(e, "AXValue");
     }
     n.actions = actions(e);
-    (n, kids)
+    (n, kids, false)
 }
 
 fn walk_into(
@@ -718,7 +778,8 @@ fn walk_into(
     els: &mut Vec<Ax>,
     trunc: &mut bool,
 ) -> Node {
-    let (mut n, kids) = read_node(e.0, origin, names);
+    let (mut n, kids, omitted) = read_node(e.0, origin, names);
+    *trunc |= omitted;
     els.push(e);
     if depth >= lim.1 {
         *trunc |= !kids.is_empty();
@@ -905,5 +966,14 @@ mod value_tests {
         assert_eq!(select_default_window_index(None, None, &wins[1..3]), Some(0));
         // Empty list returns None.
         assert_eq!(select_default_window_index(Some(10), Some(11), &[]), None);
+    }
+
+    #[test]
+    fn visible_rows_optimization_applies_only_to_tables_and_outlines() {
+        assert!(uses_visible_rows("AXTable"));
+        assert!(uses_visible_rows("AXOutline"));
+        assert!(!uses_visible_rows("AXList"));
+        assert!(!uses_visible_rows("AXScrollArea"));
+        assert!(!uses_visible_rows("AXWindow"));
     }
 }

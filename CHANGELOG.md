@@ -7,6 +7,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 - **Visual Diff (`axle-core::visual_diff`, `axle visual-diff`, MCP `state mode=visual_diff`)**: Pure-Rust PNG pixel comparison with configurable per-channel noise threshold, tight clustered `changed_boxes`, optional annotated diff PNG output (contained to temp dir in MCP), and graceful dimension-mismatch reporting.
+- **Zero-Space Ghost Window Filtering (`apps.rs`, `skylight.rs`, `ax.rs`)**: Skip off-screen windows of visible non-denied apps confirmed non-minimized (via a single lazy 0.2s AX pass) and attached to zero macOS Spaces via dynamically loaded `SLSCopySpacesForWindows` (failing open when symbols or AX are unavailable). Added `apps_without_ax()` so the Menu Bar submenu never performs blocking AX IPC on the AppKit main thread.
+- **Occluded Chromium/Electron Compositor Wake (`capture.rs`, `bg_input/engine.rs`)**: Send a single non-activating `MouseMoved` at `(1, 1)` (without `WindowKeyScope` or `ActivationLease`) on the first one-shot capture attempt when a Chromium/Electron window is occluded, non-frontmost, `Mode::Click`/`Full`, and allowed by `ExecutionPolicy`, `experimental_skylight_enabled`, `smart_bg_pointer`, `can_post_mouse`, and pause/stop flags.
+
+### Changed
+- **Visible-Row Table Traversal (`ax.rs`)**: Use `AXVisibleRows` (preserving `AXHeader` and reporting `truncated` when off-screen children are omitted) for `AXTable` and `AXOutline` without retaining the full `AXChildren` list.
+- **macOS Release Profile & Deployment Target (`.cargo/config.toml`, `Cargo.toml`)**: Set `MACOSX_DEPLOYMENT_TARGET = "13.0"` for kernel page-in linking and enabled `lto = "thin"` and `strip = true` in `[profile.release]`.
 
 ## 0.4.0 (2026-12-12)
 

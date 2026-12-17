@@ -573,7 +573,7 @@ unsafe fn refresh_button_on_main() {
 
 unsafe fn populate_apps_submenu_on_main(sub: *mut AnyObject, ctrl: *mut AnyObject) {
     let _: () = msg_send![sub, removeAllItems];
-    let rows = build_app_trust_rows(&apps::apps().apps);
+    let rows = build_app_trust_rows(&apps::apps_without_ax().apps);
     let mut actions = Vec::new();
     if rows.is_empty() {
         add_item(sub, "No visible apps detected", None, "", 0, None, ctrl);

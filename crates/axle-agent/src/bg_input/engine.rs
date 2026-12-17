@@ -278,7 +278,7 @@ where
     A: ActivationBackend,
 {
     pub(super) sink: S,
-    key_ops: K,
+    pub(super) key_ops: K,
     pub(super) activation: A,
     key_coord: Arc<KeyScopeCoordinator>,
     lease_registry: Arc<LeaseRegistry>,
@@ -472,6 +472,40 @@ impl<S: BgEventSink, K: KeyScopeOps, A: ActivationBackend> BgPostEngine<S, K, A>
         Ok(BgPostReport {
             transport,
             key_scope: scope.mode(),
+            auth,
+            events_posted: 1,
+        })
+    }
+
+    /// Post a single non-activating `MouseMoved` at window-local `(1.0, 1.0)` without entering a
+    /// key-window scope or activation lease. Used to nudge an occluded Chromium/Electron
+    /// compositor awake before capture without clicking or stealing focus.
+    pub fn wake_compositor(&self, target: BgTarget) -> Result<BgPostReport, BgInputError> {
+        if !self.sink.can_post_mouse() {
+            return Err(BgInputError::SymbolsUnavailable {
+                missing: "SLEventPostToPid+CGEventSetWindowLocation",
+            });
+        }
+        self.validate_target(target, true)?;
+        let local = (1.0, 1.0);
+        Self::validate_local_point(target, local.0, local.1)?;
+        if self.stopped() {
+            return Err(BgInputError::Stopped(crate::stop::STOPPED_MSG.into()));
+        }
+        let (transport, auth) = self.sink.post_mouse(
+            target.pid,
+            target.window_id,
+            CGEventType::MouseMoved,
+            CGMouseButton::Left,
+            target.global_point(local.0, local.1),
+            local,
+            0,
+            0,
+            0,
+        )?;
+        Ok(BgPostReport {
+            transport,
+            key_scope: KeyScopeMode::NoOp,
             auth,
             events_posted: 1,
         })

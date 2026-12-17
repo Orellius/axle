@@ -184,6 +184,7 @@ enum RecordedEvent {
 
 struct MockEventSink {
     mouse_ok: bool,
+    mouse_symbols_ok: bool,
     key_ok: bool,
     fail_delivery: bool,
     events: Mutex<Vec<RecordedEvent>>,
@@ -193,6 +194,7 @@ impl MockEventSink {
     fn ready() -> Self {
         Self {
             mouse_ok: true,
+            mouse_symbols_ok: true,
             key_ok: true,
             fail_delivery: false,
             events: Mutex::new(Vec::new()),
@@ -206,6 +208,9 @@ impl MockEventSink {
 impl BgEventSink for MockEventSink {
     fn can_post_mouse(&self) -> bool {
         self.mouse_ok
+    }
+    fn has_mouse_symbols(&self) -> bool {
+        self.mouse_symbols_ok
     }
     fn can_post_keyboard(&self) -> bool {
         self.key_ok
@@ -1624,4 +1629,72 @@ fn s9b_dispatch_smart_pointer_routes_ghost_signed_verify_fallback_and_fg() {
     )
     .unwrap_err();
     assert!(matches!(err, BgInputError::UserActive { .. }));
+}
+
+#[test]
+fn wake_compositor_posts_mouse_moved_without_key_scope_or_activation() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let eng = test_engine(
+        MockEventSink::ready(),
+        MockKeyOps::skylight(),
+        MockActivation::new(100, (0.0, 0.0)),
+        stop.clone(),
+    );
+    let rep = eng.wake_compositor(target()).expect("wake_compositor succeeds");
+    assert_eq!(rep.events_posted, 1);
+    assert_eq!(rep.key_scope, KeyScopeMode::NoOp);
+    assert!(
+        eng.key_ops.entries().is_empty(),
+        "wake must not enter WindowKeyScope"
+    );
+    assert!(
+        eng.activation.log().is_empty(),
+        "wake must not touch ActivationLease"
+    );
+    assert_eq!(
+        eng.sink.events(),
+        vec![RecordedEvent::Mouse {
+            pid: 9001,
+            window_id: 777,
+            ty: CGEventType::MouseMoved as u32,
+            global_pt: (101.0, 51.0),
+            local_pt: (1.0, 1.0),
+            flags: 0,
+            click_state: 0,
+            event_number: 0,
+        }]
+    );
+
+    // Refuses own pid and stopped engine.
+    let mut self_target = target();
+    self_target.pid = 4242;
+    assert!(matches!(
+        eng.wake_compositor(self_target),
+        Err(BgInputError::Refused(_))
+    ));
+    stop.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        eng.wake_compositor(target()),
+        Err(BgInputError::Stopped(_))
+    ));
+
+    // Empty SkyLight table degrades cleanly (returns None, fail-open).
+    assert_eq!(SkyLightSymbols::empty().window_space_count(777), None);
+    assert_eq!(SkyLightSymbols::empty().window_space_count(0), None);
+
+    // Must respect pointer gate (`can_post_mouse`) even when raw mouse symbols exist.
+    let mut sym_only = MockEventSink::ready();
+    sym_only.mouse_ok = false;
+    sym_only.mouse_symbols_ok = true;
+    let eng_gated = test_engine(
+        sym_only,
+        MockKeyOps::skylight(),
+        MockActivation::new(100, (0.0, 0.0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    assert!(matches!(
+        eng_gated.wake_compositor(target()),
+        Err(BgInputError::SymbolsUnavailable { .. })
+    ));
+    assert!(eng_gated.sink.events().is_empty());
 }
