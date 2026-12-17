@@ -534,16 +534,23 @@ fn usable_window(w: &Ax) -> bool {
 }
 
 /// Lazily read the `AXMinimized` flag for all `AXWindows` of `pid` in a single short-timeout
-/// (0.2s) AX pass, so a hung app cannot stall listing or repeat `AXWindows` IPCs per window.
+/// (0.2s per element, 1.0s total deadline) AX pass, so a hung app cannot stall listing or repeat
+/// `AXWindows` IPCs per window.
 pub(crate) fn minimized_windows(pid: i32) -> std::collections::HashMap<u32, bool> {
     let mut out = std::collections::HashMap::new();
     if pid <= 0 {
         return out;
     }
+    let deadline = Instant::now() + Duration::from_secs(1);
     let ae = app_element(pid);
     // SAFETY: `ae.0` is a valid AXUIElementRef owned by `ae` for this call.
     unsafe { AXUIElementSetMessagingTimeout(ae.0, 0.2) };
     for win in children_of(ae.0, "AXWindows") {
+        if Instant::now() >= deadline {
+            break;
+        }
+        // SAFETY: `win.0` is a valid AXUIElementRef owned by `win`; AX timeouts are per-handle.
+        unsafe { AXUIElementSetMessagingTimeout(win.0, 0.2) };
         let wid = window_id(&win);
         if wid != 0 {
             if let Some(m) = attr_bool(win.0, "AXMinimized") {
@@ -552,6 +559,18 @@ pub(crate) fn minimized_windows(pid: i32) -> std::collections::HashMap<u32, bool
         }
     }
     out
+}
+
+fn array_len(v: &CFType) -> Option<usize> {
+    if v.type_of() != CFArray::<CFType>::type_id() {
+        return None;
+    }
+    // SAFETY: `v` passed the CFArray type-ID check above.
+    usize::try_from(unsafe { CFArrayGetCount(v.as_CFTypeRef() as CFArrayRef) }).ok()
+}
+
+pub(crate) fn visible_rows_omitted(visible_count: usize, total_rows: Option<usize>) -> bool {
+    total_rows.is_some_and(|total| total > visible_count)
 }
 
 /// Pure predicate: container roles whose `AXVisibleRows` avoids traversing thousands of off-screen
@@ -694,6 +713,7 @@ fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node,
     };
     let mut n = Node::new("AXUnknown");
     let mut kids = Vec::new();
+    let mut omitted = false;
     if err == 0 && !vals.is_null() {
         let arr = unsafe { CFArray::<CFType>::wrap_under_create_rule(vals) };
         let get = |i: usize| -> Option<CFType> {
@@ -727,46 +747,28 @@ fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node,
             .and_then(|v| v.downcast::<CFBoolean>().map(bool::from))
             .unwrap_or(false);
         let raw_children = get(11);
-        let mut omitted = false;
         if uses_visible_rows(&n.role) {
             let visible = children_of(e, "AXVisibleRows");
             if !visible.is_empty() {
+                let visible_count = visible.len();
                 if let Some(header) = attr_elem(e, "AXHeader") {
                     kids.push(header);
                 }
                 kids.extend(visible);
-                let total = raw_children
-                    .as_ref()
-                    .and_then(|c| {
-                        // SAFETY: `c` was validated as non-null, non-AXError; check CFArray type ID.
-                        if unsafe { CFGetTypeID(c.as_CFTypeRef()) == CFArray::<CFType>::type_id() } {
-                            let arr = unsafe {
-                                CFArray::<CFType>::wrap_under_get_rule(c.as_CFTypeRef() as CFArrayRef)
-                            };
-                            usize::try_from(arr.len()).ok()
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(0);
-                omitted = total > kids.len();
+                let total_rows = attr(e, "AXRows").as_ref().and_then(array_len);
+                omitted = visible_rows_omitted(visible_count, total_rows);
             } else if let Some(c) = raw_children {
                 kids = array_elems(&c);
             }
         } else if let Some(c) = raw_children {
             kids = array_elems(&c);
         }
-        if n.value.is_some() || MAYBE_SETTABLE.contains(&n.role.as_str()) {
-            n.settable = is_settable(e, "AXValue");
-        }
-        n.actions = actions(e);
-        return (n, kids, omitted);
     }
     if n.value.is_some() || MAYBE_SETTABLE.contains(&n.role.as_str()) {
         n.settable = is_settable(e, "AXValue");
     }
     n.actions = actions(e);
-    (n, kids, false)
+    (n, kids, omitted)
 }
 
 fn walk_into(
@@ -975,5 +977,9 @@ mod value_tests {
         assert!(!uses_visible_rows("AXList"));
         assert!(!uses_visible_rows("AXScrollArea"));
         assert!(!uses_visible_rows("AXWindow"));
+        assert!(!visible_rows_omitted(5, Some(5)));
+        assert!(!visible_rows_omitted(5, Some(3)));
+        assert!(visible_rows_omitted(5, Some(6)));
+        assert!(!visible_rows_omitted(5, None));
     }
 }

@@ -404,8 +404,11 @@ impl SkyLightSymbols {
         if raw.is_null() {
             return None;
         }
-        // SAFETY: `raw` is a non-null CFArrayRef owned by this caller under the Create Rule.
-        let arr: CFArray<CFType> = unsafe { CFArray::wrap_under_create_rule(raw.cast()) };
+        // SAFETY: `raw` is a non-null CFTypeRef owned by this caller under the Create Rule.
+        // Downcast safely so an unexpected return type from a future macOS SPI still releases and
+        // fails open with `None`.
+        let val = unsafe { CFType::wrap_under_create_rule(raw) };
+        let arr = val.downcast::<CFArray>()?;
         usize::try_from(arr.len()).ok()
     }
 }

@@ -427,6 +427,30 @@ const CHROMIUM_BUNDLE_IDS: &[&str] = &[
     "com.exafunction.windsurf",
 ];
 
+const WAKE_COOLDOWN: Duration = Duration::from_secs(2);
+const WAKE_SETTLE_DELAY: Duration = Duration::from_millis(20);
+static LAST_WAKE_BY_WINDOW: std::sync::OnceLock<Mutex<std::collections::HashMap<u32, Instant>>> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn wake_cooldown_allows(
+    last_wakes: &mut std::collections::HashMap<u32, Instant>,
+    id: u32,
+    now: Instant,
+    cooldown: Duration,
+) -> bool {
+    if last_wakes
+        .get(&id)
+        .is_some_and(|prev| now.saturating_duration_since(*prev) < cooldown)
+    {
+        return false;
+    }
+    if last_wakes.len() > 128 {
+        last_wakes.retain(|_, prev| now.saturating_duration_since(*prev) < cooldown);
+    }
+    last_wakes.insert(id, now);
+    true
+}
+
 pub(crate) fn is_chromium_or_electron_bundle(bundle_id: &str) -> bool {
     CHROMIUM_BUNDLE_IDS.contains(&bundle_id)
         || bundle_id.starts_with("com.electron.")
@@ -460,6 +484,7 @@ pub(crate) fn is_window_occluded(id: u32, on_screen_wins: &[crate::apps::CgWin])
     probes.iter().all(|&(px, py)| {
         above.iter().any(|w| {
             w.id != id
+                && w.on_screen
                 && w.layer == 0
                 && w.alpha > 0.95
                 && !w.frame.is_empty()
@@ -500,6 +525,7 @@ fn maybe_wake_compositor(id: u32, sc_win: *mut AnyObject) {
     let policy_allows_bg_wake = axle_core::execution::BackgroundBackend::ExperimentalSkyLight
         .is_allowed(exec_policy, exp_skylight)
         && crate::prefs::smart_bg_pointer()
+        && !crate::stop::stopped()
         && !crate::stop::is_paused()
         && !crate::stop::script_stopped();
     if !policy_allows_bg_wake {
@@ -571,17 +597,32 @@ fn maybe_wake_compositor(id: u32, sc_win: *mut AnyObject) {
     if !should_wake_compositor(&check) {
         return;
     }
+    let wakes = LAST_WAKE_BY_WINDOW.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    {
+        let mut guard = wakes.lock().unwrap_or_else(|e| e.into_inner());
+        if !wake_cooldown_allows(&mut guard, id, Instant::now(), WAKE_COOLDOWN) {
+            return;
+        }
+    }
     let target = crate::bg_input::BgTarget {
         pid,
         window_id: id,
         win_origin: (tf.x, tf.y),
         win_size: (tf.w, tf.h),
     };
-    if let Ok(rep) = crate::bg_input::BgPostEngine::system().wake_compositor(target) {
-        crate::logf!(
-            "capture: woke occluded Chromium/Electron compositor pid={pid} wid={id} via {}",
-            rep.transport
-        );
+    match crate::bg_input::BgPostEngine::system().wake_compositor(target) {
+        Ok(rep) => {
+            crate::logf!(
+                "capture: woke occluded Chromium/Electron compositor pid={pid} wid={id} via {}",
+                rep.transport
+            );
+            let _ = crate::stop::sleep(WAKE_SETTLE_DELAY);
+        }
+        Err(crate::bg_input::BgInputError::SymbolsUnavailable { .. })
+        | Err(crate::bg_input::BgInputError::Stopped(_)) => {}
+        Err(err) => {
+            crate::logf!("capture: wake_compositor failed pid={pid} wid={id}: {err}");
+        }
     }
 }
 
@@ -1627,5 +1668,22 @@ mod tests {
             bundle_id: Some("com.apple.TextEdit"),
             ..base
         }));
+
+        // Cooldown suppresses repeated wakes inside the window and allows after expiry.
+        let mut wakes = std::collections::HashMap::new();
+        let t0 = Instant::now();
+        assert!(wake_cooldown_allows(&mut wakes, 42, t0, Duration::from_secs(2)));
+        assert!(!wake_cooldown_allows(
+            &mut wakes,
+            42,
+            t0 + Duration::from_millis(500),
+            Duration::from_secs(2)
+        ));
+        assert!(wake_cooldown_allows(
+            &mut wakes,
+            42,
+            t0 + Duration::from_secs(2),
+            Duration::from_secs(2)
+        ));
     }
 }
