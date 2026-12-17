@@ -4,6 +4,7 @@
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -431,6 +432,61 @@ const WAKE_COOLDOWN: Duration = Duration::from_secs(2);
 const WAKE_SETTLE_DELAY: Duration = Duration::from_millis(20);
 static LAST_WAKE_BY_WINDOW: std::sync::OnceLock<Mutex<std::collections::HashMap<u32, Instant>>> =
     std::sync::OnceLock::new();
+/// Narrowed `ExecutionPolicy` of the currently executing `act` batch (serialized by
+/// `stop::ACT_LOCK`), encoded as `0 = None`, `1 = StrictBackground`, `2 = Background`,
+/// `3 = ForegroundExplicit`. Shared across threads so `std::thread::scope` OCR helpers honor it.
+static ACTIVE_BATCH_POLICY: AtomicU8 = AtomicU8::new(0);
+
+fn encode_batch_policy(policy: Option<axle_core::execution::ExecutionPolicy>) -> u8 {
+    use axle_core::execution::ExecutionPolicy;
+    match policy {
+        None => 0,
+        Some(ExecutionPolicy::StrictBackground) => 1,
+        Some(ExecutionPolicy::Background) => 2,
+        Some(ExecutionPolicy::ForegroundExplicit) => 3,
+    }
+}
+
+fn decode_batch_policy(raw: u8) -> Option<axle_core::execution::ExecutionPolicy> {
+    use axle_core::execution::ExecutionPolicy;
+    match raw {
+        0 => None,
+        1 => Some(ExecutionPolicy::StrictBackground),
+        2 => Some(ExecutionPolicy::Background),
+        3 => Some(ExecutionPolicy::ForegroundExplicit),
+        // Fail closed on any unexpected tag.
+        _ => Some(ExecutionPolicy::StrictBackground),
+    }
+}
+
+/// RAII guard installed for the lifetime of an `act` batch so `maybe_wake_compositor` cannot
+/// exceed a batch-narrowed `ExecutionPolicyLock` (e.g. `StrictBackground`).
+pub(crate) struct BatchPolicyGuard {
+    prev: u8,
+}
+
+impl BatchPolicyGuard {
+    pub(crate) fn enter(policy: axle_core::execution::ExecutionPolicy) -> Self {
+        let prev = ACTIVE_BATCH_POLICY.swap(encode_batch_policy(Some(policy)), Ordering::SeqCst);
+        Self { prev }
+    }
+}
+
+impl Drop for BatchPolicyGuard {
+    fn drop(&mut self) {
+        ACTIVE_BATCH_POLICY.store(self.prev, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn effective_execution_policy(
+    host: axle_core::execution::ExecutionPolicy,
+    active_batch: Option<axle_core::execution::ExecutionPolicy>,
+) -> axle_core::execution::ExecutionPolicy {
+    match active_batch {
+        Some(batch) => host.min(batch),
+        None => host,
+    }
+}
 
 pub(crate) fn wake_cooldown_allows(
     last_wakes: &mut std::collections::HashMap<u32, Instant>,
@@ -520,14 +576,20 @@ fn maybe_wake_compositor(id: u32, sc_win: *mut AnyObject) {
     if id == 0 || sc_win.is_null() {
         return;
     }
-    let exec_policy = crate::prefs::execution_policy();
+    let exec_policy = effective_execution_policy(
+        crate::prefs::execution_policy(),
+        decode_batch_policy(ACTIVE_BATCH_POLICY.load(Ordering::SeqCst)),
+    );
     let exp_skylight = crate::prefs::experimental_skylight_enabled();
+    // `stop::stopped()` stays sticky until the next `Batch::begin` (matching `BgPostEngine::system`
+    // and `watcher.rs`), so standalone wakes also stay fail-closed after an aborted batch.
+    // `script_stopped()` only suppresses wakes while a script lease is actively armed.
     let policy_allows_bg_wake = axle_core::execution::BackgroundBackend::ExperimentalSkyLight
         .is_allowed(exec_policy, exp_skylight)
         && crate::prefs::smart_bg_pointer()
         && !crate::stop::stopped()
         && !crate::stop::is_paused()
-        && !crate::stop::script_stopped();
+        && !(crate::stop::script_armed() && crate::stop::script_stopped());
     if !policy_allows_bg_wake {
         return;
     }
@@ -1685,5 +1747,45 @@ mod tests {
             t0 + Duration::from_secs(2),
             Duration::from_secs(2)
         ));
+
+        // Active batch policy narrows host policy (never escalates) and restores on Drop.
+        use axle_core::execution::{BackgroundBackend, ExecutionPolicy};
+        assert_eq!(
+            effective_execution_policy(ExecutionPolicy::ForegroundExplicit, None),
+            ExecutionPolicy::ForegroundExplicit
+        );
+        assert_eq!(
+            effective_execution_policy(
+                ExecutionPolicy::ForegroundExplicit,
+                Some(ExecutionPolicy::StrictBackground)
+            ),
+            ExecutionPolicy::StrictBackground
+        );
+        assert_eq!(
+            effective_execution_policy(
+                ExecutionPolicy::StrictBackground,
+                Some(ExecutionPolicy::ForegroundExplicit)
+            ),
+            ExecutionPolicy::StrictBackground
+        );
+        assert!(!BackgroundBackend::ExperimentalSkyLight.is_allowed(
+            effective_execution_policy(
+                ExecutionPolicy::Background,
+                Some(ExecutionPolicy::StrictBackground)
+            ),
+            true
+        ));
+        assert_eq!(decode_batch_policy(99), Some(ExecutionPolicy::StrictBackground));
+        {
+            let _guard = BatchPolicyGuard::enter(ExecutionPolicy::StrictBackground);
+            assert_eq!(
+                decode_batch_policy(ACTIVE_BATCH_POLICY.load(Ordering::SeqCst)),
+                Some(ExecutionPolicy::StrictBackground)
+            );
+        }
+        assert_eq!(
+            decode_batch_policy(ACTIVE_BATCH_POLICY.load(Ordering::SeqCst)),
+            None
+        );
     }
 }

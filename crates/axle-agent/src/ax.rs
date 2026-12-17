@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use axle_core::{Node, Rect};
 use axle_proto::{AppInfo, Snapshot, WindowInfo, WindowSel};
 use core_foundation::array::{CFArray, CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef};
-use core_foundation::base::{CFGetTypeID, CFRelease, CFRetain, CFType, CFTypeID, CFTypeRef, TCFType};
+use core_foundation::base::{
+    CFGetTypeID, CFIndex, CFRelease, CFRetain, CFType, CFTypeID, CFTypeRef, TCFType,
+};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
@@ -30,6 +32,11 @@ extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     fn AXUIElementCopyAttributeValue(e: AXUIElementRef, a: CFStringRef, v: *mut CFTypeRef) -> AXError;
+    fn AXUIElementGetAttributeValueCount(
+        e: AXUIElementRef,
+        a: CFStringRef,
+        count: *mut CFIndex,
+    ) -> AXError;
     fn AXUIElementCopyMultipleAttributeValues(
         e: AXUIElementRef,
         attrs: CFArrayRef,
@@ -561,12 +568,13 @@ pub(crate) fn minimized_windows(pid: i32) -> std::collections::HashMap<u32, bool
     out
 }
 
-fn array_len(v: &CFType) -> Option<usize> {
-    if v.type_of() != CFArray::<CFType>::type_id() {
-        return None;
-    }
-    // SAFETY: `v` passed the CFArray type-ID check above.
-    usize::try_from(unsafe { CFArrayGetCount(v.as_CFTypeRef() as CFArrayRef) }).ok()
+fn attr_count(e: AXUIElementRef, name: &str) -> Option<usize> {
+    let mut count: CFIndex = 0;
+    let key = CFString::new(name);
+    // SAFETY: `e` is a valid `AXUIElementRef` (caller contract across `ax.rs`), `key` stays alive
+    // for the call, and `count` is a valid writable out-pointer.
+    let err = unsafe { AXUIElementGetAttributeValueCount(e, key.as_concrete_TypeRef(), &mut count) };
+    (err == 0).then(|| usize::try_from(count).ok()).flatten()
 }
 
 pub(crate) fn visible_rows_omitted(visible_count: usize, total_rows: Option<usize>) -> bool {
@@ -704,8 +712,8 @@ fn is_ax_error(v: CFTypeRef) -> bool {
     unsafe { CFGetTypeID(v) == AXValueGetTypeID() && AXValueGetType(v) == AX_VALUE_ERROR }
 }
 
-/// Read one node in up to five IPCs (attributes, optional `AXVisibleRows`/`AXHeader`, actions,
-/// settability), plus its children refs and whether off-screen children were omitted.
+/// Read one node in up to six IPCs (attributes, optional `AXVisibleRows`/`AXHeader`/`AXRows` count,
+/// settability, actions), plus its children refs and whether off-screen children were omitted.
 fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node, Vec<Ax>, bool) {
     let mut vals: CFArrayRef = null();
     let err = unsafe {
@@ -755,7 +763,7 @@ fn read_node(e: AXUIElementRef, origin: (f64, f64), names: &AttrNames) -> (Node,
                     kids.push(header);
                 }
                 kids.extend(visible);
-                let total_rows = attr(e, "AXRows").as_ref().and_then(array_len);
+                let total_rows = attr_count(e, "AXRows");
                 omitted = visible_rows_omitted(visible_count, total_rows);
             } else if let Some(c) = raw_children {
                 kids = array_elems(&c);
