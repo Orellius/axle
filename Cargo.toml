@@ -22,3 +22,5 @@ axle-proto = { path = "crates/axle-proto" }
 
 [profile.release]
 debug = false
+lto = "thin"
+strip = true

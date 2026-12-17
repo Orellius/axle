@@ -340,6 +340,7 @@ pub fn act(p: &ActParams) -> Result<ProtoActResult, RpcError> {
     }
     // The overlay and the Esc kill switch, for the length of the batch (dropped last).
     let _batch = stop::Batch::begin(&info.name);
+    let _policy_guard = crate::capture::BatchPolicyGuard::enter(policy_lock.policy());
     ax::warm(&ae, &win, DEFAULT_MAX_NODES, DEFAULT_MAX_DEPTH);
     // Windows that existed before the batch: the snapshot follows focus only to a new one.
     let before: Vec<u32> = ax::children_of(ae.0, "AXWindows")

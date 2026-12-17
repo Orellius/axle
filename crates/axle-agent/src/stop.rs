@@ -437,6 +437,15 @@ pub fn script_begin(app_name: &str, lease_ms: u64) {
     });
 }
 
+/// Whether a script stop has been requested, without renewing any script lease.
+///
+/// Cleared on `script_begin` and `script_end`; left intact after a lease lapse so a late
+/// `script_poll`/`script_end` still observes the stop. Callers gating unrelated work outside a
+/// script should pair this with [`script_armed`].
+pub fn script_stopped() -> bool {
+    SCRIPT_STOP.load(Ordering::SeqCst)
+}
+
 /// `script poll`: renew the lease; whether a stop came in.
 pub fn script_poll(lease_ms: u64) -> bool {
     if SCRIPT_UNTIL.load(Ordering::SeqCst) != 0 {
@@ -449,10 +458,11 @@ pub fn script_poll(lease_ms: u64) -> bool {
 /// `script end`: disarm. Whether a stop came in.
 pub fn script_end() -> bool {
     SCRIPT_UNTIL.store(0, Ordering::SeqCst);
+    let was_stopped = SCRIPT_STOP.swap(false, Ordering::SeqCst);
     crate::menubar::set_script_armed(false);
     disarm_if_idle();
     logf!("script ended");
-    SCRIPT_STOP.load(Ordering::SeqCst)
+    was_stopped
 }
 
 fn disarm_if_idle() {

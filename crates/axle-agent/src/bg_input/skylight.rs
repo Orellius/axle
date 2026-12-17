@@ -4,6 +4,9 @@ use std::ffi::{c_char, c_void, CStr};
 use std::sync::OnceLock;
 
 use axle_core::execution::BackgroundBackend;
+use core_foundation::array::CFArray;
+use core_foundation::base::{CFType, TCFType};
+use core_foundation::number::CFNumber;
 use core_graphics::geometry::CGPoint as CgPoint;
 use objc2::runtime::AnyClass;
 
@@ -28,6 +31,8 @@ pub const SLPS_OFFSET_WINDOW_ID: usize = 0x3c;
 pub const SLPS_KIND_FOCUS_ENTER_1: u8 = 0x01;
 pub const SLPS_KIND_FOCUS_ENTER_2: u8 = 0x02;
 pub const SLPS_KIND_FOCUS_EXIT: u8 = 0x02;
+/// `kCGSAllSpacesMask` (`kCGSSpaceIncludesCurrent | kCGSSpaceIncludesOthers | kCGSSpaceIncludesUser`).
+const SLS_ALL_SPACES_MASK: i32 = 7;
 
 /// Carbon / SkyLight ProcessSerialNumber.
 #[repr(C)]
@@ -49,6 +54,8 @@ pub type SlSigningKeyCreateFn = unsafe extern "C" fn() -> *const c_void;
 pub type SlSigningKeyCreateAuthMsgFn =
     unsafe extern "C" fn(key: *const c_void, event: *const c_void) -> *const c_void;
 pub type SlMainConnectionIdFn = unsafe extern "C" fn() -> i32;
+pub type SlCopySpacesForWindowsFn =
+    unsafe extern "C" fn(cid: i32, mask: i32, window_ids: *const c_void) -> *const c_void;
 pub type SlpsPostEventRecordToFn =
     unsafe extern "C" fn(psn: *const ProcessSerialNumber, bytes: *const u8) -> i32;
 pub type SlpsSetFrontProcessWithOptionsFn =
@@ -72,6 +79,7 @@ pub struct SkyLightSymbols {
     pub sl_signing_key_create: Option<SlSigningKeyCreateFn>,
     pub sl_signing_key_auth_msg: Option<SlSigningKeyCreateAuthMsgFn>,
     pub sl_main_connection_id: Option<SlMainConnectionIdFn>,
+    pub sl_copy_spaces_for_windows: Option<SlCopySpacesForWindowsFn>,
     pub slps_post_event_record_to: Option<SlpsPostEventRecordToFn>,
     #[allow(dead_code)]
     pub slps_set_front_process_with_options: Option<SlpsSetFrontProcessWithOptionsFn>,
@@ -95,6 +103,7 @@ pub struct SkyLightCapabilities {
     pub has_copy_auth_message: bool,
     pub has_signing_key: bool,
     pub has_main_connection_id: bool,
+    pub has_copy_spaces_for_windows: bool,
     pub has_slps_post_event_record: bool,
     pub has_get_process_for_pid: bool,
     pub has_idle_query: bool,
@@ -160,13 +169,14 @@ impl SkyLightSymbols {
             let s = Self::load_from_paths(Some(SKYLIGHT_FRAMEWORK), Some(COREGRAPHICS_FRAMEWORK), Some(APPSERVICES_FRAMEWORK));
             let c = s.capabilities();
             logf!(
-                "bg_input: symbols resolved (sl_post={} cg_post={} win_loc={} auth_cls={} sign={} slps_key={} idle={})",
+                "bg_input: symbols resolved (sl_post={} cg_post={} win_loc={} auth_cls={} sign={} slps_key={} spaces={} idle={})",
                 c.has_sl_post_to_pid,
                 c.has_cg_post_to_pid,
                 c.has_set_window_location,
                 c.has_auth_message_class,
                 c.can_sign_events(),
                 c.can_window_key_scope(),
+                c.has_copy_spaces_for_windows,
                 c.has_idle_query
             );
             s
@@ -210,6 +220,11 @@ impl SkyLightSymbols {
                     .map(|p| std::mem::transmute(p));
             let sl_main_connection_id: Option<SlMainConnectionIdFn> =
                 resolve_sym_ptr(sl, c"SLSMainConnectionID").map(|p| std::mem::transmute(p));
+            let sl_copy_spaces_for_windows: Option<SlCopySpacesForWindowsFn> = resolve_first_ptr(
+                &[sl, cg],
+                &[c"SLSCopySpacesForWindows", c"CGSCopySpacesForWindows"],
+            )
+            .map(|p| std::mem::transmute(p));
             let slps_post_event_record_to: Option<SlpsPostEventRecordToFn> =
                 resolve_sym_ptr(sl, c"SLPSPostEventRecordTo").map(|p| std::mem::transmute(p));
             let slps_set_front_process_with_options: Option<SlpsSetFrontProcessWithOptionsFn> =
@@ -241,6 +256,7 @@ impl SkyLightSymbols {
                 sl_signing_key_create,
                 sl_signing_key_auth_msg,
                 sl_main_connection_id,
+                sl_copy_spaces_for_windows,
                 slps_post_event_record_to,
                 slps_set_front_process_with_options,
                 get_process_for_pid,
@@ -263,6 +279,7 @@ impl SkyLightSymbols {
             sl_signing_key_create: None,
             sl_signing_key_auth_msg: None,
             sl_main_connection_id: None,
+            sl_copy_spaces_for_windows: None,
             slps_post_event_record_to: None,
             slps_set_front_process_with_options: None,
             get_process_for_pid: None,
@@ -282,6 +299,7 @@ impl SkyLightSymbols {
             has_signing_key: self.sl_signing_key_create.is_some()
                 && self.sl_signing_key_auth_msg.is_some(),
             has_main_connection_id: self.sl_main_connection_id.is_some(),
+            has_copy_spaces_for_windows: self.sl_copy_spaces_for_windows.is_some(),
             has_slps_post_event_record: self.slps_post_event_record_to.is_some(),
             has_get_process_for_pid: self.get_process_for_pid.is_some(),
             has_idle_query: self.cg_event_source_idle.is_some(),
@@ -362,6 +380,36 @@ impl SkyLightSymbols {
         };
         unsafe { f(event_ptr, CgPoint::new(local.0, local.1)) };
         Ok(())
+    }
+
+    /// Return how many macOS Spaces contain `window_id` across all space kinds, or `None` when
+    /// SkyLight symbols are unavailable or return null (callers must fail open).
+    pub fn window_space_count(&self, window_id: u32) -> Option<usize> {
+        if window_id == 0 {
+            return None;
+        }
+        let main_conn = self.sl_main_connection_id?;
+        let copy_spaces = self.sl_copy_spaces_for_windows?;
+        // SAFETY: `SLSMainConnectionID` takes no arguments and returns the process's connection ID
+        // (or 0 when unavailable).
+        let cid = unsafe { main_conn() };
+        if cid == 0 {
+            return None;
+        }
+        let ids = CFArray::from_CFTypes(&[CFNumber::from(i64::from(window_id))]);
+        // SAFETY: `ids` is a valid CFArray of CFNumber for the duration of the call; the returned
+        // CFArrayRef follows the Core Foundation Create Rule and is released via
+        // `wrap_under_create_rule`.
+        let raw = unsafe { copy_spaces(cid, SLS_ALL_SPACES_MASK, ids.as_concrete_TypeRef().cast()) };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: `raw` is a non-null CFTypeRef owned by this caller under the Create Rule.
+        // Downcast safely so an unexpected return type from a future macOS SPI still releases and
+        // fails open with `None`.
+        let val = unsafe { CFType::wrap_under_create_rule(raw) };
+        let arr = val.downcast::<CFArray>()?;
+        usize::try_from(arr.len()).ok()
     }
 }
 

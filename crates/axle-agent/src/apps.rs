@@ -197,10 +197,33 @@ fn display_of(r: &Rect, ds: &[Display]) -> u32 {
         .map_or(0, |d| d.index)
 }
 
-/// Regular (Dock) apps with their layer-0 windows.
+/// Pure predicate: skip off-screen windows of visible apps that are confirmed non-minimized and
+/// belong to zero macOS Spaces (never-ordered-in AppKit backing windows). Fails open whenever
+/// `minimized` or `space_count` is `None`.
+pub(crate) fn is_ghost_unplaced_window(
+    on_screen: bool,
+    app_hidden: bool,
+    minimized: Option<bool>,
+    space_count: Option<usize>,
+) -> bool {
+    !on_screen && !app_hidden && minimized == Some(false) && space_count == Some(0)
+}
+
+/// Regular (Dock) apps with their layer-0 windows, filtering confirmed zero-Space ghost windows
+/// via a lazy short-timeout AX check for non-denied apps.
 pub fn apps() -> AppsResult {
+    apps_with_options(true)
+}
+
+/// Like [`apps`], without issuing any Accessibility IPCs (safe to call on the AppKit main thread).
+pub fn apps_without_ax() -> AppsResult {
+    apps_with_options(false)
+}
+
+fn apps_with_options(probe_ax: bool) -> AppsResult {
     let ds = displays();
     let wins = window_list(false);
+    let own_pid = std::process::id() as i32;
     let mut out = Vec::new();
     unsafe {
         let ws: *mut AnyObject = msg_send![class(c"NSWorkspace"), sharedWorkspace];
@@ -215,9 +238,26 @@ pub fn apps() -> AppsResult {
             let info = app_info(a);
             let active: bool = msg_send![a, isActive];
             let hidden: bool = msg_send![a, isHidden];
+            let mode_val = policy::mode_for(&info);
+            let allow_probe =
+                probe_ax && mode_val != axle_core::policy::Mode::Deny && info.pid != own_pid;
+            let mut minimized_cache: Option<std::collections::HashMap<u32, bool>> = None;
             let windows = wins
                 .iter()
                 .filter(|w| w.pid == info.pid && w.layer == 0 && w.frame.w >= 40.0 && w.frame.h >= 40.0)
+                .filter(|w| {
+                    if !allow_probe || w.on_screen || hidden {
+                        return true;
+                    }
+                    let spaces = crate::bg_input::SkyLightSymbols::load().window_space_count(w.id);
+                    if spaces != Some(0) {
+                        return true;
+                    }
+                    let map =
+                        minimized_cache.get_or_insert_with(|| crate::ax::minimized_windows(info.pid));
+                    let minimized = map.get(&w.id).copied();
+                    !is_ghost_unplaced_window(w.on_screen, hidden, minimized, spaces)
+                })
                 .map(|w| AppWindow {
                     cg_window_id: w.id,
                     title: w.title.clone(),
@@ -226,7 +266,7 @@ pub fn apps() -> AppsResult {
                     display: display_of(&w.frame, &ds),
                 })
                 .collect();
-            let mode = policy::mode_for(&info).as_str().to_string();
+            let mode = mode_val.as_str().to_string();
             out.push(AppEntry {
                 app: info,
                 active,
@@ -383,5 +423,16 @@ mod tests {
             own_pid,
             &overlays
         ));
+    }
+
+    #[test]
+    fn ghost_unplaced_window_filter_skips_only_confirmed_zero_space_windows_and_fails_open() {
+        assert!(is_ghost_unplaced_window(false, false, Some(false), Some(0)));
+        assert!(!is_ghost_unplaced_window(true, false, Some(false), Some(0)));
+        assert!(!is_ghost_unplaced_window(false, true, Some(false), Some(0)));
+        assert!(!is_ghost_unplaced_window(false, false, Some(true), Some(0)));
+        assert!(!is_ghost_unplaced_window(false, false, None, Some(0)));
+        assert!(!is_ghost_unplaced_window(false, false, Some(false), None));
+        assert!(!is_ghost_unplaced_window(false, false, Some(false), Some(1)));
     }
 }
